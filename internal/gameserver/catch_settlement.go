@@ -141,6 +141,11 @@ func (s *Server) settleCatchOnceWithQualification(ctx context.Context, uid int64
 	if xp < 1 {
 		xp = 1
 	}
+	// 奖杯/蓝冠渔获奖励：tunable 读取有独立缓存与超时，必须在事务外取好。
+	reward := s.catchRewardForGrade(f.Grade)
+	if reward != nil && reward.silver == 0 && reward.gold == 0 {
+		reward = nil
+	}
 	// 结算要把这一尾记进 catch_log（图鉴口径），水域关卡不能为空——否则
 	// 3/17 面板与水城奖杯都归不到水域下。入护路径同样有这层兜底。
 	locLevel := f.LocLevel
@@ -274,6 +279,13 @@ func (s *Server) settleCatchOnceWithQualification(ctx context.Context, uid int64
 	if _, err := tx.ExecContext(ctx, `UPDATE profile SET xp=?,level=?,updated_ts=? WHERE uid=?`, newXP, level, now, uid); err != nil {
 		return nil, err
 	}
+	// 渔获奖励随结算原子入账：同一事务、同一回执，重放不会二次执行。
+	if reward != nil {
+		note := fmt.Sprintf("%s奖励：%s %.2fkg", reward.tier, f.Name, float64(f.WeightG)/1000)
+		if err := applyWalletTx(ctx, tx, uid, reward.silver, reward.gold, "reward", "", "", note); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO txn(uid,ts,kind,silver_delta,gold_delta,note) VALUES(?,?,'xp',0,0,?)`,
 		uid, now, fmt.Sprintf("xp+%d level %d->%d", totalXP, oldLevel, level)); err != nil {
 		return nil, err
@@ -350,6 +362,10 @@ func (s *Server) settleCatchOnceWithQualification(ctx context.Context, uid int64
 	// 挂 801.f4 来源码 6「捕获了该水域的所有稀有鱼」——官服就是结算界面弹这张卡，
 	// 而不是等入护。放生与否不影响（奖杯是纪念品，官方顺序是先弹卡后选择）。
 	res.waterwayGifts = s.waterwayTrophyAfterCatch(ctx, uid, locLevel)
+	// 渔获奖励的系统邮件：货币已在事务内入账，邮件只告知明细；失败不拖垮结算。
+	if reward != nil {
+		s.sendCatchRewardMail(ctx, uid, f, reward)
+	}
 	return res, nil
 }
 

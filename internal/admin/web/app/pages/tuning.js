@@ -110,6 +110,13 @@ const G = {
         ['loot_box_chance', '开礼包的概率', '每条鱼开礼包的概率，0.05 表示 5%。', 0.05, 'float', '', 0, 1],
         ['loot_box_trophy_guarantee', '奖杯鱼必开礼包', '钓到奖杯或蓝冠鱼时一定开一个。', 1, 'bool'],
       ]],
+      ['渔获奖励', '钓到奖杯鱼或蓝冠鱼时发放的货币奖励，随结算直接入账并邮件通知玩家；蓝冠鱼只发蓝冠档。', [
+        ['trophy_reward_enabled', '开启渔获奖励', '', 1, 'bool'],
+        ['trophy_reward_silver', '奖杯鱼奖励银币', '', 5000, 'int', '银币', 0],
+        ['trophy_reward_gold', '奖杯鱼奖励金币', '', 5, 'int', '金币', 0],
+        ['bluecrown_reward_silver', '蓝冠鱼奖励银币', '', 5000, 'int', '银币', 0],
+        ['bluecrown_reward_gold', '蓝冠鱼奖励金币', '', 5, 'int', '金币', 0],
+      ]],
     ],
   },
   chat: {
