@@ -50,8 +50,8 @@ func TestCatchRewardTrophyCreditsOnceAndMails(t *testing.T) {
 		t.Fatal("结算失败")
 	}
 	silver, gold := walletOf(t, uid, srv)
-	if silver-silver0 != 5000 || gold-gold0 != 5 {
-		t.Fatalf("默认奖励应为 +5000 银币 + 5 金币，实得 +%d/+%d", silver-silver0, gold-gold0)
+	if silver-silver0 != 500000 || gold-gold0 != 500 {
+		t.Fatalf("默认奖励应为 5000 银币 + 5 金币（500000/500 分），实得 +%d/+%d 分", silver-silver0, gold-gold0)
 	}
 	if n := rewardTxnCount(t, uid, srv); n != 1 {
 		t.Fatalf("应有一条 reward 流水，实有 %d", n)
@@ -75,8 +75,8 @@ func TestCatchRewardTrophyCreditsOnceAndMails(t *testing.T) {
 		t.Fatal("重放结算失败")
 	}
 	silver, gold = walletOf(t, uid, srv)
-	if silver-silver0 != 5000 || gold-gold0 != 5 {
-		t.Fatalf("重放后奖励被重复发放: +%d/+%d", silver-silver0, gold-gold0)
+	if silver-silver0 != 500000 || gold-gold0 != 500 {
+		t.Fatalf("重放后奖励被重复发放: +%d/+%d 分", silver-silver0, gold-gold0)
 	}
 	if n := rewardTxnCount(t, uid, srv); n != 1 {
 		t.Fatalf("重放后 reward 流水变为 %d 条", n)
@@ -112,8 +112,8 @@ func TestCatchRewardBluecrownTierAndOverride(t *testing.T) {
 		t.Fatal("结算失败")
 	}
 	silver, gold := walletOf(t, uid, srv)
-	if silver-silver0 != 777 || gold-gold0 != 3 {
-		t.Fatalf("蓝冠覆盖奖励应为 +777/+3，实得 +%d/+%d", silver-silver0, gold-gold0)
+	if silver-silver0 != 77700 || gold-gold0 != 300 {
+		t.Fatalf("蓝冠覆盖奖励应为 777/3 个（77700/300 分），实得 +%d/+%d 分", silver-silver0, gold-gold0)
 	}
 	var text string
 	if err := db.SQL.QueryRow(`SELECT text FROM mail WHERE uid=? AND sender=0`, uid).Scan(&text); err != nil {

@@ -3,6 +3,7 @@ package gameserver
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -27,16 +28,25 @@ type catchReward struct {
 	silver, gold int64
 }
 
-// format 奖励明细文案，零值币种不展示；调用方保证至少一种非零。
+// format 奖励明细文案，零值币种不展示；内部以分存储，展示换算回个。
+// 调用方保证至少一种非零。
 func (r *catchReward) format() string {
 	parts := make([]string, 0, 2)
 	if r.silver != 0 {
-		parts = append(parts, fmt.Sprintf("银币 %+d", r.silver))
+		parts = append(parts, "银币 +"+centsToUnits(r.silver))
 	}
 	if r.gold != 0 {
-		parts = append(parts, fmt.Sprintf("金币 %+d", r.gold))
+		parts = append(parts, "金币 +"+centsToUnits(r.gold))
 	}
 	return strings.Join(parts, "、")
+}
+
+// centsToUnits 分转个的展示：整百显示整数，否则保留两位小数。
+func centsToUnits(c int64) string {
+	if c%100 == 0 {
+		return fmt.Sprintf("%d", c/100)
+	}
+	return fmt.Sprintf("%.2f", float64(c)/100)
 }
 
 // fishDisplayName 鱼的展示名：优先 RolledFish 自带名（多数路径为空），
@@ -59,18 +69,24 @@ func (s *Server) fishDisplayName(ctx context.Context, f *RolledFish) string {
 // catchRewardForGrade 命中档位（奖杯=3、蓝冠=4）返回奖励配置，未命中或已关闭返回 nil。
 // 蓝冠只发蓝冠档（高档替代，不与奖杯档叠加）。tunableF 有独立缓存与超时，
 // 必须在结算事务之外调用（同 baitdig 体力参数先例）。
+// 配置与邮件以「个」为单位；钱包与流水以分为单位（catch_silver_cents 口径），
+// 入账前 ×100。
 func (s *Server) catchRewardForGrade(grade int64) *catchReward {
 	if grade < recordTrophyGrade || s.tunableF(trophyRewardEnabledKey, 1) != 1 {
 		return nil
 	}
+	// 允许小数配置（如 0.5 个），先乘 100 再取整，避免 int64 截断清零。
+	units := func(key string, def float64) int64 {
+		return int64(math.Round(s.tunableF(key, def) * 100))
+	}
 	if grade >= superTrophyGrade {
 		return &catchReward{tier: "蓝冠鱼",
-			silver: int64(s.tunableF(bluecrownRewardSilverKey, defaultBluecrownRewardSilver)),
-			gold:   int64(s.tunableF(bluecrownRewardGoldKey, defaultBluecrownRewardGold))}
+			silver: units(bluecrownRewardSilverKey, defaultBluecrownRewardSilver),
+			gold:   units(bluecrownRewardGoldKey, defaultBluecrownRewardGold)}
 	}
 	return &catchReward{tier: "奖杯鱼",
-		silver: int64(s.tunableF(trophyRewardSilverKey, defaultTrophyRewardSilver)),
-		gold:   int64(s.tunableF(trophyRewardGoldKey, defaultTrophyRewardGold))}
+		silver: units(trophyRewardSilverKey, defaultTrophyRewardSilver),
+		gold:   units(trophyRewardGoldKey, defaultTrophyRewardGold)}
 }
 
 // sendCatchRewardMail 渔获奖励的系统通知邮件：货币已在结算事务内原子入账，
