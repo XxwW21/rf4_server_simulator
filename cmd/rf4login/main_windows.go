@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/lxn/walk"
@@ -18,57 +19,94 @@ import (
 // 客户端固定请求的登录域名（hosts 指向服务器 IP）。
 var loginDomains = []string{"api.rf4game.ru", "api.rf4game.com"}
 
-func main() {
-	exe, _ := os.Executable()
-	dir := filepath.Dir(exe)
-	cfgPath := filepath.Join(dir, "config.json")
-	caPath := filepath.Join(dir, "ca.crt")
-	hostsPath := `C:\Windows\System32\drivers\etc\hosts`
-	protector := dpapiProtector{}
+// exe 旁的文件
+var (
+	exeDir   string
+	cfgPath  string
+	caPath   string
+	logPath  string
+	hostsPath = `C:\Windows\System32\drivers\etc\hosts`
+)
 
+// logFile 始终落盘：GUI 程序没有控制台，静默退出只能靠日志诊断。
+func logFilef(format string, args ...any) {
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "%s %s\n", time.Now().Format("15:04:05.000"), fmt.Sprintf(format, args...))
+}
+
+func fatal(msg string, err error) {
+	logFilef("致命错误: %s: %v", msg, err)
+	walk.MsgBox(nil, "RF4 登陆器启动失败", fmt.Sprintf("%s: %v\n\n详见同目录 rf4login.log", msg, err),
+		walk.MsgBoxIconError)
+	os.Exit(1)
+}
+
+func main() {
+	exe, err := os.Executable()
+	if err != nil {
+		exe = os.Args[0]
+	}
+	exeDir = filepath.Dir(exe)
+	cfgPath = filepath.Join(exeDir, "config.json")
+	caPath = filepath.Join(exeDir, "ca.crt")
+	logPath = filepath.Join(exeDir, "rf4login.log")
+	logFilef("启动，exe=%s", exe)
+
+	protector := dpapiProtector{}
 	cfg, err := LoadConfig(cfgPath, protector)
 	if err != nil {
+		logFilef("配置读取失败（按空配置继续）: %v", err)
 		cfg = &Config{}
 	}
 
 	mw, err := walk.NewMainWindow()
 	if err != nil {
-		return
+		// 最常见原因：rf4login.exe.manifest 没和 exe 放在一起（comctl32 v6 缺失）
+		fatal("创建窗口失败（检查 rf4login.exe.manifest 是否与 exe 同目录）", err)
 	}
 	mw.SetTitle("RF4 登陆器")
 	mw.SetSize(walk.Size{Width: 560, Height: 460})
 	mw.SetLayout(walk.NewVBoxLayout())
 
-	mkRow := func(label string) (*walk.LineEdit, error) {
+	mkRow := func(label string) *walk.LineEdit {
 		row, err := walk.NewComposite(mw)
 		if err != nil {
-			return nil, err
+			fatal("创建界面失败", err)
 		}
 		row.SetLayout(walk.NewHBoxLayout())
 		lb, err := walk.NewLabel(row)
 		if err != nil {
-			return nil, err
+			fatal("创建界面元素失败", err)
 		}
 		lb.SetText(label)
 		lb.SetMinMaxSize(walk.Size{Width: 80}, walk.Size{Width: 80})
 		ed, err := walk.NewLineEdit(row)
 		if err != nil {
-			return nil, err
+			fatal("创建输入框失败", err)
 		}
-		return ed, nil
+		return ed
 	}
-	serverEd, _ := mkRow("服务器")
-	userEd, _ := mkRow("账号")
-	passEd, _ := mkRow("密码")
+	serverEd := mkRow("服务器")
+	userEd := mkRow("账号")
+	passEd := mkRow("密码")
 	passEd.SetPasswordMode(true)
-	gameEd, _ := mkRow("游戏路径")
+	gameEd := mkRow("游戏路径")
 	serverEd.SetText(cfg.Server)
 	userEd.SetText(cfg.Username)
 	gameEd.SetText(cfg.GamePath)
 
-	logView, _ := walk.NewTextEdit(mw)
+	logView, err := walk.NewTextEdit(mw)
+	if err != nil {
+		fatal("创建日志框失败", err)
+	}
 	logView.SetReadOnly(true)
+	// 界面日志同时写文件，便于事后排查。
 	logf := func(format string, args ...any) {
+		logFilef(format, args...)
 		mw.Synchronize(func() {
 			logView.AppendText(fmt.Sprintf(format+"\r\n", args...))
 		})
@@ -93,7 +131,13 @@ func main() {
 		return cfg.Save(cfgPath, protector)
 	}
 
+	var running atomic.Bool // 启动流程重入保护
 	startGame := func() {
+		if !running.CompareAndSwap(false, true) {
+			return
+		}
+		defer running.Store(false)
+
 		if err := saveCfg(); err != nil {
 			logf("保存配置失败: %v", err)
 			return
@@ -132,16 +176,22 @@ func main() {
 		if serverHost == "" {
 			serverHost = cfg.Server
 		}
-		ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", serverHost)
-		if err != nil || len(ips) == 0 {
-			logf("解析服务器地址失败: %v", err)
-			return
+		var ip string
+		if parsed := net.ParseIP(serverHost); parsed != nil {
+			ip = parsed.String()
+		} else {
+			ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", serverHost)
+			if err != nil || len(ips) == 0 {
+				logf("解析服务器地址失败: %v", err)
+				return
+			}
+			ip = ips[0].String()
 		}
-		if err := applyHostsBlock(hostsPath, renderHostsBlock(ips[0].String(), loginDomains)); err != nil {
+		if err := applyHostsBlock(hostsPath, renderHostsBlock(ip, loginDomains)); err != nil {
 			logf("%v", err)
 			return
 		}
-		logf("hosts 已指向 %s", ips[0])
+		logf("hosts 已指向 %s", ip)
 
 		if err := ensureCAInstalled(caPath); err != nil {
 			logf("%v", err)
@@ -167,11 +217,16 @@ func main() {
 	})
 	startBtn.Clicked().Attach(func() { go startGame() })
 
-	// 配置齐全时双击即玩：自动执行一次启动流程。
-	if cfg.Server != "" && cfg.Username != "" && cfg.PasswordCipher != "" && cfg.GamePath != "" {
-		go startGame()
-	} else {
-		logf("首次使用：填写服务器、账号、密码和游戏路径，点「保存配置」")
-	}
+	// 自动启动必须挂在 Starting 事件上：消息循环跑起来之后 Synchronize 才不会阻塞，
+	// 否则窗口还没显示就死锁，表现为"双击没反应"。
+	autoStart := cfg.Server != "" && cfg.Username != "" && cfg.PasswordCipher != "" && cfg.GamePath != ""
+	mw.Starting().Attach(func() {
+		logFilef("窗口已显示，消息循环启动")
+		if autoStart {
+			go startGame()
+		} else {
+			go logf("首次使用：填写服务器、账号、密码和游戏路径，点「保存配置」")
+		}
+	})
 	mw.Run()
 }
