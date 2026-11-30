@@ -169,6 +169,36 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 
 `gateway.advertise_host` 和 `gateway.advertise_port` 会包含在登录响应中。客户端使用这两个值建立实时连接。
 
+## 公网部署（账号模式）
+
+面向小圈子（朋友 + 自己）的公网部署：管理后台开号，朋友侧用登陆器认证后自动完成 hosts 与证书配置。游戏客户端登录时不携带凭据（协议事实），认证全部发生在客户端之外。
+
+### 信任边界
+
+- 云服务器安全组只开放 `443/TCP`（登录 + Portal API）和 `9341/TCP`（realtime）。
+- `game.tunnel.addr`（9401）、观测端口（9501/9502）、管理后台（9500 或 8080）一律绑 `127.0.0.1`；管理后台经 SSH 隧道访问：`ssh -L 9500:127.0.0.1:9500 <vps>`。
+- `config.yaml` 中设置 `gateway.require_account: true`，并替换 `admin.jwt_secret`、`admin.password`、隧道 PSK 等全部默认凭据。
+- 开启 `require_account` 后：非本机来源须命中 `account_binding` 表（Portal 账号认证写入，24 小时滑动过期）才会被签发 token；绑定查询出错时拒绝而非放行。realtime 层只认 `gw_token` 签发记录，登录层是唯一闸门。
+
+### 域名与证书
+
+- 自有域名 A 记录指向 VPS；`gateway.advertise_host` 填该域名。
+- 证书沿用单张自签 CA：SAN 需覆盖 `api.rf4game.ru`、`api.rf4game.com` 与自有域名。朋友机器安装该 CA 后，游戏客户端、浏览器 Portal、登陆器全部受信。
+- CA 私钥只保留在服务器与运维手中。朋友安装根证书存在被该 CA 中间人的理论风险，分发时附带说明；停玩后指导其从「受信任的根证书颁发机构」移除证书并删除 hosts 条目。
+
+### 运维流程
+
+1. VPS 上按前文完成构建、配置与 `seed`，启动 `gameserver` 与 `gateway`。
+2. 管理后台「账号管理」页创建账号（用户名 + 初始密码，自动建立玩家存档）。
+3. 把 `bin/rf4login.exe`、`bin/rf4login.exe.manifest` 与 `certs/server.crt`（改名 `ca.crt`）打包发给朋友，附上账号密码。
+4. 朋友解压后以管理员身份运行登陆器，填入服务器域名、账号、密码和游戏路径，点「启动游戏」。登陆器自动：认证并绑定当前出口 IP → 写 hosts → 安装 CA → 拉起游戏。之后双击即玩；家里宽带换 IP 无需任何手动操作。
+
+### 边界与限制
+
+- 同一出口 IP 被两个账号先后绑定时后绑定者胜出（熟人圈共用出口的场景少见，出现后重新认证即可恢复）。
+- 禁用账号立即切断新登录；正在游戏内的会话不主动踢出，token 过期后自然失效。
+- 未认证来源访问登录端点会得到 HTTP 403；该路径在真实客户端上的表现未逐项验证（不影响已认证玩家）。
+
 ## 数据
 
 主数据库是一个 SQLite 文件，通常为 `data/rf4server.db`，由 gameserver、gateway 和内嵌管理后台共享使用，并启用 WAL 模式。
@@ -181,7 +211,7 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 
 ## 安全与协议约束
 
-- 网关登录流程不会认证游戏账户。它会为配置的用户 ID 签发 token，而实时连接会接受结构有效、但未在当前 token 存储中注册的 token。请将网络访问边界视为信任边界，不要将服务暴露到公网。
+- 网关登录流程在默认配置下不认证游戏账户：它为配置的用户 ID 或按来源 IP 分配的用户 ID 签发 token。开启 `gateway.require_account` 后，非本机来源必须先经 Portal 账号认证绑定 IP 才会签发 token（见[公网部署（账号模式）](#公网部署账号模式)）；未开启时不要将服务暴露到公网。
 - 完整的登录 token 就是 RC4 密钥。输入和输出 RC4 流会跨帧连续。帧分配、加密和套接字写入必须通过会话写入器保持有序。
 - 在处理客户端帧之前先发送 ACK。改变这一顺序会破坏客户端协议。
 - 服务器到客户端的推送必须使用预期的顶层 value 结构，并通过响应契约检查。无效推送会被拒绝，而不会发送。
