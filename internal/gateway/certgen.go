@@ -42,6 +42,16 @@ func EnsureCert(certFile, keyFile, loginDomain string, extraSANs []string) error
 	if err != nil {
 		return err
 	}
+	// extraSANs 里的 IP 字面量进 IPAddresses（TLS 按类型匹配），其余进 DNSNames。
+	dnsNames := []string{loginDomain, "localhost"}
+	ipAddrs := []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}
+	for _, san := range extraSANs {
+		if ip := net.ParseIP(san); ip != nil {
+			ipAddrs = append(ipAddrs, ip)
+		} else {
+			dnsNames = append(dnsNames, san)
+		}
+	}
 	tmpl := x509.Certificate{
 		SerialNumber:          serial,
 		Subject:               pkix.Name{CommonName: loginDomain},
@@ -50,8 +60,8 @@ func EnsureCert(certFile, keyFile, loginDomain string, extraSANs []string) error
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
-		DNSNames:              append([]string{loginDomain, "localhost"}, extraSANs...),
-		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")},
+		DNSNames:              dnsNames,
+		IPAddresses:           ipAddrs,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
 	if err != nil {
