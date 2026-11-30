@@ -96,6 +96,10 @@ func NewServer(cfg config.Admin, db *store.DB, log logger, webFS fs.FS) *Server 
 	mux.HandleFunc("POST /api/players/skills/points", auth(s.handlePlayerSkillPoints))
 	mux.HandleFunc("POST /api/players/kick", auth(s.handleKick))
 	mux.HandleFunc("POST /api/players/ban", auth(s.handleBan))
+	mux.HandleFunc("GET /api/accounts", auth(s.handleAccountList))
+	mux.HandleFunc("POST /api/accounts", auth(s.handleAccountCreate))
+	mux.HandleFunc("POST /api/accounts/password", auth(s.handleAccountPassword))
+	mux.HandleFunc("POST /api/accounts/status", auth(s.handleAccountStatus))
 	mux.HandleFunc("GET /api/catalog/items", s.handleCatalogItems)   // 匿名只读：不登录也能看
 	mux.HandleFunc("GET /api/catalog/groups", s.handleCatalogGroups) // 匿名只读：不登录也能看
 	mux.HandleFunc("GET /api/stores", s.handleStores)                // 匿名只读：不登录也能看

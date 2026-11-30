@@ -8,6 +8,7 @@ import { tr, translateDom, startLangObserver } from './i18n.js';
 const NAV = [
   ['dashboard', '总览', '服务状态 · 在线 · 最近改动', 'home'],
   ['players', '玩家管理', '档案 · 资产 · 鱼护 · 技能 · 邮箱', 'users'],
+  ['accounts', '账号管理', '公网账号 · 开号 · 启停', 'users'],
   ['shop', '商店与库存', '改货架价格和库存', 'store'],
   ['rules', '钓场与鱼口', '玩法开关 · 出什么鱼 · 咬钩快慢', 'water'],
   ['waters', '水域与鱼种', '每个水域出哪些鱼', 'map'],
@@ -22,6 +23,7 @@ const NAV = [
 const PAGES = {
   dashboard: () => import('./pages/dashboard.js'),
   players: () => import('./pages/players.js'),
+  accounts: () => import('./pages/accounts.js'),
   mail: () => import('./pages/mail.js'),
   rules: () => import('./pages/rules.js'),
   waters: () => import('./pages/waters.js'),
