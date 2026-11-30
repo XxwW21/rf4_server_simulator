@@ -1,6 +1,6 @@
 # 奖杯/蓝冠鱼邮件奖励
 
-Status: in-progress
+Status: done
 
 ## Problem Statement
 

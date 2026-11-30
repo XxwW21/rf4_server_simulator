@@ -3672,9 +3672,42 @@ func (s *Server) notifyFishLanded(sess *Session, f *RolledFish, newRecord bool) 
 	kind := fishAnnouncementKind(f.Grade)
 	if kind != 0 && s.tunableF("fish_tv_kv", 1) != 0 {
 		sess.pushChatProbe(27, kind, "", s.fishLandedKV(f))
-		return
+	} else if text := s.fishLandedText(f, newRecord); text != "" {
+		sess.pushSystemChat(text)
 	}
-	if text := s.fishLandedText(f, newRecord); text != "" {
+	// fish_tv_broadcast（默认关）：奖杯/蓝冠加发一条全服公屏播报，文案含
+	// 玩家名；本人已有上面的播报，这里只推其他在线会话。
+	if f.Grade >= 3 && s.tunableF("fish_tv_broadcast", 0) == 1 {
+		s.broadcastFishLanded(sess, f)
+	}
+}
+
+// broadcastFishLanded 稀有鱼全服播报（fish_tv_broadcast，默认关）：玩家钓到
+// 奖杯（grade 3）或蓝冠（grade 4）时，向其他在线玩家发一条公屏文本播报。
+// 官方模板 KV 只有鱼名和重量两个键，放不下玩家名，因此全服播报走系统文本。
+func (s *Server) broadcastFishLanded(fisher *Session, f *RolledFish) {
+	name := "玩家"
+	if s.DB != nil && fisher != nil && fisher.Userid > 0 {
+		if p, err := s.DB.GetProfile(s.dbCtx(), fisher.Userid); err == nil && p != nil {
+			if n := strings.TrimSpace(p.Name); n != "" {
+				name = n
+			}
+		}
+	}
+	fishName := s.speciesZhName(s.dbCtx(), f.Species)
+	if fishName == "" {
+		fishName = f.Species
+	}
+	text := fmt.Sprintf("恭喜 %s 钓获%s：%s %s", name, gradeZhName(f.Grade), fishName, formatWeightG(f.WeightG))
+	s.mu.Lock()
+	targets := make([]*Session, 0, len(s.sessions))
+	for _, sess := range s.sessions {
+		if sess != nil && sess != fisher && !sess.Closed() {
+			targets = append(targets, sess)
+		}
+	}
+	s.mu.Unlock()
+	for _, sess := range targets {
 		sess.pushSystemChat(text)
 	}
 }
