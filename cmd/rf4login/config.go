@@ -11,7 +11,7 @@ import (
 
 // Config 登陆器本地配置，与 exe 同目录的 config.json。
 type Config struct {
-	Server         string `json:"server"`
+	Server         string `json:"server"`          // 保留字段仅为兼容旧配置文件；运行时被硬编码值覆盖
 	Username       string `json:"username"`
 	PasswordCipher string `json:"password_cipher"` // DPAPI 密文的 base64，绝不落明文
 	GamePath       string `json:"game_path"`

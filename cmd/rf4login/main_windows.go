@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,16 +15,15 @@ import (
 	"github.com/lxn/walk"
 )
 
-// 客户端固定请求的登录域名（hosts 指向服务器 IP）。
-var loginDomains = []string{"api.rf4game.ru", "api.rf4game.com"}
-
 // exe 旁的文件
 var (
-	exeDir   string
-	cfgPath  string
-	caPath   string
-	logPath  string
-	hostsPath = `C:\Windows\System32\drivers\etc\hosts`
+	exeDir        string
+	cfgPath       string
+	caPath        string
+	proxyCertPath string
+	proxyKeyPath  string
+	logPath       string
+	hostsPath     = `C:\Windows\System32\drivers\etc\hosts`
 )
 
 // logFile 始终落盘：GUI 程序没有控制台，静默退出只能靠日志诊断。
@@ -53,6 +51,8 @@ func main() {
 	exeDir = filepath.Dir(exe)
 	cfgPath = filepath.Join(exeDir, "config.json")
 	caPath = filepath.Join(exeDir, "ca.crt")
+	proxyCertPath = filepath.Join(exeDir, "proxy.crt")
+	proxyKeyPath = filepath.Join(exeDir, "proxy.key")
 	logPath = filepath.Join(exeDir, "rf4login.log")
 	logFilef("启动，exe=%s", exe)
 
@@ -62,6 +62,8 @@ func main() {
 		logFilef("配置读取失败（按空配置继续）: %v", err)
 		cfg = &Config{}
 	}
+	// 服务器地址硬编码，忽略配置文件中的历史值。
+	cfg.Server = upstreamServer
 
 	mw, err := walk.NewMainWindow()
 	if err != nil {
@@ -91,11 +93,12 @@ func main() {
 		return ed
 	}
 	serverEd := mkRow("服务器")
+	serverEd.SetEnabled(false)
+	serverEd.SetText(upstreamServer)
 	userEd := mkRow("账号")
 	passEd := mkRow("密码")
 	passEd.SetPasswordMode(true)
 	gameEd := mkRow("游戏路径")
-	serverEd.SetText(cfg.Server)
 	userEd.SetText(cfg.Username)
 	gameEd.SetText(cfg.GamePath)
 
@@ -172,32 +175,31 @@ func main() {
 		}
 		logf("认证成功（uid=%d）", uid)
 
-		serverHost, _, _ := net.SplitHostPort(cfg.Server)
-		if serverHost == "" {
-			serverHost = cfg.Server
-		}
-		var ip string
-		if parsed := net.ParseIP(serverHost); parsed != nil {
-			ip = parsed.String()
-		} else {
-			ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", serverHost)
-			if err != nil || len(ips) == 0 {
-				logf("解析服务器地址失败: %v", err)
-				return
-			}
-			ip = ips[0].String()
-		}
-		if err := applyHostsBlock(hostsPath, renderHostsBlock(ip, loginDomains)); err != nil {
+		// hosts 指向本地反代：游戏客户端的 SNI 只到本机为止，云端按 SNI 的
+		// 备案过滤无从命中（实测京东云对未备案域名直接 RST）。
+		if err := applyHostsBlock(hostsPath, renderHostsBlock("127.0.0.1", loginDomains)); err != nil {
 			logf("%v", err)
 			return
 		}
-		logf("hosts 已指向 %s", ip)
+		logf("hosts 已指向本地反代 127.0.0.1")
 
-		if err := ensureCAInstalled(caPath); err != nil {
+		proxyCert, err := ensureProxyCert(proxyCertPath, proxyKeyPath)
+		if err != nil {
+			logf("准备本地反代证书失败: %v", err)
+			return
+		}
+		// 装进系统信任区的是本地反代证书而非服务器 CA：游戏客户端只和本地
+		// 反代说话；服务器 CA 私钥不出服务器。
+		if err := ensureCAInstalled(proxyCertPath); err != nil {
 			logf("%v", err)
 			return
 		}
-		logf("证书就绪")
+		logf("本地反代证书就绪")
+
+		if err := startProxy(proxyListenAddr, upstreamServer+":443", proxyCert, pool, logf); err != nil {
+			logf("%v", err)
+			return
+		}
 
 		cmd := exec.Command(cfg.GamePath, "-region", "CN")
 		cmd.Dir = filepath.Dir(cfg.GamePath)
@@ -225,7 +227,7 @@ func main() {
 		if autoStart {
 			go startGame()
 		} else {
-			go logf("首次使用：填写服务器、账号、密码和游戏路径，点「保存配置」")
+			go logf("首次使用：填写账号、密码和游戏路径，点「保存配置」")
 		}
 	})
 	// 命令式 NewMainWindow 创建风格不含 WS_VISIBLE，必须显式 Show；

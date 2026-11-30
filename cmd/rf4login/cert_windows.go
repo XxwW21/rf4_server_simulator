@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-// ensureCAInstalled 把随包 ca.crt 装进「受信任的根证书颁发机构」（游戏客户端
+// ensureCAInstalled 把指定证书装进「受信任的根证书颁发机构」（游戏客户端
 // 与浏览器用系统信任区；登陆器自身用 LoadCAPool，不依赖这里）。
 // 已安装（按 SHA1 thumbprint 判定）则跳过；写入需要管理员权限。
 func ensureCAInstalled(caPath string) error {
