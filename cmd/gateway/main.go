@@ -60,7 +60,7 @@ func main() {
 	log.Info("SQLite 已连接", "path", cfg.SQLite.Path, "static", cfg.SQLite.StaticPath)
 
 	// ---- TLS 证书 ----
-	if err := gateway.EnsureCert(cfg.Gateway.CertFile, cfg.Gateway.KeyFile, cfg.Gateway.LoginDomain); err != nil {
+	if err := gateway.EnsureCert(cfg.Gateway.CertFile, cfg.Gateway.KeyFile, cfg.Gateway.LoginDomain, cfg.Gateway.TLSExtraSANs); err != nil {
 		log.Error("TLS 证书不可用", "err", err)
 		os.Exit(1)
 	}
