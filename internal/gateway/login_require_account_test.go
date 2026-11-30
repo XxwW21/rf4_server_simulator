@@ -1,0 +1,158 @@
+package gateway
+
+import (
+	"context"
+	"crypto/tls"
+	"fmt"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"rf4server/internal/config"
+	"rf4server/internal/logging"
+	"rf4server/internal/store"
+)
+
+// newLoginGateTestServer 装配带真实 SQLiteStore 的 LoginServer（不监听端口），
+// 让 require_account 闸门测试直接打到 handleLogin。
+func newLoginGateTestServer(t *testing.T, db *store.DB, require bool) (*LoginServer, *SQLiteStore) {
+	t.Helper()
+	dir := t.TempDir()
+	cfg := config.Gateway{
+		CertFile:      filepath.Join(dir, "cert.pem"),
+		KeyFile:       filepath.Join(dir, "key.pem"),
+		AdvertiseHost: "127.0.0.1",
+		AdvertisePort: 9341,
+		Region:        "CN",
+		ServerName:    "t",
+		LoginDomain:   "api.rf4game.ru",
+		TokenTTL:      1,
+		UseridStart:   1000001,
+		RequireAccount: require,
+	}
+	if err := EnsureCert(cfg.CertFile, cfg.KeyFile, cfg.LoginDomain); err != nil {
+		t.Fatal(err)
+	}
+	log := logging.Discard()
+	st := NewSQLiteStore(db, log)
+	s, err := NewLoginServer(cfg, st, log, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, st
+}
+
+func openGateTestDB(t *testing.T) *store.DB {
+	t.Helper()
+	db, err := store.Open(filepath.Join(t.TempDir(), "gate.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func callLogin(s *LoginServer, remote string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", "https://api.rf4game.ru/login.php", nil)
+	r.RemoteAddr = remote
+	r.TLS = &tls.ConnectionState{}
+	w := httptest.NewRecorder()
+	s.handleLogin(w, r)
+	return w
+}
+
+func tokenCount(t *testing.T, db *store.DB) int {
+	t.Helper()
+	var n int
+	if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM gw_token`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestRequireAccountRejectsUnbound(t *testing.T) {
+	db := openGateTestDB(t)
+	s, _ := newLoginGateTestServer(t, db, true)
+	before := tokenCount(t, db)
+	w := callLogin(s, "203.0.113.9:5000")
+	if w.Code != 403 {
+		t.Fatalf("未绑定来源应 403，实得 %d body=%s", w.Code, w.Body)
+	}
+	if got := tokenCount(t, db); got != before {
+		t.Fatalf("拒绝后不得签发 token: %d → %d", before, got)
+	}
+}
+
+func TestRequireAccountBoundLogin(t *testing.T) {
+	db := openGateTestDB(t)
+	ctx := context.Background()
+	acc, err := db.CreateAccount(ctx, "gate_user", "h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.BindAccountIP(ctx, acc.ID, "203.0.113.10", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	s, st := newLoginGateTestServer(t, db, true)
+	w := callLogin(s, "203.0.113.10:5000")
+	if w.Code != 200 {
+		t.Fatalf("已绑定来源应 200，实得 %d body=%s", w.Code, w.Body)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "<userid>"+strconv.FormatInt(acc.Userid, 10)+"</userid>") {
+		t.Fatalf("响应 userid 应为绑定账号 uid=%d: %s", acc.Userid, body)
+	}
+	// XML 里的 token 必须已登记，否则 realtime 会拒
+	start := strings.Index(body, "<token>")
+	end := strings.Index(body, "</token>")
+	if start < 0 || end < 0 {
+		t.Fatalf("响应缺 token: %s", body)
+	}
+	tok := body[start+len("<token>") : end]
+	if _, found, err := st.LookupToken(ctx, tok); err != nil || !found {
+		t.Fatalf("签发 token 未登记: found=%v err=%v", found, err)
+	}
+}
+
+func TestRequireAccountLookupErrorDenies(t *testing.T) {
+	db := openGateTestDB(t)
+	s, _ := newLoginGateTestServer(t, db, true)
+	s.boundUID = func(context.Context, string, time.Time) (int64, bool, error) {
+		return 0, false, fmt.Errorf("注入读库故障")
+	}
+	before := tokenCount(t, db)
+	w := callLogin(s, "203.0.113.11:5000")
+	if w.Code == 200 {
+		t.Fatal("绑定查询出错时必须拒绝，不得放行")
+	}
+	if got := tokenCount(t, db); got != before {
+		t.Fatalf("出错路径不得签发 token: %d → %d", before, got)
+	}
+}
+
+func TestRequireAccountLoopbackBypass(t *testing.T) {
+	db := openGateTestDB(t)
+	s, _ := newLoginGateTestServer(t, db, true)
+	w := callLogin(s, "127.0.0.1:5000")
+	if w.Code != 200 {
+		t.Fatalf("本机回环应放行，实得 %d body=%s", w.Code, w.Body)
+	}
+	if !strings.Contains(w.Body.String(), "<userid>1000001</userid>") {
+		t.Fatalf("回环应走本机固定 userid: %s", w.Body)
+	}
+}
+
+func TestRequireAccountOffUnchanged(t *testing.T) {
+	db := openGateTestDB(t)
+	s, _ := newLoginGateTestServer(t, db, false)
+	w := callLogin(s, "203.0.113.12:5000")
+	if w.Code != 200 {
+		t.Fatalf("开关关闭时既有行为不变，实得 %d", w.Code)
+	}
+}

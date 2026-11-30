@@ -63,11 +63,22 @@ type LoginServer struct {
 	compatLn  net.Listener
 	userid    int64 // 本进程内递增序号，共享序号不可用时使用
 	ipUID     *ipUIDTable
+	// requireAccount 开启时，非回环来源必须命中 boundUID（Portal 账号认证写入的
+	// IP→账号绑定）才签发 token；boundUID 为 nil 表示装配失败，宁拒不放。
+	requireAccount bool
+	boundUID       func(ctx context.Context, ip string, now time.Time) (int64, bool, error)
 }
 
 // NewLoginServer 构建登录服务（含观测指标注册）。
 func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metrics.Server) (*LoginServer, error) {
-	s := &LoginServer{cfg: cfg, store: store, log: log, ipUID: newIPUIDTable(cfg)}
+	s := &LoginServer{cfg: cfg, store: store, log: log, ipUID: newIPUIDTable(cfg), requireAccount: cfg.RequireAccount}
+	if cfg.RequireAccount {
+		if storage, ok := store.(*SQLiteStore); ok {
+			s.boundUID = storage.DB.BoundUserid
+		} else {
+			log.Warn("require_account 已开启但存储非 SQLite，拒绝所有非本机登录")
+		}
+	}
 	cert, err := tls.LoadX509KeyPair(cfg.CertFile, cfg.KeyFile)
 	if err != nil {
 		return nil, fmt.Errorf("加载 TLS 证书: %w", err)
@@ -181,6 +192,29 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// 客户端登录不发送账号凭据；本机固定 userid，其他来源 IP 分配独立 userid，
 	// 这样同一台机器重登档案连续，Radmin/局域网多客户端也能各自有账号。
 	userid := s.useridForRemote(r.RemoteAddr)
+	if s.requireAccount && !isLoopbackRemote(r.RemoteAddr) {
+		// 公网账号模式：只有经 Portal 账号认证绑定过来源 IP 的连接才签发 token。
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		if s.boundUID == nil {
+			loginErrors.Inc()
+			s.log.Error("require_account 开启但绑定查询未装配，拒绝", "remote", r.RemoteAddr)
+			http.Error(w, "account required", http.StatusForbidden)
+			return
+		}
+		uid, bound, err := s.boundUID(r.Context(), host, time.Now())
+		if err != nil {
+			loginErrors.Inc()
+			s.log.Error("绑定查询失败，拒绝", "remote", r.RemoteAddr, "err", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !bound {
+			s.log.Warn("未绑定来源，拒绝登录", "remote", r.RemoteAddr)
+			http.Error(w, "account required", http.StatusForbidden)
+			return
+		}
+		userid = uid
+	}
 	if userid <= 0 {
 		userid, _ = s.nextUserid(r.Context())
 	}
@@ -303,6 +337,17 @@ func NewLogintoken(userid int64) string {
 }
 
 // ---- 局域网/Radmin 多账号：按来源 IP 分配 userid ----
+
+// isLoopbackRemote 判定来源是否本机回环；require_account 开启时本机仍放行，
+// 方便运维本机验证。
+func isLoopbackRemote(remote string) bool {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		host = remote
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
 
 func (s *LoginServer) useridForRemote(remote string) int64 {
 	host, _, err := net.SplitHostPort(remote)
