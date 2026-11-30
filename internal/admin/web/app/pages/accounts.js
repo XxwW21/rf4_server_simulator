@@ -1,6 +1,6 @@
 // 账号管理：公网账号模式下开号、重置密码、启停。
 // 账号认证发生在游戏客户端之外（Portal/登陆器），这里只管生命周期。
-import { h, api, apiList, post, pageHead, work, ib, h2s, hint, note, bullets, empty, btn, getToken, loginDialog, toast, errText, timeText } from '../core.js';
+import { h, api, post, pageHead, work, ib, h2s, hint, note, bullets, empty, btn, getToken, loginDialog, toast, errText, timeText } from '../core.js';
 
 export default async function accounts() {
   if (!getToken()) {
@@ -16,8 +16,10 @@ export default async function accounts() {
 
   const tbody = h('tbody');
   const load = async () => {
-    const data = await apiList('/api/accounts');
-    const rows = Array.isArray(data) ? data : (data && data.accounts) || [];
+    // 后端返回 {accounts:[...]} 信封；apiList 会把非数组响应兜底成空数组，
+    // 这里必须用裸 api 取信封。
+    const data = await api('/api/accounts');
+    const rows = (data && Array.isArray(data.accounts)) ? data.accounts : [];
     tbody.replaceChildren(...(rows.length ? rows.map((a) => {
       const statusBtn = a.status === 'active'
         ? btn('禁用', async () => {
