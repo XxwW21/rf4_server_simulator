@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -22,18 +23,19 @@ func newLoginGateTestServer(t *testing.T, db *store.DB, require bool) (*LoginSer
 	t.Helper()
 	dir := t.TempDir()
 	cfg := config.Gateway{
-		CertFile:      filepath.Join(dir, "cert.pem"),
-		KeyFile:       filepath.Join(dir, "key.pem"),
-		AdvertiseHost: "127.0.0.1",
-		AdvertisePort: 9341,
-		Region:        "CN",
-		ServerName:    "t",
-		LoginDomain:   "api.rf4game.ru",
-		TokenTTL:      1,
-		UseridStart:   1000001,
+		CertFile:       filepath.Join(dir, "cert.pem"),
+		KeyFile:        filepath.Join(dir, "key.pem"),
+		UseridMapFile:  filepath.Join(dir, "ip_uids.json"), // 测试不得向源码树写真实文件
+		AdvertiseHost:  "127.0.0.1",
+		AdvertisePort:  9341,
+		Region:         "CN",
+		ServerName:     "t",
+		LoginDomain:    "api.rf4game.ru",
+		TokenTTL:       1,
+		UseridStart:    1000001,
 		RequireAccount: require,
 	}
-	if err := EnsureCert(cfg.CertFile, cfg.KeyFile, cfg.LoginDomain); err != nil {
+	if err := EnsureCert(cfg.CertFile, cfg.KeyFile, cfg.LoginDomain, nil); err != nil {
 		t.Fatal(err)
 	}
 	log := logging.Discard()
@@ -154,5 +156,31 @@ func TestRequireAccountOffUnchanged(t *testing.T) {
 	w := callLogin(s, "203.0.113.12:5000")
 	if w.Code != 200 {
 		t.Fatalf("开关关闭时既有行为不变，实得 %d", w.Code)
+	}
+}
+
+// I2：被拒绝的未认证来源不得在 ipUID 表留条目（闸门必须先于 useridForRemote）。
+func TestRequireAccountRejectDoesNotTouchIPUID(t *testing.T) {
+	db := openGateTestDB(t)
+	s, _ := newLoginGateTestServer(t, db, true)
+	w := callLogin(s, "203.0.113.20:5000")
+	if w.Code != 403 {
+		t.Fatalf("应 403，实得 %d", w.Code)
+	}
+	if _, err := os.Stat(s.cfg.UseridMapFile); !os.IsNotExist(err) {
+		t.Fatalf("被拒来源不得创建/写入 ipUID 映射文件: err=%v", err)
+	}
+}
+
+// I3：登录接口按来源 IP 限流（抗公网扫描），超限 429 且不签发 token。
+func TestLoginRateLimit(t *testing.T) {
+	db := openGateTestDB(t)
+	s, _ := newLoginGateTestServer(t, db, false)
+	var last *httptest.ResponseRecorder
+	for i := 0; i <= loginRatePerMinute; i++ {
+		last = callLogin(s, "203.0.113.30:5000")
+	}
+	if last.Code != 429 {
+		t.Fatalf("第 %d 次请求应 429，实得 %d", loginRatePerMinute+1, last.Code)
 	}
 }

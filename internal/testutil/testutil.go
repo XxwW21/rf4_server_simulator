@@ -68,7 +68,7 @@ func StartGatewayWithStore(t *testing.T, tunnelAddr, psk string, store gateway.S
 		TransportKeepaliveSec: 3600,
 		TokenTTL:              1,
 	}
-	if err := gateway.EnsureCert(cfg.CertFile, cfg.KeyFile, cfg.LoginDomain); err != nil {
+	if err := gateway.EnsureCert(cfg.CertFile, cfg.KeyFile, cfg.LoginDomain, nil); err != nil {
 		t.Fatal(err)
 	}
 	log := logging.Discard()

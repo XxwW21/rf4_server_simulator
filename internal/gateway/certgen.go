@@ -15,9 +15,11 @@ import (
 	"time"
 )
 
-// EnsureCert 确保存在 TLS 证书；缺失时自动生成自签名证书（SAN 覆盖登录域名/本机）。
+// EnsureCert 确保存在 TLS 证书；缺失时自动生成自签名证书（SAN 覆盖登录域名、
+// extraSANs 与本机）。公网账号模式下 extraSANs 应含 api.rf4game.com 与自有域名：
+// 客户端会请求 .com 变体，登陆器以自有域名做 TLS ServerName。
 // 客户端需要信任该证书（由用户安装到受信任的根证书颁发机构）。
-func EnsureCert(certFile, keyFile, loginDomain string) error {
+func EnsureCert(certFile, keyFile, loginDomain string, extraSANs []string) error {
 	if certFile != "" && keyFile != "" {
 		if _, err := os.Stat(certFile); err == nil {
 			if _, err := os.Stat(keyFile); err == nil {
@@ -48,7 +50,7 @@ func EnsureCert(certFile, keyFile, loginDomain string) error {
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
-		DNSNames:              []string{loginDomain, "localhost"},
+		DNSNames:              append([]string{loginDomain, "localhost"}, extraSANs...),
 		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)

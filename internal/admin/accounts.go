@@ -106,9 +106,13 @@ func (s *Server) handleAccountPassword(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 500, "重置密码失败")
 		return
 	}
+	target := ""
+	if acc, err := s.db.AccountByID(r.Context(), req.ID); err == nil {
+		target = acc.Username
+	}
 	aw := adminWrite{admin: adminOf(r)}
 	aw.markBusinessApplied()
-	aw.audit("account_password", "", "")
+	aw.audit("account_password", target, "")
 	if !s.commitAdmin(r.Context(), w, aw) {
 		return
 	}
@@ -132,9 +136,13 @@ func (s *Server) handleAccountStatus(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 400, err.Error())
 		return
 	}
+	target := ""
+	if acc, err := s.db.AccountByID(r.Context(), req.ID); err == nil {
+		target = acc.Username
+	}
 	aw := adminWrite{admin: adminOf(r)}
 	aw.markBusinessApplied()
-	aw.audit("account_status", "", req.Status)
+	aw.audit("account_status", target, req.Status)
 	if !s.commitAdmin(r.Context(), w, aw) {
 		return
 	}

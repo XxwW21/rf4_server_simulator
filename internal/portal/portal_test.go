@@ -224,3 +224,18 @@ func TestAccountSessionRateLimit(t *testing.T) {
 		t.Fatalf("限流后应 429，实得 %d body=%s", w.Code, w.Body)
 	}
 }
+
+// 密码喷洒：同一来源 IP 用不同用户名试错也必须在总量窗口内被锁定；
+// 否则攻击者固定弱密码遍历用户名即可绕过 账号|IP 级限流。
+func TestAccountSessionSprayLockout(t *testing.T) {
+	s, db := openAccountPortal(t)
+	mustAccount(t, db, "victim", "secret123")
+	for i := 0; i < loginSprayLimit; i++ {
+		body := `{"username":"user` + strings.Repeat("x", 1) + string(rune('a'+i%26)) + string(rune('a'+i/26)) + `","password":"wrong"}`
+		postAccountSession(t, s, body, "192.0.2.20:5000")
+	}
+	w := postAccountSession(t, s, `{"username":"victim","password":"secret123"}`, "192.0.2.20:5001")
+	if w.Code != 429 {
+		t.Fatalf("喷洒锁定后应 429，实得 %d body=%s", w.Code, w.Body)
+	}
+}

@@ -107,6 +107,19 @@ func (d *DB) AccountByUsername(ctx context.Context, username string) (*Account, 
 	return a, nil
 }
 
+// AccountByID 按主键取账号；不存在返回 sql.ErrNoRows。
+func (d *DB) AccountByID(ctx context.Context, id int64) (*Account, error) {
+	a := &Account{}
+	err := d.SQL.QueryRowContext(ctx, `
+		SELECT id, userid, username, password_hash, status, created_ts, updated_ts
+		FROM account WHERE id=?`, id).
+		Scan(&a.ID, &a.Userid, &a.Username, &a.PasswordHash, &a.Status, &a.CreatedTS, &a.UpdatedTS)
+	if err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
 // ListAccounts 列出全部账号（管理后台用），按创建顺序。
 func (d *DB) ListAccounts(ctx context.Context) ([]Account, error) {
 	rows, err := d.SQL.QueryContext(ctx, `

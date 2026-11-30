@@ -45,3 +45,4 @@ tools/*
 # 镜像内的预置 Docker 配置
 !/docker/config.yaml
 /docker/.env
+gateway_ip_uids.json

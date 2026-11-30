@@ -183,7 +183,7 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 ### 域名与证书
 
 - 自有域名 A 记录指向 VPS；`gateway.advertise_host` 填该域名。
-- 证书沿用单张自签 CA：SAN 需覆盖 `api.rf4game.ru`、`api.rf4game.com` 与自有域名。朋友机器安装该 CA 后，游戏客户端、浏览器 Portal、登陆器全部受信。
+- 证书沿用单张自签 CA：`gateway.tls_extra_sans` 填 `["api.rf4game.com", "<自有域名>"]`（首次启动自动生成证书时生效；已生成的旧证书需删除 `certs/server.crt`/`server.key` 后重建）。朋友机器安装该 CA 后，游戏客户端、浏览器 Portal、登陆器全部受信。
 - CA 私钥只保留在服务器与运维手中。朋友安装根证书存在被该 CA 中间人的理论风险，分发时附带说明；停玩后指导其从「受信任的根证书颁发机构」移除证书并删除 hosts 条目。
 
 ### 运维流程

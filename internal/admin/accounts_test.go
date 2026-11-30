@@ -128,3 +128,22 @@ func jsonNumber(v int64) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+// 账号密码重置与启停必须在审计日志里留下操作对象（否则公网账号体系无法追责）。
+func TestAccountsAuditTarget(t *testing.T) {
+	s, db, token := newAccountAdmin(t)
+	accountCall(t, s, token, "POST", "/api/accounts", `{"username":"audited","password":"password123"}`)
+	acc, _ := db.AccountByUsername(t.Context(), "audited")
+	accountCall(t, s, token, "POST", "/api/accounts/password", `{"id":`+jsonNumber(acc.ID)+`,"password":"newpass456"}`)
+	accountCall(t, s, token, "POST", "/api/accounts/status", `{"id":`+jsonNumber(acc.ID)+`,"status":"disabled"}`)
+	for _, action := range []string{"account_create", "account_password", "account_status"} {
+		var target string
+		err := db.SQL.QueryRow(`SELECT target FROM audit_log WHERE action=? ORDER BY id DESC LIMIT 1`, action).Scan(&target)
+		if err != nil {
+			t.Fatalf("审计缺 %s 行: %v", action, err)
+		}
+		if target != "audited" {
+			t.Fatalf("%s 审计 target=%q，期望账号名", action, target)
+		}
+	}
+}

@@ -67,11 +67,45 @@ type LoginServer struct {
 	// IP→账号绑定）才签发 token；boundUID 为 nil 表示装配失败，宁拒不放。
 	requireAccount bool
 	boundUID       func(ctx context.Context, ip string, now time.Time) (int64, bool, error)
+	// 登录限流：单来源 IP 每分钟请求上限（抗公网扫描），回环来源不参与。
+	loginMu   sync.Mutex
+	loginHits map[string]ipWindow
+}
+
+// loginRatePerMinute 单来源 IP 每分钟登录请求上限。
+const loginRatePerMinute = 10
+
+// ipWindow 固定窗口计数。
+type ipWindow struct {
+	start time.Time
+	count int
+}
+
+// loginLimited 记录一次来源 IP 的登录请求并报告是否超限；窗口过期自动重置，
+// 表超过 4096 条时顺手清扫过期窗口，避免扫描面下无界增长。
+func (s *LoginServer) loginLimited(host string) bool {
+	now := time.Now()
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	hw := s.loginHits[host]
+	if now.Sub(hw.start) > time.Minute {
+		hw = ipWindow{start: now}
+	}
+	hw.count++
+	s.loginHits[host] = hw
+	if len(s.loginHits) > 4096 {
+		for k, v := range s.loginHits {
+			if now.Sub(v.start) > time.Minute {
+				delete(s.loginHits, k)
+			}
+		}
+	}
+	return hw.count > loginRatePerMinute
 }
 
 // NewLoginServer 构建登录服务（含观测指标注册）。
 func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metrics.Server) (*LoginServer, error) {
-	s := &LoginServer{cfg: cfg, store: store, log: log, ipUID: newIPUIDTable(cfg), requireAccount: cfg.RequireAccount}
+	s := &LoginServer{cfg: cfg, store: store, log: log, ipUID: newIPUIDTable(cfg), requireAccount: cfg.RequireAccount, loginHits: map[string]ipWindow{}}
 	if cfg.RequireAccount {
 		if storage, ok := store.(*SQLiteStore); ok {
 			s.boundUID = storage.DB.BoundUserid
@@ -189,12 +223,16 @@ func (s *LoginServer) Shutdown(ctx context.Context) error {
 func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 	loginRequests.Inc()
 	_ = r.Body.Close()
-	// 客户端登录不发送账号凭据；本机固定 userid，其他来源 IP 分配独立 userid，
-	// 这样同一台机器重登档案连续，Radmin/局域网多客户端也能各自有账号。
-	userid := s.useridForRemote(r.RemoteAddr)
-	if s.requireAccount && !isLoopbackRemote(r.RemoteAddr) {
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	loopback := isLoopbackRemote(r.RemoteAddr)
+	if !loopback && s.loginLimited(host) {
+		http.Error(w, "too many requests", http.StatusTooManyRequests)
+		return
+	}
+	var userid int64
+	if s.requireAccount && !loopback {
 		// 公网账号模式：只有经 Portal 账号认证绑定过来源 IP 的连接才签发 token。
-		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		// 闸门前置：被拒来源全程不触碰 ipUID 表，避免扫描面下映射文件无界增长。
 		if s.boundUID == nil {
 			loginErrors.Inc()
 			s.log.Error("require_account 开启但绑定查询未装配，拒绝", "remote", r.RemoteAddr)
@@ -214,9 +252,13 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		userid = uid
-	}
-	if userid <= 0 {
-		userid, _ = s.nextUserid(r.Context())
+	} else {
+		// 客户端登录不发送账号凭据；本机固定 userid，其他来源 IP 分配独立 userid，
+		// 这样同一台机器重登档案连续，Radmin/局域网多客户端也能各自有账号。
+		userid = s.useridForRemote(r.RemoteAddr)
+		if userid <= 0 {
+			userid, _ = s.nextUserid(r.Context())
+		}
 	}
 	info := TokenInfo{Userid: userid, IssuedAt: time.Now().Unix(), Region: s.cfg.Region}
 	ttl := time.Duration(s.cfg.TokenTTL) * 24 * time.Hour

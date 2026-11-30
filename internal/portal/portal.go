@@ -36,7 +36,14 @@ type Server struct {
 	mu       sync.Mutex
 	sessions map[string]session
 	failures map[string]loginFailures
+	sprays   map[string]ipSprayWindow
 	mux      *http.ServeMux
+}
+
+// ipSprayWindow 来源 IP 级失败总量窗口（与用户名无关）。
+type ipSprayWindow struct {
+	start time.Time
+	count int
 }
 
 // loginFailures 账号登录限流：同一 来源IP|用户名 连续失败达到上限后锁定一段时间。
@@ -50,6 +57,9 @@ const (
 	accountBindingTTL = 24 * time.Hour
 	loginFailLimit    = 5
 	loginLockDuration = 10 * time.Minute
+	// loginSprayLimit 单来源 IP 的登录失败总量窗口：密码喷洒（固定弱密码遍历
+	// 用户名）不触碰 账号|IP 级限流，必须另有与用户名无关的总量闸门。
+	loginSprayLimit = 20
 )
 
 // dummyPasswordHash 用户名不存在时也做一次 bcrypt 比较，避免时间侧信道区分
@@ -64,7 +74,7 @@ var dummyPasswordHash = func() string {
 
 // New uses the same source-address identity as game login; callers cannot choose a UID.
 func New(db *store.DB, resolve func(string) int64) *Server {
-	s := &Server{db: db, resolve: resolve, sessions: map[string]session{}, failures: map[string]loginFailures{}, mux: http.NewServeMux()}
+	s := &Server{db: db, resolve: resolve, sessions: map[string]session{}, failures: map[string]loginFailures{}, sprays: map[string]ipSprayWindow{}, mux: http.NewServeMux()}
 	s.mux.HandleFunc("POST /portal/api/session", s.login)
 	s.mux.HandleFunc("DELETE /portal/api/session", s.logout)
 	s.mux.HandleFunc("POST /portal/api/account/session", s.accountLogin)
@@ -164,8 +174,21 @@ func (s *Server) accountLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	key := remoteHost(r) + "|" + req.Username
 	s.mu.Lock()
+	// 来源 IP 总量窗口（抗喷洒）：窗口内失败过多，直接锁该 IP 一段时间。
+	ip := remoteHost(r)
+	sw := s.sprays[ip]
+	now := time.Now()
+	if now.Sub(sw.start) > loginLockDuration {
+		sw = ipSprayWindow{start: now}
+	}
+	if sw.count >= loginSprayLimit {
+		s.sprays[ip] = sw
+		s.mu.Unlock()
+		fail(w, 429, "尝试过多，请稍后重试")
+		return
+	}
 	f := s.failures[key]
-	if f.lockedUntil.After(time.Now()) {
+	if f.lockedUntil.After(now) {
 		s.mu.Unlock()
 		fail(w, 429, "尝试过多，请稍后重试")
 		return
@@ -190,6 +213,21 @@ func (s *Server) accountLogin(w http.ResponseWriter, r *http.Request) {
 			f.lockedUntil = time.Now().Add(loginLockDuration)
 		}
 		s.failures[key] = f
+		// IP 总量窗口计数；两表超过上限时顺手清扫过期条目，避免长期运行无界增长。
+		sw.count++
+		s.sprays[ip] = sw
+		if len(s.failures)+len(s.sprays) > 1024 {
+			for k, v := range s.failures {
+				if v.count == 0 && !v.lockedUntil.After(now) {
+					delete(s.failures, k)
+				}
+			}
+			for k, v := range s.sprays {
+				if now.Sub(v.start) > loginLockDuration {
+					delete(s.sprays, k)
+				}
+			}
+		}
 		s.mu.Unlock()
 		fail(w, 401, "账号或密码错误")
 		return
