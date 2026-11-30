@@ -29,6 +29,12 @@ go build -trimpath -ldflags "$ldflags -H=windowsgui" -o "bin/launcher.exe" "./cm
 if ($LASTEXITCODE -ne 0) { throw "build launcher failed" }
 Write-Host "build bin/launcher.exe ok"
 
+# rf4login 是朋友侧登陆器（GUI，不显示控制台窗口）；manifest 需随 exe 分发。
+go build -trimpath -ldflags "$ldflags -H=windowsgui" -o "bin/rf4login.exe" "./cmd/rf4login"
+if ($LASTEXITCODE -ne 0) { throw "build rf4login failed" }
+Copy-Item "cmd/rf4login/rf4login.exe.manifest" "bin/rf4login.exe.manifest" -Force
+Write-Host "build bin/rf4login.exe ok"
+
 # 新架构不再生成 admin.exe；清理旧版本遗留，避免误启动独立管理端口。
 Remove-Item -LiteralPath "bin/admin.exe" -Force -ErrorAction SilentlyContinue
 Write-Host "done -> bin/"
