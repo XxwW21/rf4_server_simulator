@@ -40,6 +40,9 @@ var RuntimeTables = []string{
 	"fish_weight_override", "fish_weight_base", "fish_bite_setting", "fish_grade_lines", "skill_link",
 	"fish_ecology", "skill_fish_effect_def", "skill_cast_effect_def", "hook_bite_profile", "fish_bait_override",
 	"fish_zone", "fish_zone_fish",
+	// 游戏账号与 IP 绑定：管理后台开号、Portal 认证写入、网关登录闸门读取，
+	// 属运行时授权状态（同 admin_user 先例），不进玩家存档。
+	"account", "account_binding",
 	// rf4records 官方周纪录捕获表：tools/fetch_rf4records.py（外部证据管道）写入，
 	// 运营数据，非静态资料也非玩家存档。
 	"rf4records_catch",

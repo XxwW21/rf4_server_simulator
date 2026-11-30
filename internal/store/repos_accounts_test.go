@@ -1,0 +1,153 @@
+package store
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func openAccountTestDB(t *testing.T) *DB {
+	t.Helper()
+	db, err := Open(filepath.Join(t.TempDir(), "accounts.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func TestCreateAccountAllocatesProfile(t *testing.T) {
+	db := openAccountTestDB(t)
+	ctx := context.Background()
+
+	acc, err := db.CreateAccount(ctx, "alice", "$2a$10$fakehash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acc.Userid <= 0 {
+		t.Fatalf("CreateAccount 未分配 uid: %+v", acc)
+	}
+	if acc.Status != "active" {
+		t.Fatalf("新账号 status=%q，期望 active", acc.Status)
+	}
+	if _, err := db.GetProfile(ctx, acc.Userid); err != nil {
+		t.Fatalf("建号后档案不存在: %v", err)
+	}
+	if _, err := db.CreateAccount(ctx, "alice", "$2a$10$other"); err == nil {
+		t.Fatal("重复 username 未报错")
+	}
+	got, err := db.AccountByUsername(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Userid != acc.Userid {
+		t.Fatalf("AccountByUsername uid=%d，期望 %d", got.Userid, acc.Userid)
+	}
+}
+
+func TestBindAndResolve(t *testing.T) {
+	db := openAccountTestDB(t)
+	ctx := context.Background()
+	acc, err := db.CreateAccount(ctx, "bob", "h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.BindAccountIP(ctx, acc.ID, "1.2.3.4", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	uid, ok, err := db.BoundUserid(ctx, "1.2.3.4", time.Now())
+	if err != nil || !ok {
+		t.Fatalf("BoundUserid ok=%v err=%v", ok, err)
+	}
+	if uid != acc.Userid {
+		t.Fatalf("BoundUserid uid=%d，期望 %d", uid, acc.Userid)
+	}
+}
+
+func TestBindingExpiryBoundary(t *testing.T) {
+	db := openAccountTestDB(t)
+	ctx := context.Background()
+	acc, err := db.CreateAccount(ctx, "carol", "h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.BindAccountIP(ctx, acc.ID, "1.2.3.5", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	// expires_ts == now 视为过期（绑定发生在当下，now+ttl 恰为过期点之后）
+	if _, ok, err := db.BoundUserid(ctx, "1.2.3.5", time.Now().Add(time.Hour)); err != nil || ok {
+		t.Fatalf("过期边界应不命中: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestBindingLastWriteWins(t *testing.T) {
+	db := openAccountTestDB(t)
+	ctx := context.Background()
+	a, err := db.CreateAccount(ctx, "dave", "h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := db.CreateAccount(ctx, "erin", "h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.BindAccountIP(ctx, a.ID, "1.2.3.6", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.BindAccountIP(ctx, b.ID, "1.2.3.6", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	uid, ok, err := db.BoundUserid(ctx, "1.2.3.6", time.Now())
+	if err != nil || !ok {
+		t.Fatalf("BoundUserid ok=%v err=%v", ok, err)
+	}
+	if uid != b.Userid {
+		t.Fatalf("后绑定者胜出: uid=%d，期望 %d", uid, b.Userid)
+	}
+}
+
+func TestDisabledAccountBindingInvalid(t *testing.T) {
+	db := openAccountTestDB(t)
+	ctx := context.Background()
+	acc, err := db.CreateAccount(ctx, "frank", "h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.BindAccountIP(ctx, acc.ID, "1.2.3.7", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetAccountStatus(ctx, acc.ID, "disabled"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := db.BoundUserid(ctx, "1.2.3.7", time.Now()); err != nil || ok {
+		t.Fatalf("禁用账号绑定应立即失效: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestNextUseridSharedCounter(t *testing.T) {
+	db := openAccountTestDB(t)
+	ctx := context.Background()
+	first, err := db.NextUserid(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := db.NextUserid(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second <= first {
+		t.Fatalf("NextUserid 未递增: %d → %d", first, second)
+	}
+	// 与既有 kv "userid_seq" 计数器同键
+	v, ok, err := db.KVGet(ctx, "userid_seq")
+	if err != nil || !ok {
+		t.Fatalf("kv userid_seq 未写入: ok=%v err=%v", ok, err)
+	}
+	if v != "2" {
+		t.Fatalf("kv userid_seq=%q，期望 2", v)
+	}
+}

@@ -1,0 +1,14 @@
+CREATE TABLE IF NOT EXISTS account(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  userid INTEGER NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_ts INTEGER NOT NULL,
+  updated_ts INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS account_binding(
+  ip TEXT PRIMARY KEY,
+  account_id INTEGER NOT NULL,
+  expires_ts INTEGER NOT NULL
+);
