@@ -228,5 +228,8 @@ func main() {
 			go logf("首次使用：填写服务器、账号、密码和游戏路径，点「保存配置」")
 		}
 	})
+	// 命令式 NewMainWindow 创建风格不含 WS_VISIBLE，必须显式 Show；
+	// 否则窗口以隐藏状态进消息循环，表现为"双击没反应"。
+	mw.Show()
 	mw.Run()
 }
