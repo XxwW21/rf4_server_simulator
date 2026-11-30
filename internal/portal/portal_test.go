@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"rf4server/internal/store"
 )
 
@@ -95,5 +97,130 @@ func TestPortalIdentityPurchaseReplayAndLogout(t *testing.T) {
 	}
 	if w := call("GET", "/portal/api/debug", "", "", own, ""); w.Code != 404 {
 		t.Fatal("excluded debug endpoint exposed")
+	}
+}
+
+// ---- 账号密码登录（公网账号模式）----
+
+func openAccountPortal(t *testing.T) (*Server, *store.DB) {
+	t.Helper()
+	db, err := store.Open(filepath.Join(t.TempDir(), "portal_account.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	s := New(db, func(string) int64 { return 0 })
+	return s, db
+}
+
+func postAccountSession(t *testing.T, s *Server, body, remote string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest("POST", "https://game.test/portal/api/account/session", strings.NewReader(body))
+	r.RemoteAddr = remote
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	return w
+}
+
+func mustAccount(t *testing.T, db *store.DB, username, password string) *store.Account {
+	t.Helper()
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc, err := db.CreateAccount(context.Background(), username, string(hash))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return acc
+}
+
+func TestAccountSessionSuccess(t *testing.T) {
+	s, db := openAccountPortal(t)
+	acc := mustAccount(t, db, "alice", "secret123")
+
+	w := postAccountSession(t, s, `{"username":"alice","password":"secret123"}`, "192.0.2.9:5000")
+	if w.Code != 200 {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body)
+	}
+	var resp struct {
+		Token string `json:"token"`
+		UID   int64  `json:"uid"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Token == "" || resp.UID != acc.Userid {
+		t.Fatalf("响应不符: %+v", resp)
+	}
+	// 绑定表出现来源 IP 行
+	uid, ok, err := db.BoundUserid(context.Background(), "192.0.2.9", time.Now())
+	if err != nil || !ok || uid != acc.Userid {
+		t.Fatalf("绑定未写入: uid=%d ok=%v err=%v", uid, ok, err)
+	}
+	// 携 token 调 profile 返回该 uid 档案
+	r := httptest.NewRequest("GET", "https://game.test/portal/api/profile", nil)
+	r.RemoteAddr = "192.0.2.9:5001"
+	r.Header.Set("Authorization", "Bearer "+resp.Token)
+	pw := httptest.NewRecorder()
+	s.ServeHTTP(pw, r)
+	if pw.Code != 200 {
+		t.Fatalf("profile code=%d body=%s", pw.Code, pw.Body)
+	}
+	if !strings.Contains(pw.Body.String(), `"userId":`) {
+		t.Fatalf("profile 响应异常: %s", pw.Body)
+	}
+}
+
+func TestAccountSessionBadCredentials(t *testing.T) {
+	s, db := openAccountPortal(t)
+	mustAccount(t, db, "bob", "secret123")
+
+	wrong := postAccountSession(t, s, `{"username":"bob","password":"wrong"}`, "192.0.2.10:5000")
+	if wrong.Code != 401 {
+		t.Fatalf("错误密码 code=%d", wrong.Code)
+	}
+	ghost := postAccountSession(t, s, `{"username":"nobody","password":"wrong"}`, "192.0.2.11:5000")
+	if ghost.Code != 401 {
+		t.Fatalf("不存在用户 code=%d", ghost.Code)
+	}
+	if wrong.Body.String() != ghost.Body.String() {
+		t.Fatalf("401 响应必须逐字节一致: %q vs %q", wrong.Body, ghost.Body)
+	}
+}
+
+func TestAccountSessionDisabled(t *testing.T) {
+	s, db := openAccountPortal(t)
+	acc := mustAccount(t, db, "carol", "secret123")
+	if err := db.SetAccountStatus(context.Background(), acc.ID, "disabled"); err != nil {
+		t.Fatal(err)
+	}
+	w := postAccountSession(t, s, `{"username":"carol","password":"secret123"}`, "192.0.2.12:5000")
+	if w.Code != 401 {
+		t.Fatalf("禁用账号 code=%d body=%s", w.Code, w.Body)
+	}
+	// 与错误密码响应逐字节一致
+	bad := postAccountSession(t, s, `{"username":"carol","password":"nope"}`, "192.0.2.13:5000")
+	if bad.Body.String() != w.Body.String() {
+		t.Fatalf("禁用与密码错误响应必须一致: %q vs %q", w.Body, bad.Body)
+	}
+}
+
+func TestAccountSessionRateLimit(t *testing.T) {
+	s, db := openAccountPortal(t)
+	mustAccount(t, db, "dave", "secret123")
+	for i := 0; i < 5; i++ {
+		w := postAccountSession(t, s, `{"username":"dave","password":"wrong"}`, "192.0.2.14:5000")
+		if w.Code != 401 {
+			t.Fatalf("第 %d 次失败应 401，实得 %d", i+1, w.Code)
+		}
+	}
+	// 第 6 次即使密码正确也 429
+	w := postAccountSession(t, s, `{"username":"dave","password":"secret123"}`, "192.0.2.14:5001")
+	if w.Code != 429 {
+		t.Fatalf("限流后应 429，实得 %d body=%s", w.Code, w.Body)
 	}
 }

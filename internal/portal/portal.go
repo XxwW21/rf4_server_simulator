@@ -3,6 +3,7 @@ package portal
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 
 	"rf4server/internal/store"
 )
@@ -32,14 +35,39 @@ type Server struct {
 	resolve  func(string) int64
 	mu       sync.Mutex
 	sessions map[string]session
+	failures map[string]loginFailures
 	mux      *http.ServeMux
 }
 
+// loginFailures 账号登录限流：同一 来源IP|用户名 连续失败达到上限后锁定一段时间。
+type loginFailures struct {
+	count       int
+	lockedUntil time.Time
+}
+
+const (
+	// accountBindingTTL 账号↔来源 IP 绑定的滑动有效期；每次认证成功刷新。
+	accountBindingTTL = 24 * time.Hour
+	loginFailLimit    = 5
+	loginLockDuration = 10 * time.Minute
+)
+
+// dummyPasswordHash 用户名不存在时也做一次 bcrypt 比较，避免时间侧信道区分
+// 「用户不存在」与「密码错误」。包初始化时生成一次即可。
+var dummyPasswordHash = func() string {
+	h, err := bcrypt.GenerateFromPassword([]byte("dummy"), bcrypt.DefaultCost)
+	if err != nil {
+		panic(err)
+	}
+	return string(h)
+}()
+
 // New uses the same source-address identity as game login; callers cannot choose a UID.
 func New(db *store.DB, resolve func(string) int64) *Server {
-	s := &Server{db: db, resolve: resolve, sessions: map[string]session{}, mux: http.NewServeMux()}
+	s := &Server{db: db, resolve: resolve, sessions: map[string]session{}, failures: map[string]loginFailures{}, mux: http.NewServeMux()}
 	s.mux.HandleFunc("POST /portal/api/session", s.login)
 	s.mux.HandleFunc("DELETE /portal/api/session", s.logout)
+	s.mux.HandleFunc("POST /portal/api/account/session", s.accountLogin)
 	s.mux.HandleFunc("GET /portal/api/profile", s.profile)
 	s.mux.HandleFunc("GET /portal/api/membership", s.membership)
 	s.mux.HandleFunc("POST /portal/api/membership/purchase", s.purchase)
@@ -86,26 +114,100 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "请先从当前设备进入游戏，创建角色后再打开个人中心")
 		return
 	}
+	token, serr := s.issueSession(uid, remoteHost(r))
+	if serr != nil {
+		fail(w, serr.code, serr.Error())
+		return
+	}
+	write(w, map[string]any{"token": token})
+}
+
+// issueSession 创建会话并清理过期会话；与 login/accountLogin 共用同一会话表。
+func (s *Server) issueSession(uid int64, host string) (string, *portalError) {
 	var b [32]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		fail(w, 500, "会话创建失败")
-		return
+		return "", &portalError{code: 500, message: "会话创建失败"}
 	}
 	token := hex.EncodeToString(b[:])
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	for key, value := range s.sessions {
 		if !time.Now().Before(value.expires) {
 			delete(s.sessions, key)
 		}
 	}
 	if len(s.sessions) >= 1024 {
-		s.mu.Unlock()
-		fail(w, 503, "会话较多，请稍后重试")
+		return "", &portalError{code: 503, message: "会话较多，请稍后重试"}
+	}
+	s.sessions[token] = session{uid: uid, host: host, expires: time.Now().Add(time.Hour)}
+	return token, nil
+}
+
+type portalError struct {
+	code    int
+	message string
+}
+
+func (e *portalError) Error() string { return e.message }
+
+// accountLogin 账号密码登录（公网账号模式）：校验成功即把来源 IP 绑定到账号，
+// 网关登录闸门据此放行。错误响应统一 401，不区分「用户不存在/密码错误/账号禁用」。
+func (s *Server) accountLogin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	if err := d.Decode(&req); err != nil || req.Username == "" || req.Password == "" {
+		fail(w, 400, "请求格式无效")
 		return
 	}
-	s.sessions[token] = session{uid: uid, host: remoteHost(r), expires: time.Now().Add(time.Hour)}
+	key := remoteHost(r) + "|" + req.Username
+	s.mu.Lock()
+	f := s.failures[key]
+	if f.lockedUntil.After(time.Now()) {
+		s.mu.Unlock()
+		fail(w, 429, "尝试过多，请稍后重试")
+		return
+	}
 	s.mu.Unlock()
-	write(w, map[string]any{"token": token})
+
+	acc, err := s.db.AccountByUsername(r.Context(), req.Username)
+	hash := dummyPasswordHash
+	if err == nil {
+		hash = acc.PasswordHash
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		fail(w, 500, "登录服务暂不可用，请重试")
+		return
+	}
+	passwordOK := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)) == nil
+	if !passwordOK || acc == nil || acc.Status != "active" {
+		s.mu.Lock()
+		f := s.failures[key]
+		f.count++
+		if f.count >= loginFailLimit {
+			f.count = 0
+			f.lockedUntil = time.Now().Add(loginLockDuration)
+		}
+		s.failures[key] = f
+		s.mu.Unlock()
+		fail(w, 401, "账号或密码错误")
+		return
+	}
+	s.mu.Lock()
+	delete(s.failures, key)
+	s.mu.Unlock()
+
+	if err := s.db.BindAccountIP(r.Context(), acc.ID, remoteHost(r), accountBindingTTL); err != nil {
+		fail(w, 500, "登录服务暂不可用，请重试")
+		return
+	}
+	token, serr := s.issueSession(acc.Userid, remoteHost(r))
+	if serr != nil {
+		fail(w, serr.code, serr.Error())
+		return
+	}
+	write(w, map[string]any{"token": token, "uid": acc.Userid})
 }
 
 func (s *Server) identity(w http.ResponseWriter, r *http.Request) (int64, bool) {
