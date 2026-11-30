@@ -146,6 +146,10 @@ func (s *Server) settleCatchOnceWithQualification(ctx context.Context, uid int64
 	if reward != nil && reward.silver == 0 && reward.gold == 0 {
 		reward = nil
 	}
+	rewardFishName := ""
+	if reward != nil {
+		rewardFishName = s.fishDisplayName(ctx, f)
+	}
 	// 结算要把这一尾记进 catch_log（图鉴口径），水域关卡不能为空——否则
 	// 3/17 面板与水城奖杯都归不到水域下。入护路径同样有这层兜底。
 	locLevel := f.LocLevel
@@ -281,7 +285,7 @@ func (s *Server) settleCatchOnceWithQualification(ctx context.Context, uid int64
 	}
 	// 渔获奖励随结算原子入账：同一事务、同一回执，重放不会二次执行。
 	if reward != nil {
-		note := fmt.Sprintf("%s奖励：%s %.2fkg", reward.tier, f.Name, float64(f.WeightG)/1000)
+		note := fmt.Sprintf("%s奖励：%s %.2fkg", reward.tier, rewardFishName, float64(f.WeightG)/1000)
 		if err := applyWalletTx(ctx, tx, uid, reward.silver, reward.gold, "reward", "", "", note); err != nil {
 			return nil, err
 		}
@@ -364,7 +368,7 @@ func (s *Server) settleCatchOnceWithQualification(ctx context.Context, uid int64
 	res.waterwayGifts = s.waterwayTrophyAfterCatch(ctx, uid, locLevel)
 	// 渔获奖励的系统邮件：货币已在事务内入账，邮件只告知明细；失败不拖垮结算。
 	if reward != nil {
-		s.sendCatchRewardMail(ctx, uid, f, reward)
+		s.sendCatchRewardMail(ctx, uid, f, reward, rewardFishName)
 	}
 	return res, nil
 }

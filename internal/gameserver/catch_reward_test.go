@@ -63,8 +63,11 @@ func TestCatchRewardTrophyCreditsOnceAndMails(t *testing.T) {
 	if err := db.SQL.QueryRow(`SELECT text FROM mail WHERE uid=? AND sender=0`, uid).Scan(&text); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(text, "奖杯鱼") || !strings.Contains(text, "5000") {
+	if !strings.Contains(text, "奖杯鱼") || !strings.Contains(text, "银币 +5000") {
 		t.Fatalf("邮件正文缺少档位或金额: %q", text)
+	}
+	if !strings.Contains(text, "「河鲈」") {
+		t.Fatalf("邮件正文缺少鱼名: %q", text)
 	}
 
 	// 重放同一尾鱼：余额、流水、邮件都不能翻倍。
@@ -121,6 +124,41 @@ func TestCatchRewardBluecrownTierAndOverride(t *testing.T) {
 	}
 }
 
+// 某一种货币配成 0 时邮件不展示该币种；鱼种名查不到时降级为不带名称的文案。
+func TestCatchRewardMailZeroHiddenAndNameFallback(t *testing.T) {
+	srv, db := newProgressSrv(t)
+	ctx := context.Background()
+	const uid = int64(1000001)
+	if _, err := db.EnsureProfile(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.TunableSet(ctx, trophyRewardGoldKey, "0", "test"); err != nil {
+		t.Fatal(err)
+	}
+	srv.tunMu.Lock()
+	srv.tunCache = nil
+	srv.tunText = nil
+	srv.tunMu.Unlock()
+
+	// Name 留空（真实结算路径如此），鱼种名表在测试库不存在 → 文案降级。
+	fish := &RolledFish{FishGUID: newFishGUID(), Species: "perch", Grade: 3, WeightG: 1234}
+	if r := srv.settleCatchXP(ctx, uid, fish, 1); r == nil {
+		t.Fatal("结算失败")
+	}
+	var text string
+	if err := db.SQL.QueryRow(`SELECT text FROM mail WHERE uid=? AND sender=0`, uid).Scan(&text); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(text, "金币") {
+		t.Fatalf("金币为 0 不应展示: %q", text)
+	}
+	if !strings.Contains(text, "银币 +5000") {
+		t.Fatalf("应展示银币明细: %q", text)
+	}
+	if strings.Contains(text, "「」") {
+		t.Fatalf("鱼名为空不应出现空书名号: %q", text)
+	}
+}
 // 普通鱼不发；开关关闭时奖杯鱼也不发。
 func TestCatchRewardSkipsNonTrophyAndDisabled(t *testing.T) {
 	srv, db := newProgressSrv(t)
