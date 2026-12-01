@@ -44,6 +44,28 @@ func tripAccessCount(t *testing.T, srv *Server, uid int64, place string) int {
 	return n
 }
 
+func TestGiftPondPlaneTicketPricesAndDuration(t *testing.T) {
+	srv, db := newEconomyTxTestServer(t)
+	ctx := context.Background()
+	const uid = int64(3900)
+	if _, err := db.EnsureProfile(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	price, ok := placeTripPrices[giftPondMapKey]
+	if !ok || price.Silver != 10_000_000 || price.Gold != 500 {
+		t.Fatalf("福袋机票价格错误: %+v, present=%v", price, ok)
+	}
+	if got := srv.currentTripDurationSec(ctx); got != tripDurationSecDefault {
+		t.Fatalf("普通钓鱼游时长被误改: %d", got)
+	}
+	if got := srv.tripDurationSecForPlace(ctx, giftPondMapKey); got != 30*60 {
+		t.Fatalf("福袋机票时长=%d，期望 1800", got)
+	}
+	if got := tripPurchaseLimit(giftPondMapKey); got != 0 {
+		t.Fatalf("福袋机票应不限购，limit=%d", got)
+	}
+}
+
 // profileVouchers 取档案 307 f23（钓鱼游数组）。
 func profileVouchers(t *testing.T, srv *Server, uid int64) []*proto.Value {
 	t.Helper()
