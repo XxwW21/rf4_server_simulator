@@ -9,10 +9,12 @@ package gameserver
 
 import (
 	"context"
-	"database/sql"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
+	"rf4server/internal/giftpond"
 	"rf4server/internal/logging"
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
@@ -42,33 +44,58 @@ func TestGiftPondTravelRequiresActivePlaneTicket(t *testing.T) {
 		body, handled := hTravel(c)
 		return handled, body
 	}
-	if handled, body := travel(); !handled || body != nil {
-		t.Fatalf("无飞机票应拒绝进入: handled=%v body=%v", handled, body != nil)
+	type travelResult struct {
+		handled bool
+		body    []byte
 	}
-	loc, err := db.GetPlayerLocation(ctx, uid)
-	if err != nil && err != sql.ErrNoRows {
-		t.Fatal(err)
+	result := make(chan travelResult, 1)
+	go func() {
+		handled, body := travel()
+		result <- travelResult{handled: handled, body: body}
+	}()
+	select {
+	case got := <-result:
+		raw, found, kvErr := db.KVGet(ctx, giftpond.PendingKey(uid))
+		t.Fatalf("无飞机票时 1/14 应等待启动器确认，实际立即返回: handled=%v body=%v pending=%q found=%v err=%v",
+			got.handled, got.body != nil, raw, found, kvErr)
+	case <-time.After(100 * time.Millisecond):
 	}
-	if loc != nil && loc.LevelKey == giftPondMapKey {
-		t.Fatal("拒绝后不得写入福袋地图位置")
+	raw, ok, err := db.KVGet(ctx, giftpond.PendingKey(uid))
+	if err != nil || !ok {
+		t.Fatalf("缺少待购票确认: ok=%v err=%v", ok, err)
+	}
+	var pending giftpond.Pending
+	if err := json.Unmarshal([]byte(raw), &pending); err != nil || pending.ID == "" {
+		t.Fatalf("待购票确认格式错误: %q err=%v", raw, err)
+	}
+	if loc, err := db.GetPlayerLocation(ctx, uid); err == nil && loc != nil && loc.LevelKey == giftPondMapKey {
+		t.Fatal("购票确认前不得写入福袋地图位置")
 	}
 
 	if _, err := db.SQL.Exec(`UPDATE profile SET silver=99999999, gold=1000 WHERE uid=?`, uid); err != nil {
 		t.Fatal(err)
 	}
-	buyCtx := &Ctx{Sess: tripReviewCtx(srv, uid, nil).Sess, Main: 3, Sub: 38,
-		Tree: tripArgs(giftPondMapKey, false, 10_000_000), DecodeOK: true, Log: logging.Discard()}
-	if body, handled := hPlaceTripTx(buyCtx); !handled || body == nil {
-		t.Fatalf("购买福袋飞机票失败: handled=%v body=%v", handled, body != nil)
+	now := float64(time.Now().Unix())
+	if _, err := db.SQL.Exec(`
+		INSERT INTO trip_state(uid,place,remaining_sec,last_consume_ts,purchases,updated_ts)
+		VALUES(?,?,?,?,1,?)`,
+		uid, giftPondMapKey, float64(giftpond.DurationSeconds), now, now); err != nil {
+		t.Fatal(err)
 	}
-	remaining, _, purchases := tripStateRow(t, srv, uid, giftPondMapKey)
-	if remaining != 1800 || purchases != 1 {
-		t.Fatalf("福袋机票状态错误: remaining=%.0f purchases=%d", remaining, purchases)
+	pending.Status = giftpond.PendingStatusPurchased
+	next, _ := json.Marshal(pending)
+	if err := db.KVSet(ctx, giftpond.PendingKey(uid), string(next)); err != nil {
+		t.Fatal(err)
 	}
-	if handled, body := travel(); !handled || body == nil {
-		t.Fatalf("有效飞机票应允许进入: handled=%v body=%v", handled, body != nil)
+	select {
+	case got := <-result:
+		if !got.handled || got.body == nil {
+			t.Fatalf("购票确认后进入失败: handled=%v body=%v", got.handled, got.body != nil)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("购票确认后 1/14 未继续")
 	}
-	loc, err = db.GetPlayerLocation(ctx, uid)
+	loc, err := db.GetPlayerLocation(ctx, uid)
 	if err != nil || loc == nil || loc.LevelKey != giftPondMapKey {
 		t.Fatalf("持票进入未落库: loc=%+v err=%v", loc, err)
 	}
@@ -97,6 +124,23 @@ func TestGiftPondLoginRestoreWithoutTicketFallsBackToSpawn(t *testing.T) {
 	level, _ := decodeLocator(t, srv, body)
 	if level != spawnLevelKey {
 		t.Fatalf("无票登录恢复回 %q，期望 %q", level, spawnLevelKey)
+	}
+}
+
+func TestGiftPondBeginPurchasePersists(t *testing.T) {
+	srv, db := newEconomyTxTestServer(t)
+	ctx := context.Background()
+	const uid = int64(1000093)
+	if _, err := db.EnsureProfile(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := srv.beginGiftPondPurchase(ctx, uid)
+	if err != nil || pending.ID == "" {
+		t.Fatalf("begin purchase: %+v err=%v", pending, err)
+	}
+	raw, ok, err := db.KVGet(ctx, giftpond.PendingKey(uid))
+	if err != nil || !ok || !strings.Contains(raw, pending.ID) {
+		t.Fatalf("pending not persisted: raw=%q ok=%v err=%v", raw, ok, err)
 	}
 }
 

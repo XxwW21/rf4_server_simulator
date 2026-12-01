@@ -31,24 +31,11 @@ func LoadCAPool(path string) (*x509.CertPool, error) {
 // PostAccountSession 调 Portal 账号登录接口；成功即把本机出口 IP 绑定到账号。
 // server 为 "域名" 或 "域名:端口"。
 func PostAccountSession(ctx context.Context, server, username, password string, pool *x509.CertPool) (string, int64, error) {
-	host := server
-	if !strings.Contains(server, ":") {
-		host = server + ":443"
-	}
-	url := "https://" + host + "/portal/api/account/session"
-	// TLS  ServerName 必须是不带端口的主机名。
-	serverName, _, err := net.SplitHostPort(host)
+	client, baseURL, err := portalHTTPClient(server, pool)
 	if err != nil {
-		serverName = server
+		return "", 0, err
 	}
-	client := &http.Client{
-		Timeout: 10 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{
-			RootCAs:    pool,
-			ServerName: serverName,
-			MinVersion: tls.VersionTLS12,
-		}},
-	}
+	url := baseURL + "/portal/api/account/session"
 	body := strings.NewReader(fmt.Sprintf(`{"username":%s,"password":%s}`,
 		jsonString(username), jsonString(password)))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
@@ -83,6 +70,102 @@ func PostAccountSession(ctx context.Context, server, username, password string, 
 		return "", 0, fmt.Errorf("登录响应格式异常")
 	}
 	return okResp.Token, okResp.UID, nil
+}
+
+func portalHTTPClient(server string, pool *x509.CertPool) (*http.Client, string, error) {
+	host := server
+	if !strings.Contains(server, ":") {
+		host = server + ":443"
+	}
+	// TLS  ServerName 必须是不带端口的主机名。
+	serverName, _, err := net.SplitHostPort(host)
+	if err != nil {
+		serverName = server
+	}
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{
+			RootCAs:    pool,
+			ServerName: serverName,
+			MinVersion: tls.VersionTLS12,
+		}},
+	}
+	return client, "https://" + host, nil
+}
+
+func GetGiftPondPending(ctx context.Context, server, token string, pool *x509.CertPool) (string, error) {
+	client, baseURL, err := portalHTTPClient(server, pool)
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		baseURL+"/portal/api/giftpond/pending", nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return "", portalResponseError(resp.StatusCode, data)
+	}
+	var result struct {
+		Pending   bool   `json:"pending"`
+		RequestID string `json:"requestID"`
+	}
+	if err := json.Unmarshal(data, &result); err != nil {
+		return "", fmt.Errorf("福袋机票确认格式异常")
+	}
+	if !result.Pending {
+		return "", nil
+	}
+	return result.RequestID, nil
+}
+
+func ResolveGiftPondPurchase(ctx context.Context, server, token, requestID, currency string, pool *x509.CertPool) error {
+	client, baseURL, err := portalHTTPClient(server, pool)
+	if err != nil {
+		return err
+	}
+	body, _ := json.Marshal(map[string]string{"requestID": requestID, "currency": currency})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		baseURL+"/portal/api/giftpond/purchase", strings.NewReader(string(body)))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return portalResponseError(resp.StatusCode, data)
+	}
+	return nil
+}
+
+func portalResponseError(status int, data []byte) error {
+	var failResp struct {
+		Error string `json:"error"`
+	}
+	_ = json.Unmarshal(data, &failResp)
+	if failResp.Error != "" {
+		return fmt.Errorf("%s", failResp.Error)
+	}
+	return fmt.Errorf("服务器返回 HTTP %d", status)
 }
 
 func jsonString(s string) string {

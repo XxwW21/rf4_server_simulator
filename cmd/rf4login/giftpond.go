@@ -20,7 +20,16 @@ type pondFile struct {
 
 // Walk queues the callback on the UI thread. Wait for the player's decision.
 func awaitPondConsent(queue func(func()), prompt func() bool) bool {
-	answer := make(chan bool, 1)
+	return awaitPondChoice(queue, func() int {
+		if prompt() {
+			return 1
+		}
+		return 0
+	}) == 1
+}
+
+func awaitPondChoice(queue func(func()), prompt func() int) int {
+	answer := make(chan int, 1)
 	queue(func() { answer <- prompt() })
 	return <-answer
 }

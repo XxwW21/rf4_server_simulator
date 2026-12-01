@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"rf4server/internal/giftpond"
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
 	"rf4server/internal/wiregen"
@@ -631,8 +632,21 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
 	key = ctx.Sess.Srv.entryLevelKey(key)
 	sess := ctx.Sess
 	if key == giftPondMapKey && !sess.Srv.giftPondEntryAllowed(sess.pushCtx(), sess.Userid) {
-		ctx.ReplyFailure("System.InvalidOperationException", "请先购买福袋池塘飞机票")
-		return nil, true
+		waitCtx, cancel := context.WithTimeout(
+			context.Background(),
+			time.Duration(giftpond.PendingSeconds)*time.Second,
+		)
+		defer cancel()
+		if _, err := sess.Srv.beginGiftPondPurchase(waitCtx, sess.Userid); err != nil {
+			ctx.Log.Warn("创建福袋机票确认失败", "uid", sess.Userid, "err", err)
+			ctx.ReplyFailure("System.InvalidOperationException", "福袋机票确认创建失败，请重试")
+			return nil, true
+		}
+		if err := sess.Srv.waitGiftPondPurchase(waitCtx, sess.Userid); err != nil {
+			ctx.Log.Info("福袋机票确认未完成", "uid", sess.Userid, "err", err)
+			ctx.ReplyFailure("System.InvalidOperationException", err.Error())
+			return nil, true
+		}
 	}
 	// 凭证地图不再在入口一律拒绝：settleTravel 在同一事务内判断有效
 	// trip/buyout/house 是否免票；无有效凭证时按普通切图费收费，余额不足

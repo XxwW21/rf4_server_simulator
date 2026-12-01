@@ -85,3 +85,44 @@ func TestLoadCAPoolRejectsGarbage(t *testing.T) {
 		t.Fatal("非法 PEM 应报错")
 	}
 }
+
+func TestGiftPondPurchaseAPI(t *testing.T) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer token-1" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/portal/api/giftpond/pending":
+			_, _ = w.Write([]byte(`{"pending":true,"requestID":"req-1"}`))
+		case "/portal/api/giftpond/purchase":
+			var req struct {
+				RequestID string `json:"requestID"`
+				Currency  string `json:"currency"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil ||
+				req.RequestID != "req-1" || req.Currency != "gold" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+	pool, err := LoadCAPool(writeTestCA(t, ts))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := strings.TrimPrefix(ts.URL, "https://")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	requestID, err := GetGiftPondPending(ctx, server, "token-1", pool)
+	if err != nil || requestID != "req-1" {
+		t.Fatalf("pending request=%q err=%v", requestID, err)
+	}
+	if err := ResolveGiftPondPurchase(ctx, server, "token-1", "req-1", "gold", pool); err != nil {
+		t.Fatal(err)
+	}
+}
