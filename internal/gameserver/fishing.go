@@ -69,6 +69,11 @@ type FishState struct {
 	LurePulseCount  int
 	LureToggleAt    time.Time
 	LureToggleCount int
+	// BaitDepthM / BaitDepthSeen 来自 14/7 f9 的客户端实时饵深（米）。
+	// 这是“水面以下的当前位置”，不是 17/12 的目标钓深；每次抛竿重置。
+	BaitDepthM    float64
+	BaitDepthAt   time.Time
+	BaitDepthSeen bool
 
 	// Marine* 是海钓 50~60 的水层状态机（marine_layer_enabled，默认关）。
 	// MarineLayer 0=水面，0.93=贴底活动层；仅进程内，不持久化。
@@ -201,6 +206,94 @@ func (st *FishState) effectiveBaitDepthCMLocked(now time.Time) int64 {
 		depth = 0
 	}
 	return depth
+}
+
+const (
+	floatBaitMinDepthCM  int64 = 40
+	bottomBaitMinDepthCM int64 = 100
+	marineBaitMinDepthCM int64 = 2000
+
+	floatBaitMinDepthKey  = "float_bait_min_depth_cm"
+	bottomBaitMinDepthKey = "bottom_bait_min_depth_cm"
+	marineBaitMinDepthKey = "marine_bait_min_depth_cm"
+)
+
+func (s *Server) minBaitDepthCMForRig(rigType int64) int64 {
+	key, def := "", int64(0)
+	switch {
+	case marineRigType(rigType):
+		key, def = marineBaitMinDepthKey, marineBaitMinDepthCM
+	case floatRigTypes[rigType]:
+		key, def = floatBaitMinDepthKey, floatBaitMinDepthCM
+	case bottomRigTypes[rigType]:
+		key, def = bottomBaitMinDepthKey, bottomBaitMinDepthCM
+	default:
+		return 0
+	}
+	if s == nil {
+		return def
+	}
+	value := int64(math.Round(s.tunableF(key, float64(def))))
+	if value < 0 {
+		return 0
+	}
+	return value
+}
+
+// baitDepthForBiteCMLocked returns the depth used by the pre-spawn bait gate.
+// Float and bottom rigs use their normal sink/target-depth state. Marine rigs
+// need a separate estimate because their 14/7 layer is relative, while the
+// requirement is expressed as 20 metres of bait travel.
+func (s *Server) baitDepthForBiteCMLocked(st *FishState, now time.Time) int64 {
+	if st == nil {
+		return 0
+	}
+	if !marineRigType(st.RigType) {
+		return st.effectiveBaitDepthCMLocked(now)
+	}
+	target := st.DepthCM
+	minDepth := s.minBaitDepthCMForRig(st.RigType)
+	if minDepth > 0 && target < minDepth {
+		target = minDepth
+	}
+	start := st.FallTs
+	if start.IsZero() {
+		start = st.CastTs
+	}
+	if start.IsZero() {
+		return target
+	}
+	if st.MarineLayerSeen {
+		progress := (st.MarineLayer - marineLayerStart) / (marineLayerBottom - marineLayerStart)
+		return int64(math.Round(float64(target) * clampFloat(progress, 0, 1)))
+	}
+	total := s.marineDescentSeconds(st)
+	if total <= 0 {
+		return target
+	}
+	progress := now.Sub(start).Seconds() / total
+	return int64(math.Round(float64(target) * clampFloat(progress, 0, 1)))
+}
+
+// baitDepthGateReachedLocked decides whether the pre-spawn depth gate is
+// satisfied. When the client reports the actual bait position (14/7 f9), that
+// observation is authoritative for every rig family. Older clients or a cast
+// without this field fall back to the local estimate. Marine rigs fail open
+// only when neither source is available, avoiding a fabricated 60-second sink.
+func (s *Server) baitDepthGateReachedLocked(st *FishState, now time.Time, minDepthCM int64) bool {
+	if minDepthCM <= 0 || st == nil {
+		return true
+	}
+	if st.BaitDepthSeen {
+		return math.Round(st.BaitDepthM*100) >= float64(minDepthCM)
+	}
+	if !marineRigType(st.RigType) {
+		return st.effectiveBaitDepthCMLocked(now) >= minDepthCM
+	}
+	if st.MarineLayerSeen {
+		return s.baitDepthForBiteCMLocked(st, now) >= minDepthCM
+	}
+	return true
 }
 
 func (st *FishState) recordLurePulseLocked(now time.Time) {
@@ -3291,6 +3384,18 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 		st.mu.Unlock()
 		return
 	}
+	if minDepth := s.minBaitDepthCMForRig(st.RigType); minDepth > 0 {
+		if !s.baitDepthGateReachedLocked(st, now, minDepth) {
+			// 饵还没达到派鱼门槛：继续按短轮询检查，不生成鱼。
+			wait := 500 * time.Millisecond
+			if marineRigType(st.RigType) {
+				wait = time.Second
+			}
+			s.armBiteTimerLocked(uid, st, now.Add(wait))
+			st.mu.Unlock()
+			return
+		}
+	}
 	// 浮钓允许在饵仍下沉时接口；目标深度尚未到达就是“行程”窗口。
 	onTheDrop := floatRigTypes[st.RigType] && !st.FallTs.IsZero() &&
 		st.effectiveBaitDepthCMLocked(now) < st.DepthCM
@@ -3705,19 +3810,41 @@ func (s *Server) notifyFishLanded(sess *Session, f *RolledFish, newRecord bool) 
 	} else if text := s.fishLandedText(f, newRecord); text != "" {
 		sess.pushSystemChat(text)
 	}
-	// fish_tv_broadcast（默认关）：奖杯/蓝冠加发一条全服公屏播报，文案含
-	// 玩家名；本人已有上面的播报，这里只推其他在线会话。
-	if f.Grade >= 3 && s.tunableF("fish_tv_broadcast", 0) == 1 {
+	// fish_tv_broadcast（默认关）：达标鱼（grade>=2，含奖杯/蓝冠）加发一条
+	// 全服公屏播报；本人已有上面的播报，这里只推其他在线会话。
+	if s.tunableF("fish_tv_broadcast", 0) == 1 && f.Grade >= 2 {
 		s.broadcastFishLanded(sess, f)
 	}
 }
 
-// broadcastFishLanded 稀有鱼全服播报（fish_tv_broadcast，默认关）：玩家钓到
-// 奖杯（grade 3）或蓝冠（grade 4）时，向其他在线玩家发一条公屏文本播报。
-// 官方模板 KV 只有鱼名和重量两个键，放不下玩家名，因此全服播报走系统文本。
+// broadcastFishLanded 电视鱼全服播报（fish_tv_broadcast，默认关）：玩家钓到
+// 达标鱼及以上（grade>=2）时，向其他在线玩家发送同一条官方钓获模板。
+// 401.f2 固定为上鱼人的 UID，客户端会用他的角色名作为消息发送者，并按
+// kind=3/26/25 显示达标/奖杯/蓝冠原生颜色。
 func (s *Server) broadcastFishLanded(fisher *Session, f *RolledFish) {
+	if fisher == nil || f == nil || fisher.Userid <= 0 {
+		return
+	}
+	s.mu.Lock()
+	targets := make([]*Session, 0, len(s.sessions))
+	for _, sess := range s.sessions {
+		if sess != nil && sess != fisher && !sess.Closed() {
+			targets = append(targets, sess)
+		}
+	}
+	s.mu.Unlock()
+
+	kind := fishAnnouncementKind(f.Grade)
+	if kind != 0 && s.tunableF("fish_tv_kv", 1) != 0 {
+		kv := s.fishLandedKV(f)
+		for _, sess := range targets {
+			sess.pushFishBroadcast(kind, uint64(fisher.Userid), "", kv)
+		}
+		return
+	}
+
 	name := "玩家"
-	if s.DB != nil && fisher != nil && fisher.Userid > 0 {
+	if s.DB != nil {
 		if p, err := s.DB.GetProfile(s.dbCtx(), fisher.Userid); err == nil && p != nil {
 			if n := strings.TrimSpace(p.Name); n != "" {
 				name = n
@@ -3728,17 +3855,10 @@ func (s *Server) broadcastFishLanded(fisher *Session, f *RolledFish) {
 	if fishName == "" {
 		fishName = f.Species
 	}
-	text := fmt.Sprintf("恭喜 %s 钓获%s：%s %s", name, gradeZhName(f.Grade), fishName, formatWeightG(f.WeightG))
-	s.mu.Lock()
-	targets := make([]*Session, 0, len(s.sessions))
-	for _, sess := range s.sessions {
-		if sess != nil && sess != fisher && !sess.Closed() {
-			targets = append(targets, sess)
-		}
-	}
-	s.mu.Unlock()
+	tier := gradeZhName(f.Grade)
+	text := fmt.Sprintf("恭喜 %s 钓获%s：%s %s", name, tier, fishName, formatWeightG(f.WeightG))
 	for _, sess := range targets {
-		sess.pushSystemChat(text)
+		sess.pushFishBroadcast(0, uint64(fisher.Userid), text, nil)
 	}
 }
 

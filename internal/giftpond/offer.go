@@ -14,6 +14,7 @@ const (
 	GoldCostCents   int64 = 500
 	DurationSeconds int64 = 30 * 60
 	PendingSeconds  int64 = 45
+	NotifySeconds   int64 = 60
 
 	PendingStatusPending   = "pending"
 	PendingStatusPurchased = "purchased"
@@ -28,8 +29,20 @@ type Pending struct {
 	Status    string `json:"status"`
 }
 
+// Notification is a one-shot native UI notification consumed by the running
+// launcher. It is separate from game chat so bag rewards do not spam channels.
+type Notification struct {
+	ID        string `json:"id"`
+	Text      string `json:"text"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
 func PendingKey(uid int64) string {
 	return fmt.Sprintf("gift_pond_purchase_pending:%d", uid)
+}
+
+func NotificationKey(uid int64) string {
+	return fmt.Sprintf("gift_pond_notification:%d", uid)
 }
 
 func NewRequestID() (string, error) {

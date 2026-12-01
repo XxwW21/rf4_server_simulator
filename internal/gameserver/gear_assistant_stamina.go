@@ -125,6 +125,9 @@ func (s *Server) maybeReportStamina(ctx *Ctx, st *FishState, now time.Time) {
 	if s == nil || ctx == nil || ctx.Sess == nil || st == nil || s.DB == nil {
 		return
 	}
+	if !s.gearAssistantEnabled() {
+		return
+	}
 	uid := ctx.Sess.Userid
 	// 仅当前手持竿：fishingState(uid) 是玩家当前选中的那根竿。
 	if s.fishingState(uid) != st {

@@ -51,6 +51,7 @@ func registerEconMarket(d *Dispatch) {
 // silverRateSeedDivisor 将价值表中的第二列换算为银币/克。
 // 鱼市报价和 14/4 渔获展示共用同一除数。
 const silverRateSeedDivisor = 28.0
+const fishSellPriceMultiplierKey = "fish_sell_price_multiplier"
 
 // g1MarketRatio 是 1 档鱼按同鱼种 2 档价格折算时使用的比例。
 const g1MarketRatio = 0.45
@@ -291,6 +292,24 @@ func marketPriceCents(e *store.KeepnetEntry, now float64) int64 {
 	return marketPriceCentsForMap(e, now, "")
 }
 
+// fishMarketQuoteCents applies the server-wide fish-market multiplier to the
+// same base quote used by both 20/1 (preview) and 20/2 (settlement). Keeping
+// this in one place prevents the displayed quote and credited silver drifting.
+func (s *Server) fishMarketQuoteCents(e *store.KeepnetEntry, now float64, mapKey string) int64 {
+	base := marketPriceCentsForMap(e, now, mapKey)
+	multiplier := 1.0
+	if s != nil {
+		multiplier = s.tunableF(fishSellPriceMultiplierKey, 2.0)
+	}
+	if multiplier < 0.01 {
+		multiplier = 0.01
+	}
+	if multiplier > 100 {
+		multiplier = 100
+	}
+	return int64(math.Max(1, math.Round(float64(base)*multiplier)))
+}
+
 // levelKeyOfLoc 将地点名解析为鱼市价格表使用的水域键。
 func (s *Server) levelKeyOfLoc(ctx context.Context, uid int64, loc string) string {
 	loc = strings.TrimSpace(loc)
@@ -343,7 +362,7 @@ func hMarketRate(ctx *Ctx) ([]byte, bool) {
 			rotten++
 		}
 		// 鱼市按卖鱼时所在水域计价：同一批鱼在不同地图卖出，价格随该图倍率变化。
-		price := marketPriceCentsForMap(e, now, sellMapKey)
+		price := srv.fishMarketQuoteCents(e, now, sellMapKey)
 		out.Items = append(out.Items, wiregen.MustMakeObj("jpmlmnfkbfn", map[int]*proto.Value{
 			0: proto.Guid(g),
 			1: proto.U64(uint64(price)),
@@ -420,7 +439,7 @@ func hMarketSell(ctx *Ctx) ([]byte, bool) {
 			return []byte{0x0F}, true
 		}
 		mapKey := sellMapKey
-		price := marketPriceCentsForMap(e, now, mapKey)
+		price := srv.fishMarketQuoteCents(e, now, mapKey)
 		sold = append(sold, soldPair{guid: g, price: price})
 		total += price
 		removed = append(removed, g)

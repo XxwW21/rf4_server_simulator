@@ -16,6 +16,16 @@ Status: in-progress
   第二套票务存储。客户端点击“前往”后，`1/14` 创建一次待确认购票请求并等待；
   新版启动器轮询 `/portal/api/giftpond/pending`，弹窗选择银币或金币，
   然后调用 `/portal/api/giftpond/purchase` 完成扣款和 30 分钟机票写入。
+- 首选体验是游戏内原生弹窗：启动器在游戏进程启动后注入
+  `frida-inject` 与 `rf4_giftpond_ui_agent.js`，代理在游戏主线程调用
+  `RF4.Client.UI.RUIMessageBox`，生成“银币 100000 / 金币 5 / 取消”三项选择。
+  选择通过游戏目录下的临时控制文件回传登录器；注入或初始化失败时保留原登录器
+  弹窗作为回退，不阻断游戏启动。
+- 游戏内弹窗只在 `giftpond_enabled=1` 时注入。扣费、票状态、到期返图和
+  防重放仍完全由服务端处理，客户端脚本不接触钱包或数据库。
+- 福袋开袋结果不再写公共聊天频道。服务端把一次性通知写入共享 KV，
+  启动器轮询 `/portal/api/giftpond/pending` 时消费，并通过注入脚本调用
+  `clllmakjgcg.nnfagicdine` 在游戏右下角显示原生消息条。
 - `level_ban` 的飞机票价格为 `Silver: 10_000_000`、`Gold: 500`。服务端金额
   字段使用百分位，因此分别等于玩家看到的 100000 银币和 5 金币。
 - `level_ban` 的单次时长固定为 1800 秒，且不应用普通钓鱼游的 3 次购买上限。
@@ -39,11 +49,17 @@ Status: in-progress
 - 票剩余时间从 1800 秒开始递减，档案 `f23` 出现对应条目。
 - 到期后票和访问资格失效，`f23` 条目消失，客户端触发返图。
 - 同一天钓到超过 10 个福袋仍可继续出袋。
+- 点击“前往”时优先在游戏窗口内显示原生福袋机票弹窗，且三个按钮只产生一次选择。
+- 注入组件缺失、被安全软件拦截或未及时就绪时，登录器回退弹窗仍允许完成购票。
+- 开袋后只出现一次右下角原生物品提示，不再出现公共频道聊天刷屏。
 
 ## 公网控制台与登录器
 
 - Admin「运行参数」管理 `giftpond_enabled`。Gateway 的 HTTPS `GET /api/launcher/gift-pond` 只返回活动开关。
 - 用 `tools/package-gift-pond-login.ps1 -PondAssets <v1.2.2 的 data/pond 目录>` 生成登录器与补丁目录。使用现有公网登录器配套的 `ca.crt`。
+- 首次构建游戏内弹窗前运行 `tools/fetch-frida-inject.ps1`，下载并校验固定版本
+  `frida-inject 17.24.3`；打包脚本会把可执行文件、注入脚本和 Frida 许可证放入
+  `gift-pond/`。
 - 首次安装由玩家确认。登录器在游戏退出后检查原版 DLL 与场景哈希，逐个校验补丁，保留本机原文件备份。原包未提供原版 `resources.assets` 的基准，恢复使用安装前备份。
 - 联调验收覆盖活动开关热更新、双客户端各自安装、活动关闭后恢复，以及安装中断后再次启动。
 
@@ -57,7 +73,7 @@ Status: in-progress
 ## Solution
 
 把福袋池塘服务端逻辑并入主线代码，以 tunable `giftpond_enabled`（默认关）作为唯一开关，热更新生效，
-关闭时所有路径与主线行为完全一致。开启后：福袋池塘的咬钩按权重把该尾鱼替换为福袋载体
+关闭时所有路径与主线行为完全一致。开启后：福袋池塘的咬钩按概率把该尾鱼替换为 gift_bag_4 福袋载体
 （species="perch"，27.f24 携带 1131 福袋模型与克重，客户端补丁据此把搏鱼外观渲染成福袋），收竿到手结算改为发放 gift_bag_N 道具入背包，
 不发鱼、不计经验银币，按 UTC 日窗口累计运营计数但不设每日上限；福袋可在背包中打开，按奖励池开奖并弹出获得提示。
 同时提供与桌面工具兼容的本机 HTTP 接口（默认 127.0.0.1:9345），保持工具的状态回读与开关能力。
@@ -75,8 +91,8 @@ Status: in-progress
 
 - 派袋（新文件 `internal/gameserver/native_giftpond.go`）：派鱼完成后判定
   （地图 == level_ban && tunableF("giftpond_enabled")==1），
-  命中则 RolledFish 改写为载体种 "perch" 并设置新字段 GiftBagID=gift_bag_N
-  （N 按 `dev_gift_bag_weights` 权重抽取，默认 15 袋等权）。载体判定失败（`福袋载体发放失败`）降级为普通鱼。
+  命中则 RolledFish 改写为载体种 "perch" 并固定设置 GiftBagID=gift_bag_4。
+  这样后台只需配置 `gift_bag_4` 的奖励池。载体判定失败（`福袋载体发放失败`）降级为普通鱼。
 - 到手结算（`catch_settlement.go` 分流 + 新文件 `native_giftpond_result.go`）：
   `settleCatchOnceWithQualification` 开头检查 GiftBagID != "" 走 settleNativeGiftCatch：
   物品树在事务外构建（store 单物理连接约束），事务内 insertItemTx 入背包 + 写回执 + 日计数 +1；
@@ -91,7 +107,7 @@ Status: in-progress
 - 本机 HTTP（新文件 `dev_giftpond.go` + `localapi.go`）：gameserver 内 StartLocalAPI，
   监听地址走 config（默认 127.0.0.1:9345，仅回环）；路由：
   GET/POST `/api/dev/giftpond/state`（读/写 giftpond_enabled，回读含今日已钓，`daily_limit=0` 表示不限）、
-  GET/POST `/api/dev/giftpond/weights`（`{weights:{"1":n..}}`，POST `?w=1=2,2=0`，空串恢复等权）、
+  GET `/api/dev/giftpond/weights`（只返回固定 `gift_bag_4`；POST 返回 409）、
   GET `/api/dev/giftpond/config`、GET/POST `/api/dev/giftpond/spawn`、GET `/api/fishing/giftbag`
   （当前各竿 Pending 中 GiftBagID != "" 的 `[{rod_guid, species, item_id}]`）、GET `/api/giftbag/status`。
 - 数据与迁移：不改表结构；gift_bag 系列物品定义已在静态库（gift_bag_1..15、ny22/23/24 系列），无需迁移。
@@ -101,8 +117,8 @@ Status: in-progress
 
 ## Testing Decisions
 
-- 单元（纯逻辑）：giftPondActive 的开关/地图门控真值表，计数超过旧上限仍派袋；pickGiftBagForFish 固定种子下的权重分布
-  （期望值来自权重定义本身，不用同代码再算一遍）；权重 JSON 非法时回退等权。
+- 单元（纯逻辑）：giftPondActive 的开关/地图门控真值表，计数超过旧上限仍派袋；
+  连续多杆都固定生成 `gift_bag_4`；旧工具权重/袋型覆盖不能改变生成结果。
 - 存储（真实 SQLite）：settleNativeGiftCatch 同 FishGUID 重放返回旧回执不重复发袋；
   日计数超过旧上限后仍继续派袋；kv 计数与结算同事务回滚。
 - 协议（编码回环）：开袋/获得响应过 wiregen 回环与契约守卫校验，不被拒发。
@@ -127,12 +143,12 @@ Status: in-progress
   giftRows811/extraGift811Lines、StartLocalAPI；源文件名单 dev_giftpond.go、gift_pond_daily.go、
   native_giftpond.go、native_giftpond_result.go、gift_bag_open.go。
 - [事实] 二进制字符串：路由 /api/dev/giftpond/{state,spawn,config,weights}、/api/fishing/giftbag；
-  监听 127.0.0.1:9345；tunables giftpond_enabled、dev_gift_daily_limit、dev_gift_bag_weights；
+  监听 127.0.0.1:9345；当前 tunables 为 giftpond_enabled、dev_gift_daily_limit；
   SQL `VALUES(?,?,'catch_gift_bag',?,?,0,0,?)`、`WHERE uid=? AND kind='catch_gift_bag' AND ts>=? AND ts<?`；
   日志/错误串 `【上钩】 %s：福袋`、`福袋载体发放失败`、`原生福袋钓获结算`、`福袋开奖回执损坏`、
   `福袋奖励权重溢出`、`福袋没有有效奖励`、`%s，开出：%s ·%d`。
 - [事实] GiftPondTool.dll（v1.2.2）：工具自身 /api/dev/* 代理到 `http://127.0.0.1:9345/api/dev/giftpond/*`；
-  权重 GET 返回 `{weights:{"1":n..}}`、POST `?w=1=2,...`、空 w 恢复等权；开关同时支持写
+  旧版权重接口已被固定袋型替代；开关同时支持写
   9500 `/admin/api/tunables` 的 `giftpond_enabled`；状态页读取 pondEnabled 并检测 lootbox
   （known/enabled/trophy/trophyKnown）提醒关闭"钓鱼开礼包"。
 - [事实] 客户端补丁 GameAssembly.dll 新增 .rf4ord/.rf4bad/.rf4gui/.rf4open/.rf4vis 五个节，

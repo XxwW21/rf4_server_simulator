@@ -194,6 +194,9 @@ func hMailSendMessage(ctx *Ctx) ([]byte, bool) {
 		return srv.receiveFishQuery(ctx, text)
 	}
 	if toUID == gearAssistantUID {
+		if !srv.gearAssistantEnabled() {
+			return []byte{0x00}, true
+		}
 		return srv.receiveGearAssistant(ctx, text)
 	}
 	if toUID > 0 && toUID != ctx.Sess.Userid {

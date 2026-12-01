@@ -928,6 +928,9 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
 	st.LureToggleAt = time.Time{}
 	st.LureStateAt = time.Time{}
 	st.LureLayerAt = time.Time{}
+	st.BaitDepthM = 0
+	st.BaitDepthAt = time.Time{}
+	st.BaitDepthSeen = false
 	resetMarineLayerLocked(st)
 	depthCM := st.DepthCM
 	rigType := st.RigType
@@ -1297,6 +1300,14 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
 			st.LureMotionMask = anim
 			isLure := rigTypeLureFamily[st.RigType]
 			now := time.Now()
+			if o.FieldCount() > 9 && o.Field(9).Num != nil {
+				depthM := float64(math.Float32frombits(u32Of(o.Field(9).Num)))
+				if depthM >= 0 && depthM <= 2000 && !math.IsNaN(depthM) && !math.IsInf(depthM, 0) {
+					st.BaitDepthM = depthM
+					st.BaitDepthAt = now
+					st.BaitDepthSeen = true
+				}
+			}
 			if marineRigType(st.RigType) {
 				ctx.Sess.Srv.updateMarineLayerLocked(st, anim, now)
 			}
@@ -1349,6 +1360,7 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
 					"mask", fmt.Sprintf("0x%X", anim&lureMotionStatusMask),
 					"action", st.LureAction, "layer", st.LureLayer,
 					"layer_cm", st.effectiveBaitDepthCMLocked(time.Now()),
+					"bait_depth_m", st.BaitDepthM, "bait_depth_seen", st.BaitDepthSeen,
 					"marine_state", st.MarineState, "marine_layer", st.MarineLayer,
 					"speed", st.ReelSetting, "state_age_ms", stateAgeMS)
 			}

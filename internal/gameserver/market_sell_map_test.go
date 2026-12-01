@@ -35,6 +35,7 @@ func TestMarketPriceFollowsSellMap(t *testing.T) {
 // 这里让鱼的钓获地图与当前地图相反，并同时核对实际入账金额。
 func TestMarketRateAndSellFollowCurrentMap(t *testing.T) {
 	srv, db := newEconomyTxTestServer(t)
+	setWeatherTestTunable(t, srv, fishSellPriceMultiplierKey, "1")
 	const uid = int64(7201)
 	ctx := context.Background()
 	if _, err := db.EnsureProfile(ctx, uid); err != nil {

@@ -50,73 +50,46 @@ func TestDevGiftStateEndpoint(t *testing.T) {
 }
 
 func TestDevGiftWeightsEndpoint(t *testing.T) {
-	srv, db := newBundleTestServer(t)
-	// GET 默认等权 15 袋。
+	srv, _ := newBundleTestServer(t)
+	// GET 返回唯一固定袋型。
 	req := httptest.NewRequest(http.MethodGet, "/api/dev/giftpond/weights", nil)
 	rec := httptest.NewRecorder()
 	srv.apiDevGiftWeights(rec, req)
 	var resp struct {
-		OK      bool           `json:"ok"`
-		Weights map[string]int `json:"weights"`
+		OK       bool           `json:"ok"`
+		FixedBag string         `json:"fixed_bag"`
+		Weights  map[string]int `json:"weights"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
-	if !resp.OK || len(resp.Weights) != 15 || resp.Weights["1"] != 1 || resp.Weights["15"] != 1 {
-		t.Fatalf("默认应 15 袋等权: %+v", resp)
+	if !resp.OK || resp.FixedBag != "gift_bag_4" || len(resp.Weights) != 1 || resp.Weights["4"] != 1 {
+		t.Fatalf("应固定为 gift_bag_4: %+v", resp)
 	}
-	// POST 工具格式。
-	req = httptest.NewRequest(http.MethodPost, "/api/dev/giftpond/weights?w=1=0,7=9", nil)
+	// POST 权重不再可用。
+	req = httptest.NewRequest(http.MethodPost, "/api/dev/giftpond/weights?w=4=1", nil)
 	rec = httptest.NewRecorder()
 	srv.apiDevGiftWeights(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("POST weights 应 200, got %d", rec.Code)
-	}
-	v, _, err := db.TunableGet(t.Context(), giftPondWeightsKey)
-	if err != nil || v != "1=0,7=9" {
-		t.Fatalf("tunable 应写入权重文本, got %q err=%v", v, err)
-	}
-	expireTunables(srv)
-	req = httptest.NewRequest(http.MethodGet, "/api/dev/giftpond/weights", nil)
-	rec = httptest.NewRecorder()
-	srv.apiDevGiftWeights(rec, req)
-	resp = struct {
-		OK      bool           `json:"ok"`
-		Weights map[string]int `json:"weights"`
-	}{}
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatal(err)
-	}
-	if resp.Weights["7"] != 9 || resp.Weights["1"] != 0 {
-		t.Fatalf("权重应生效: %+v", resp.Weights)
-	}
-	// 非法权重拒绝。
-	req = httptest.NewRequest(http.MethodPost, "/api/dev/giftpond/weights?w=abc", nil)
-	rec = httptest.NewRecorder()
-	srv.apiDevGiftWeights(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("非法权重应 400, got %d", rec.Code)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("固定袋型后 POST weights 应 409, got %d", rec.Code)
 	}
 }
 
 func TestDevGiftSpawnEndpoint(t *testing.T) {
 	srv, _ := newBundleTestServer(t)
-	// POST 设置覆盖。
+	// 非固定袋型拒绝。
 	req := httptest.NewRequest(http.MethodPost, "/api/dev/giftpond/spawn?uid=42&bag=7", nil)
 	rec := httptest.NewRecorder()
 	srv.apiDevGiftSpawn(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("POST spawn 应 200, got %d", rec.Code)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bag=7 应 400, got %d", rec.Code)
 	}
-	if n := giftPondSpawnOverride(42); n != 7 {
-		t.Fatalf("覆盖应登记 bag=7, got %d", n)
-	}
-	// 清除。
-	req = httptest.NewRequest(http.MethodPost, "/api/dev/giftpond/spawn?uid=42&bag=0", nil)
+	// bag=4 作为无操作兼容。
+	req = httptest.NewRequest(http.MethodPost, "/api/dev/giftpond/spawn?uid=42&bag=4", nil)
 	rec = httptest.NewRecorder()
 	srv.apiDevGiftSpawn(rec, req)
-	if n := giftPondSpawnOverride(42); n != 0 {
-		t.Fatalf("bag=0 应清除覆盖, got %d", n)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bag=4 应 200, got %d", rec.Code)
 	}
 	// 参数非法。
 	req = httptest.NewRequest(http.MethodPost, "/api/dev/giftpond/spawn?uid=42&bag=99", nil)

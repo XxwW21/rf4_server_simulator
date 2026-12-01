@@ -37,7 +37,15 @@ func awaitPondChoice(queue func(func()), prompt func() int) int {
 var pondFiles = []pondFile{
 	{"GameAssembly.dll", "8a6d9e6c1375d03cbd215881bb2f1e92be3b4a8a34a990eb7c9f4a7379344971", "c7bbfeca81e5a206ec829ba89bf8d8e86d568c568ceacd95ef5f4c00679b2751"},
 	{"rf4_x64_Data/level3", "66a895f2ff237166a9e49a8e92da880d579433abd6d72abf9994ccebdd958ad8", "5f42b3ed00647df34c38f3ed2800ab28e803152ee7f50f8cddeacd0e502c2c34"},
-	{"rf4_x64_Data/resources.assets", "", "89e8aa8a09b06c4b7d92bc093f937180d2e866c06363a99bc11d74b3c3285204"},
+	{"rf4_x64_Data/resources.assets", "ea1ad1937f0b849e8839a84e32611075aa3a2403a6d32a7253e666a5e01b2885", "0300d4f9a7545fa99b69c8c379832a2287ba25dff1b67d0a7b73d56e2efbb7a3"},
+}
+
+// 已发布过、允许原地升级的旧补丁。live 文件只有同时匹配原版备份时才会迁移，
+// 不会把旧补丁误当成原版覆盖保存。
+var pondPreviousPatched = map[string][]string{
+	"rf4_x64_Data/resources.assets": {
+		"89e8aa8a09b06c4b7d92bc093f937180d2e866c06363a99bc11d74b3c3285204",
+	},
 }
 
 func pondStatus(ctx context.Context, host string, roots *x509.CertPool) (bool, error) {
@@ -117,12 +125,15 @@ func syncPondFiles(game, bundle string, files []pondFile, enabled bool) error {
 		}
 		original, err := pondHash(backup)
 		if os.IsNotExist(err) && enabled && current != f.patched {
+			if pondIsPreviousPatched(f.path, current) {
+				return fmt.Errorf("缺少福袋补丁安装前的原版备份：%s", live)
+			}
 			original = current
 		} else if err != nil {
 			return err
 		}
 		if original == f.patched || (f.original != "" && original != f.original) ||
-			(current != original && current != f.patched) {
+			(current != original && current != f.patched && !pondIsPreviousPatched(f.path, current)) {
 			return fmt.Errorf("文件版本与福袋补丁不匹配：%s", live)
 		}
 		patch := filepath.Join(bundle, f.path)
@@ -170,4 +181,13 @@ func syncPondFiles(game, bundle string, files []pondFile, enabled bool) error {
 		}
 	}
 	return nil
+}
+
+func pondIsPreviousPatched(path, digest string) bool {
+	for _, candidate := range pondPreviousPatched[filepath.ToSlash(path)] {
+		if digest == candidate {
+			return true
+		}
+	}
+	return false
 }

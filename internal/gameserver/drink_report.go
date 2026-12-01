@@ -25,6 +25,9 @@ func (s *Server) maybePushDrinkReport(sess *Session, now time.Time) bool {
 	if s == nil || sess == nil || s.DB == nil || sess.Userid <= 0 || sess.Closed() {
 		return false
 	}
+	if !s.gearAssistantEnabled() {
+		return false
+	}
 	on, err := readKVFlag(sess.pushCtx(), s.DB.SQL, drinkReportKey(sess.Userid))
 	if err != nil || !on {
 		return false

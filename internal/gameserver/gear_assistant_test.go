@@ -12,6 +12,18 @@ import (
 
 func sendGearAssistantForTest(t *testing.T, s *Server, sess *Session, text string) {
 	t.Helper()
+	if s.DB != nil {
+		if err := s.DB.TunableSet(sess.pushCtx(), gearAssistantEnabledKey, "1", "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.tunMu.Lock()
+	if s.tunCache == nil {
+		s.tunCache = map[string]float64{}
+	}
+	s.tunCache[gearAssistantEnabledKey] = 1
+	s.tunAt = time.Now()
+	s.tunMu.Unlock()
 	ctx := miscCtx(sess, 19, 1, rigRequestTree(t, proto.U32(uint32(gearAssistantUID)), proto.StrVal(text)))
 	ctx.ExpectResponse = true
 	res := s.dispatch.executeRequest(ctx, true)

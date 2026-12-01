@@ -16,35 +16,6 @@ func expireTunables(srv *Server) {
 	srv.invalidateTunables()
 }
 
-func TestParseGiftBagWeights(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		raw  string
-		want map[int]int
-	}{
-		{"1=2,2=0,3=1", map[int]int{1: 2, 2: 0, 3: 1}},
-		{`{"1":2,"15":3}`, map[int]int{1: 2, 15: 3}},
-		{"", nil},
-		{"1=", nil},
-		{"0=5", nil},
-		{"16=5", nil},
-		{"1=-1", nil},
-		{"abc", nil},
-		{"1=0,2=0", nil}, // 全零无效（回退等权）
-	}
-	for _, tc := range cases {
-		got := parseGiftBagWeights(tc.raw)
-		if len(got) != len(tc.want) {
-			t.Fatalf("parse(%q) = %v, want %v", tc.raw, got, tc.want)
-		}
-		for k, v := range tc.want {
-			if got[k] != v {
-				t.Fatalf("parse(%q)[%d] = %d, want %d", tc.raw, k, got[k], v)
-			}
-		}
-	}
-}
-
 func TestGiftPondActiveGates(t *testing.T) {
 	srv, db := newBundleTestServer(t)
 	ctx := context.Background()
@@ -117,18 +88,13 @@ func TestMaybeMarkGiftBagCatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	expireTunables(srv)
-	// 权重钉死在 gift_bag_1：避免随机抽袋撞上测试库缺失的定义而偶发降级。
-	if err := db.TunableSet(ctx, giftPondWeightsKey, "1=1", "test"); err != nil {
-		t.Fatal(err)
-	}
-	expireTunables(srv)
 	fish := &RolledFish{FishGUID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Species: "perch", Grade: 2,
 		WeightG: 640, LocLevel: giftPondMapKey, Name: "河鲈"}
 	if !srv.maybeMarkGiftBagCatch(ctx, uid, fish) {
 		t.Fatal("池塘图开启后应命中福袋载体")
 	}
-	if fish.GiftBagID != "gift_bag_1" {
-		t.Fatalf("权重钉死后应出 gift_bag_1, got %s", fish.GiftBagID)
+	if fish.GiftBagID != "gift_bag_4" {
+		t.Fatalf("福袋池塘应固定出 gift_bag_4, got %s", fish.GiftBagID)
 	}
 	if fish.Species != giftCarrierSpecies || fish.GiftBagID == "" || fish.Name != giftBagSpeciesName {
 		t.Fatalf("载体标记错误: species=%s bag=%s name=%s", fish.Species, fish.GiftBagID, fish.Name)
@@ -146,8 +112,8 @@ func TestMaybeMarkGiftBagCatch(t *testing.T) {
 	}
 }
 
-// TestGiftPondSpawnOverride 调试覆盖：仍要求开关开启，且只指定下一袋。
-func TestGiftPondSpawnOverride(t *testing.T) {
+// TestGiftPondAlwaysGeneratesBag4 连续多杆都固定生成 gift_bag_4。
+func TestGiftPondAlwaysGeneratesBag4(t *testing.T) {
 	srv, db := newBundleTestServer(t)
 	ctx := context.Background()
 	const uid = int64(8803)
@@ -165,36 +131,28 @@ func TestGiftPondSpawnOverride(t *testing.T) {
 	if err := db.KVSet(ctx, giftPondDailyKey(uid, giftPondDailyWindow(time.Now())), "9"); err != nil {
 		t.Fatal(err)
 	}
-	giftPondSpawnMu.Lock()
-	giftPondSpawnNext[uid] = 7
-	giftPondSpawnMu.Unlock()
-	fish := &RolledFish{FishGUID: "cccccccccccccccccccccccccccccccc", Species: "perch", LocLevel: giftPondMapKey}
-	if !srv.maybeMarkGiftBagCatch(ctx, uid, fish) {
-		t.Fatal("调试覆盖应穿越每日上限")
+	for i, guid := range []string{
+		"cccccccccccccccccccccccccccccccc",
+		"dddddddddddddddddddddddddddddddd",
+		"ffffffffffffffffffffffffffffffff",
+	} {
+		fish := &RolledFish{FishGUID: guid, Species: "perch", LocLevel: giftPondMapKey}
+		if !srv.maybeMarkGiftBagCatch(ctx, uid, fish) {
+			t.Fatalf("第 %d 杆应出福袋", i+1)
+		}
+		if fish.GiftBagID != "gift_bag_4" {
+			t.Fatalf("第 %d 杆应固定出 gift_bag_4, got %s", i+1, fish.GiftBagID)
+		}
 	}
-	if fish.GiftBagID != "gift_bag_7" {
-		t.Fatalf("覆盖应指定袋号 7, got %s", fish.GiftBagID)
-	}
-	// 覆盖只消费一次：下一杆恢复普通权重抽袋。
-	fish2 := &RolledFish{FishGUID: "dddddddddddddddddddddddddddddddd", Species: "perch", LocLevel: giftPondMapKey}
-	if !srv.maybeMarkGiftBagCatch(ctx, uid, fish2) || fish2.GiftBagID == "" {
-		t.Fatal("覆盖消费完后应继续正常派袋")
-	}
-	// 开关关闭时覆盖不生效。
+	// 开关关闭时不出袋。
 	if err := db.TunableSet(ctx, giftPondEnabledKey, "0", "test"); err != nil {
 		t.Fatal(err)
 	}
 	expireTunables(srv)
-	giftPondSpawnMu.Lock()
-	giftPondSpawnNext[uid] = 3
-	giftPondSpawnMu.Unlock()
 	fish3 := &RolledFish{FishGUID: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", Species: "perch", LocLevel: giftPondMapKey}
 	if srv.maybeMarkGiftBagCatch(ctx, uid, fish3) {
-		t.Fatal("开关关闭时调试覆盖也不应出袋")
+		t.Fatal("开关关闭时不应出袋")
 	}
-	giftPondSpawnMu.Lock()
-	delete(giftPondSpawnNext, uid)
-	giftPondSpawnMu.Unlock()
 }
 
 func TestGiftPondTravelAndSpawnProp(t *testing.T) {
@@ -206,9 +164,6 @@ func TestGiftPondTravelAndSpawnProp(t *testing.T) {
 	if err := db.TunableSet(ctx, giftPondEnabledKey, "1", "test"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.TunableSet(ctx, giftPondWeightsKey, "15=1", "test"); err != nil {
-		t.Fatal(err)
-	}
 	expireTunables(s)
 	sess := newProbeSess(s)
 	uid := sess.Userid
@@ -217,12 +172,12 @@ func TestGiftPondTravelAndSpawnProp(t *testing.T) {
 	if f == nil || f.WeightG != 500 {
 		t.Fatalf("pond bite: %+v", f)
 	}
-	if !s.maybeMarkGiftBagCatch(ctx, uid, f) || f.GiftBagID != "gift_bag_ny24_ex_7" {
+	if !s.maybeMarkGiftBagCatch(ctx, uid, f) || f.GiftBagID != "gift_bag_4" {
 		t.Fatalf("gift item %q", f.GiftBagID)
 	}
 	tree := s.buildFish27(f, f.FishGUID, f.FishGUID, 1)
 	prop := tree.Fields[24].Val
-	if tree.Fields[1].StrOr() != "perch" || prop == nil || prop.TypeID != 1131 || prop.Fields[0].StrOr() != "gift_bag_15" || prop.Fields[1].U32() != 500 {
+	if tree.Fields[1].StrOr() != "perch" || prop == nil || prop.TypeID != 1131 || prop.Fields[0].StrOr() != "gift_bag_4" || prop.Fields[1].U32() != 500 {
 		t.Fatalf("invalid pond spawn: %+v", prop)
 	}
 	st := s.stateFor(uid)

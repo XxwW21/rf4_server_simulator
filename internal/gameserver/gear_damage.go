@@ -265,12 +265,14 @@ func (s *Server) breakLineOrRodWithLineOut(ctx context.Context, uid int64, rodGU
 	}
 	s.overloadProtectionMu.RLock()
 	defer s.overloadProtectionMu.RUnlock()
-	protected, err := readOverloadProtection(ctx, s.DB.SQL, uid)
-	if err != nil {
-		return nil, err
-	}
-	if protected {
-		return &gearBreakOutcome{OverloadProtected: true}, nil
+	if s.gearAssistantEnabled() {
+		protected, err := readOverloadProtection(ctx, s.DB.SQL, uid)
+		if err != nil {
+			return nil, err
+		}
+		if protected {
+			return &gearBreakOutcome{OverloadProtected: true}, nil
+		}
 	}
 	// 断件即终局：把本竿已累计的渔轮磨损落库，否则这条账会随状态重置丢掉。
 	s.markFightReelBreak(uid, rodGUID)

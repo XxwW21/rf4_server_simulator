@@ -57,6 +57,46 @@ func TestGiftPondPatchRoundTrip(t *testing.T) {
 	}
 }
 
+func TestGiftPondMigratesPreviousPatchedResources(t *testing.T) {
+	game, bundle := t.TempDir(), t.TempDir()
+	hash := func(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
+	const path = "rf4_x64_Data/resources.assets"
+	f := pondFile{path, hash("original"), hash("new-patch")}
+	oldPatch := hash("old-patch")
+	pondPreviousPatched[path] = []string{oldPatch}
+	t.Cleanup(func() { delete(pondPreviousPatched, path) })
+
+	live := filepath.Join(game, path)
+	if err := os.MkdirAll(filepath.Dir(live), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(live, []byte("old-patch"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(live+".rf4login-original", []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(bundle, path)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, path), []byte("new-patch"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := syncPondFiles(game, bundle, []pondFile{f}, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := pondHash(live); got != f.patched {
+		t.Fatalf("live=%s, want new patch", got)
+	}
+	if err := syncPondFiles(game, bundle, []pondFile{f}, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := pondHash(live); got != f.original {
+		t.Fatalf("live=%s, want original", got)
+	}
+}
+
 func TestAwaitPondConsentUsesDialogResult(t *testing.T) {
 	for _, answer := range []bool{true, false} {
 		var show func()

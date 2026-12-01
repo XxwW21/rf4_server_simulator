@@ -2,8 +2,10 @@ package gameserver
 
 import (
 	"context"
+	"strings"
 	"testing"
 
+	"rf4server/internal/giftpond"
 	"rf4server/internal/proto"
 )
 
@@ -89,6 +91,10 @@ func TestUseGiftBagOpensAndGrants(t *testing.T) {
 	p, _ := db.GetProfile(ctx, uid)
 	if got := p.Silver - before.Silver; got != 5000 {
 		t.Fatalf("银币应入账 5000 分, got delta=%d", got)
+	}
+	raw, ok, err := db.KVGet(ctx, giftpond.NotificationKey(uid))
+	if err != nil || !ok || !strings.Contains(raw, "福袋，开出：银币 50") {
+		t.Fatalf("应写入右下角福袋通知: raw=%q ok=%v err=%v", raw, ok, err)
 	}
 	// 响应是 800 快照，f2 移除列表含福袋 GUID。
 	value, _, err := proto.DecodeValue(body, 0, srv.Table())

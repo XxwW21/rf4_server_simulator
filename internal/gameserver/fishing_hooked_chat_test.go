@@ -256,6 +256,10 @@ func TestHookedChatEarlyConfirmation(t *testing.T) {
 			st.mu.Lock()
 			st.RigType, st.CastActive, st.InWater = rigType, true, true
 			st.CastTs, st.Armed = time.Now().Add(-20*time.Second), fish
+			if marineRigType(rigType) {
+				// 海钓派鱼门槛是 20m；测试直接跳到完整下沉时间之后。
+				st.CastTs = time.Now().Add(-61 * time.Second)
+			}
 			st.persist.sessionID = sess.ID
 			st.mu.Unlock()
 			ctx := miscCtx(sess, 14, 11, rigRequestTree(t, proto.Guid(rod)))

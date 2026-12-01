@@ -23,6 +23,10 @@ func newDrinkUseTestServer(t *testing.T, paths ...string) *Server {
 	}
 	s, db := newReceiptTestServer(t, path)
 	t.Cleanup(func() { _ = db.Close() })
+	if err := db.TunableSet(t.Context(), gearAssistantEnabledKey, "1", "test"); err != nil {
+		t.Fatal(err)
+	}
+	s.invalidateTunables()
 	if _, err := db.EnsureProfile(t.Context(), 1000001); err != nil {
 		t.Fatal(err)
 	}

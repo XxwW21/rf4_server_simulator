@@ -2,6 +2,7 @@
 package portal
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"embed"
@@ -142,17 +143,39 @@ func (s *Server) issueSession(uid int64, host string) (string, *portalError) {
 		return "", &portalError{code: 500, message: "会话创建失败"}
 	}
 	token := hex.EncodeToString(b[:])
+	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for key, value := range s.sessions {
-		if !time.Now().Before(value.expires) {
+		if !now.Before(value.expires) {
 			delete(s.sessions, key)
+			continue
+		}
+		// 同一账号在同一出口 IP 上只保留一个 Portal 会话。登录器启动、
+		// 重试和机票监听刷新都会重复调用账号登录；若每次都新增 token，
+		// 长时间运行后会堆满内存会话表并让所有登录返回 503。
+		if value.uid == uid && value.host == host {
+			value.expires = now.Add(time.Hour)
+			s.sessions[key] = value
+			return key, nil
 		}
 	}
 	if len(s.sessions) >= 1024 {
-		return "", &portalError{code: 503, message: "会话较多，请稍后重试"}
+		// 极端多设备/攻击下也不能把正常登录永久卡死：淘汰最早到期的会话，
+		// 保持硬上限内继续服务。
+		oldestKey := ""
+		var oldestExpiry time.Time
+		for key, value := range s.sessions {
+			if oldestKey == "" || value.expires.Before(oldestExpiry) {
+				oldestKey = key
+				oldestExpiry = value.expires
+			}
+		}
+		if oldestKey != "" {
+			delete(s.sessions, oldestKey)
+		}
 	}
-	s.sessions[token] = session{uid: uid, host: host, expires: time.Now().Add(time.Hour)}
+	s.sessions[token] = session{uid: uid, host: host, expires: now.Add(time.Hour)}
 	return token, nil
 }
 
@@ -347,28 +370,52 @@ func (s *Server) giftPondPending(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw, found, err := s.db.KVGet(r.Context(), giftpond.PendingKey(uid))
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
+		found = false
+	} else if err != nil {
 		fail(w, 500, "福袋机票确认状态读取失败")
 		return
 	}
+	response := map[string]any{"pending": false}
+	if notification := s.takeGiftPondNotification(r.Context(), uid); notification != nil {
+		response["notification"] = notification
+	}
 	if !found {
-		write(w, map[string]any{"pending": false})
+		write(w, response)
 		return
 	}
 	var pending giftpond.Pending
 	if json.Unmarshal([]byte(raw), &pending) != nil ||
 		pending.Status != giftpond.PendingStatusPending ||
 		time.Now().Unix()-pending.CreatedAt > giftpond.PendingSeconds {
-		write(w, map[string]any{"pending": false})
+		write(w, response)
 		return
 	}
-	write(w, map[string]any{
-		"pending":         true,
-		"requestID":       pending.ID,
-		"silver":          100_000,
-		"gold":            5,
-		"durationSeconds": giftpond.DurationSeconds,
-	})
+	response["pending"] = true
+	response["requestID"] = pending.ID
+	response["silver"] = 100_000
+	response["gold"] = 5
+	response["durationSeconds"] = giftpond.DurationSeconds
+	write(w, response)
+}
+
+func (s *Server) takeGiftPondNotification(ctx context.Context, uid int64) *giftpond.Notification {
+	key := giftpond.NotificationKey(uid)
+	raw, found, err := s.db.KVGet(ctx, key)
+	if err != nil || !found {
+		return nil
+	}
+	// Notifications are one-shot. Delete even malformed/stale rows so a bad
+	// record cannot be replayed by every launcher poll.
+	_, _ = s.db.SQL.ExecContext(ctx, `DELETE FROM kv WHERE k=?`, key)
+	var notification giftpond.Notification
+	if json.Unmarshal([]byte(raw), &notification) != nil ||
+		notification.ID == "" ||
+		notification.Text == "" ||
+		time.Now().Unix()-notification.CreatedAt > giftpond.NotifySeconds {
+		return nil
+	}
+	return &notification
 }
 
 func (s *Server) giftPondPurchase(w http.ResponseWriter, r *http.Request) {

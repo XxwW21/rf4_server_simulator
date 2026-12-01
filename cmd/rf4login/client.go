@@ -93,40 +93,49 @@ func portalHTTPClient(server string, pool *x509.CertPool) (*http.Client, string,
 	return client, "https://" + host, nil
 }
 
-func GetGiftPondPending(ctx context.Context, server, token string, pool *x509.CertPool) (string, error) {
+type GiftPondNotification struct {
+	ID        string `json:"id"`
+	Text      string `json:"text"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
+type GiftPondPendingResult struct {
+	Pending      bool                  `json:"pending"`
+	RequestID    string                `json:"requestID"`
+	Notification *GiftPondNotification `json:"notification"`
+}
+
+func GetGiftPondPending(ctx context.Context, server, token string, pool *x509.CertPool) (GiftPondPendingResult, error) {
 	client, baseURL, err := portalHTTPClient(server, pool)
 	if err != nil {
-		return "", err
+		return GiftPondPendingResult{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		baseURL+"/portal/api/giftpond/pending", nil)
 	if err != nil {
-		return "", err
+		return GiftPondPendingResult{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return GiftPondPendingResult{}, err
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if err != nil {
-		return "", err
+		return GiftPondPendingResult{}, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", portalResponseError(resp.StatusCode, data)
+		return GiftPondPendingResult{}, portalResponseError(resp.StatusCode, data)
 	}
-	var result struct {
-		Pending   bool   `json:"pending"`
-		RequestID string `json:"requestID"`
-	}
+	var result GiftPondPendingResult
 	if err := json.Unmarshal(data, &result); err != nil {
-		return "", fmt.Errorf("福袋机票确认格式异常")
+		return GiftPondPendingResult{}, fmt.Errorf("福袋机票确认格式异常")
 	}
 	if !result.Pending {
-		return "", nil
+		result.RequestID = ""
 	}
-	return result.RequestID, nil
+	return result, nil
 }
 
 func ResolveGiftPondPurchase(ctx context.Context, server, token, requestID, currency string, pool *x509.CertPool) error {

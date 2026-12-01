@@ -24,6 +24,10 @@ func newDLineTestEnv(t *testing.T, uid int64) *dlineTestEnv {
 	db := openMigratedTestDB(t)
 	srv := NewServer(config.Game{Tunnel: config.Tunnel{PSK: "dline"}}, logging.Discard(), nil)
 	srv.SetDB(db)
+	if err := db.TunableSet(t.Context(), gearAssistantEnabledKey, "1", "test"); err != nil {
+		t.Fatal(err)
+	}
+	srv.invalidateTunables()
 	sess := &Session{ID: 1, Userid: uid, Srv: srv, log: logging.Discard()}
 	return &dlineTestEnv{srv: srv, db: db, sess: sess}
 }

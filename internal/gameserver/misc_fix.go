@@ -430,6 +430,34 @@ func (s *Session) pushChatProbe(channel, kind int, text string, kv *proto.Value)
 	}
 }
 
+// pushFishBroadcast sends an official fish-chat template to this session while
+// preserving the angler as 401.f2. pushChatProbe intentionally uses the target
+// session's uid for local notices; global trophy broadcasts need the sender to
+// be the player who landed the fish.
+func (s *Session) pushFishBroadcast(kind int, senderUID uint64, text string, kv *proto.Value) {
+	if s == nil || s.closed.Load() {
+		return
+	}
+	ch := sessChannel(s)
+	users := ch.Users
+	if users < 1 {
+		users = 1
+	}
+	f4 := proto.Null()
+	if kv != nil {
+		f4 = kv
+	}
+	msgObj := wiregen.MustMakeObj("lfbdbaffeai", map[int]*proto.Value{
+		0: proto.U32(uint32(kind)),
+		1: proto.StrVal(text),
+		2: proto.U32(uint32(senderUID)),
+		3: proto.U64(uint64(proto.WindowsFiletimeNow())),
+		4: f4,
+	})
+	// Empty locationId is accepted regardless of the recipient's current tab.
+	s.Push(24, 27, proto.Args524(msgObj, proto.StrVal(""), proto.U32(uint32(users))))
+}
+
 // pushLevelUpChat 官方升级播报：k00 模板（"player 达到X级别"），
 // f2 填等级的 f32 位模式（探测验证：等级 34 → "达到34级别"）。
 func (s *Session) pushLevelUpChat(level int64) {

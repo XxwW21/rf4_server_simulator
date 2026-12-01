@@ -72,6 +72,9 @@ func hSocialUserProfile(ctx *Ctx) ([]byte, bool) {
 func hSocialUserCard(ctx *Ctx) ([]byte, bool) {
 	uid := firstRequestUID(ctx)
 	if isVirtualContact(uid) {
+		if uid == gearAssistantUID && (ctx.Sess.Srv == nil || !ctx.Sess.Srv.gearAssistantEnabled()) {
+			return encodeSocialTree(ctx, proto.Null())
+		}
 		name := fishQueryContactName
 		if uid == gearAssistantUID {
 			name = gearAssistantName

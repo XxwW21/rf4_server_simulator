@@ -94,7 +94,7 @@ func TestGiftPondPurchaseAPI(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/portal/api/giftpond/pending":
-			_, _ = w.Write([]byte(`{"pending":true,"requestID":"req-1"}`))
+			_, _ = w.Write([]byte(`{"pending":true,"requestID":"req-1","notification":{"id":"n-1","text":"福袋，开出：银币 50","createdAt":1}}`))
 		case "/portal/api/giftpond/purchase":
 			var req struct {
 				RequestID string `json:"requestID"`
@@ -118,9 +118,12 @@ func TestGiftPondPurchaseAPI(t *testing.T) {
 	server := strings.TrimPrefix(ts.URL, "https://")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	requestID, err := GetGiftPondPending(ctx, server, "token-1", pool)
-	if err != nil || requestID != "req-1" {
-		t.Fatalf("pending request=%q err=%v", requestID, err)
+	state, err := GetGiftPondPending(ctx, server, "token-1", pool)
+	if err != nil || state.RequestID != "req-1" {
+		t.Fatalf("pending state=%+v err=%v", state, err)
+	}
+	if state.Notification == nil || state.Notification.ID != "n-1" || state.Notification.Text == "" {
+		t.Fatalf("notification missing: %+v", state.Notification)
 	}
 	if err := ResolveGiftPondPurchase(ctx, server, "token-1", "req-1", "gold", pool); err != nil {
 		t.Fatal(err)

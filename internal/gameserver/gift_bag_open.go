@@ -266,14 +266,14 @@ func (s *Server) useGiftBag(ctx *Ctx) ([]byte, bool) {
 		ctx.Log.Warn("福袋事务提交失败", "item", row.ItemID, "err", err)
 		return fail("福袋打开未完成，请重试")
 	}
-	// 响应与播报：800 快照（新增树 + 移除袋），系统频道报开出内容。
+	// 响应与通知：800 快照（新增树 + 移除袋），右下角原生消息条展示开出内容。
 	added := proto.Args(proto.S("61"))
 	if granted != nil {
 		if tree, terr := s.ItemToTree(cctx, granted); terr == nil {
 			added.Items = append(added.Items, tree)
 		}
 	}
-	ctx.Sess.pushSystemChat(giftBagOpenChat(s, cctx, row.ItemID, reward, granted))
+	s.queueGiftPondNotification(cctx, uid, giftBagOpenChat(s, cctx, reward, granted))
 	body, err := proto.EncodeValue(buildRigSnapshot800(added.Items, nil, []string{guid}), ctx.Sess.Table())
 	if err != nil {
 		return nil, false
@@ -281,8 +281,8 @@ func (s *Server) useGiftBag(ctx *Ctx) ([]byte, bool) {
 	return body, true
 }
 
-// giftBagOpenChat 组开出播报：「福袋，开出：银币 50」/「gift_bag_7，开出：鲤鱼旗 ×1」。
-func giftBagOpenChat(s *Server, ctx context.Context, bag string, r *giftBagReward, granted *store.Item) string {
+// giftBagOpenChat 组开出播报：「福袋，开出：银币 50」/「福袋，开出：鲤鱼旗 ×1」。
+func giftBagOpenChat(s *Server, ctx context.Context, r *giftBagReward, granted *store.Item) string {
 	var parts []string
 	if r.Silver != 0 {
 		parts = append(parts, "银币 "+centsToUnits(r.Silver))
@@ -297,5 +297,5 @@ func giftBagOpenChat(s *Server, ctx context.Context, bag string, r *giftBagRewar
 		}
 		parts = append(parts, fmt.Sprintf("%s ×%d", name, max64(1, r.Qty)))
 	}
-	return fmt.Sprintf("%s，开出：%s", bag, strings.Join(parts, "、"))
+	return fmt.Sprintf("福袋，开出：%s", strings.Join(parts, "、"))
 }

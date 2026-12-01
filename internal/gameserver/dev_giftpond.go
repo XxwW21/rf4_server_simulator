@@ -19,11 +19,9 @@ import (
 // 路由（均返回 JSON）：
 //   GET  /api/dev/giftpond/state          开关与当日计数展示
 //   POST /api/dev/giftpond/state          ?enabled=1|0 或 {"enabled":true}
-//   GET  /api/dev/giftpond/weights        {"weights":{"1":1,...}}
-//   POST /api/dev/giftpond/weights?w=1=2,2=0   空 w 恢复等权
-//   GET  /api/dev/giftpond/config         地图/载体/袋表/上限
-//   GET  /api/dev/giftpond/spawn          当前「下一杆必出袋」覆盖
-//   POST /api/dev/giftpond/spawn?uid=&bag=7   设置覆盖（bag=0 清除）
+//   GET  /api/dev/giftpond/weights        固定袋型 gift_bag_4
+//   GET  /api/dev/giftpond/config         地图/载体/固定袋型/上限
+//   GET  /api/dev/giftpond/spawn          固定袋型（旧工具兼容）
 //   GET  /api/fishing/giftbag             当前搏鱼中是福袋的条目 [{rod_guid,species,item_id}]
 //   GET  /api/giftbag/status?uid=         今日已钓/上限（uid 缺省取任一在线玩家）
 
@@ -95,75 +93,65 @@ func (s *Server) apiDevGiftState(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// apiDevGiftWeights 读/写袋型权重（tunable dev_gift_bag_weights）。
-// 工具契约：GET 返回 {"weights":{"1":n,...}}；POST ?w=1=2,2=0,...；空 w 恢复等权。
+// apiDevGiftWeights 保留旧工具的兼容响应；袋型已固定，不能再配置权重。
 func (s *Server) apiDevGiftWeights(w http.ResponseWriter, r *http.Request) {
 	if s.DB == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "database unavailable"})
 		return
 	}
 	if r.Method == http.MethodPost {
-		spec := r.URL.Query().Get("w")
-		if spec != "" && parseGiftBagWeights(spec) == nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "权重格式无效，应为 1=2,2=0,...（袋号 1..15，权重 >=0）"})
-			return
-		}
-		if err := s.DB.TunableSet(r.Context(), giftPondWeightsKey, spec, "localapi"); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
-			return
-		}
-		s.invalidateTunables()
-		s.log.Info("福袋权重已更新", "weights", spec, "via", "localapi")
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"ok":        false,
+			"fixed_bag": fmt.Sprintf("gift_bag_%d", giftPondGeneratedBag),
+			"error":     "福袋生成已固定为 gift_bag_4，不能再配置袋型权重",
+		})
+		return
 	}
-	weights := s.devGiftBagWeights()
-	out := map[string]int{}
-	for i := 1; i <= giftBagCount; i++ {
-		out[strconv.Itoa(i)] = weights[i]
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "weights": out})
+	bag := fmt.Sprintf("gift_bag_%d", giftPondGeneratedBag)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"fixed_bag": bag,
+		"weights":   map[string]int{strconv.Itoa(giftPondGeneratedBag): 1},
+	})
 }
 
 // apiDevGiftConfig 返回福袋池塘的静态配置与运行状态。
 func (s *Server) apiDevGiftConfig(w http.ResponseWriter, r *http.Request) {
-	bags := make([]string, 0, giftBagCount)
-	for i := 1; i <= giftBagCount; i++ {
-		bags = append(bags, fmt.Sprintf("gift_bag_%d", i))
-	}
+	bag := fmt.Sprintf("gift_bag_%d", giftPondGeneratedBag)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":          true,
 		"map":         giftPondMapKey,
 		"carrier":     giftCarrierSpecies,
-		"bags":        bags,
+		"bags":        []string{bag},
+		"fixed_bag":   bag,
 		"daily_limit": s.giftPondDailyLimit(),
 		"enabled":     s.giftPondEnabled(),
 	})
 }
 
-// apiDevGiftSpawn 「下一杆必出袋 N」调试覆盖（内存态，重启失效；仍需开关开启且人在池塘）。
+// apiDevGiftSpawn 保留旧工具查询接口；袋型已固定，bag=4 为零操作。
 func (s *Server) apiDevGiftSpawn(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		uid, err1 := strconv.ParseInt(r.URL.Query().Get("uid"), 10, 64)
 		bag, err2 := strconv.Atoi(r.URL.Query().Get("bag"))
-		if err1 != nil || uid <= 0 || err2 != nil || bag < 0 || bag > giftBagCount {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "需要 uid（玩家 ID）与 bag（0=清除，1..15=袋号）"})
+		if err1 != nil || uid <= 0 || err2 != nil || bag < 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "需要 uid（玩家 ID）与 bag（0=清除，4=固定袋）"})
 			return
 		}
-		giftPondSpawnMu.Lock()
-		if bag == 0 {
-			delete(giftPondSpawnNext, uid)
-		} else {
-			giftPondSpawnNext[uid] = bag
+		if bag != 0 && bag != giftPondGeneratedBag {
+			writeJSON(w, http.StatusBadRequest, map[string]any{
+				"ok":        false,
+				"fixed_bag": fmt.Sprintf("gift_bag_%d", giftPondGeneratedBag),
+				"error":     "福袋生成已固定为 gift_bag_4",
+			})
+			return
 		}
-		giftPondSpawnMu.Unlock()
-		s.log.Info("福袋调试覆盖已更新", "uid", uid, "bag", bag, "via", "localapi")
 	}
-	giftPondSpawnMu.Lock()
-	out := map[string]int{}
-	for uid, bag := range giftPondSpawnNext {
-		out[strconv.FormatInt(uid, 10)] = bag
-	}
-	giftPondSpawnMu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "spawn": out})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"fixed_bag": fmt.Sprintf("gift_bag_%d", giftPondGeneratedBag),
+		"spawn":     map[string]int{},
+	})
 }
 
 // apiFishingGiftBag 返回当前各玩家搏鱼中的福袋条目（旧版客户端 MOD 的识别通道，工具也读它）。

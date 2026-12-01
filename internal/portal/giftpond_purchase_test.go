@@ -45,9 +45,6 @@ func TestGiftPondPurchasePendingAndIdempotency(t *testing.T) {
 		CreatedAt: time.Now().Unix(),
 		Status:    giftpond.PendingStatusPending,
 	})
-	if err := db.KVSet(context.Background(), giftpond.PendingKey(uid), string(raw)); err != nil {
-		t.Fatal(err)
-	}
 	call := func(path, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, "https://game.test"+path, strings.NewReader(body))
 		r.RemoteAddr = "192.0.2.20:5000"
@@ -64,8 +61,28 @@ func TestGiftPondPurchasePendingAndIdempotency(t *testing.T) {
 		s.ServeHTTP(w, r)
 		return w
 	}
+	if w := getPending(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"pending":false`) {
+		t.Fatalf("empty pending response: %d %s", w.Code, w.Body)
+	}
+	if err := db.KVSet(context.Background(), giftpond.PendingKey(uid), string(raw)); err != nil {
+		t.Fatal(err)
+	}
 	if w := getPending(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), reqID) {
 		t.Fatalf("pending response: %d %s", w.Code, w.Body)
+	}
+	notice, _ := json.Marshal(giftpond.Notification{
+		ID:        "notice-1",
+		Text:      "福袋，开出：银币 50",
+		CreatedAt: time.Now().Unix(),
+	})
+	if err := db.KVSet(context.Background(), giftpond.NotificationKey(uid), string(notice)); err != nil {
+		t.Fatal(err)
+	}
+	if w := getPending(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "notice-1") {
+		t.Fatalf("notification response: %d %s", w.Code, w.Body)
+	}
+	if w := getPending(); strings.Contains(w.Body.String(), "notice-1") {
+		t.Fatalf("notification was replayed: %s", w.Body)
 	}
 	for range 2 {
 		w := call("/portal/api/giftpond/purchase", `{"requestID":"giftpond-test-1","currency":"silver"}`)

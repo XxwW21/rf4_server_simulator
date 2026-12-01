@@ -22,6 +22,10 @@ func newRigTestServer(t *testing.T) (*Server, *store.DB) {
 	db := openItemTestDB(t)
 	srv := NewServer(config.Game{Tunnel: config.Tunnel{PSK: "rig"}}, logging.Discard(), nil)
 	srv.SetDB(db)
+	if err := db.TunableSet(t.Context(), gearAssistantEnabledKey, "1", "test"); err != nil {
+		t.Fatal(err)
+	}
+	srv.invalidateTunables()
 	return srv, db
 }
 

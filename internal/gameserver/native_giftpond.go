@@ -2,12 +2,9 @@ package gameserver
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"math/rand"
 	"strconv"
 	"strings"
-	"sync"
 )
 
 // 福袋池塘（Gift Pond）：福袋池塘（level_ban）的咬钩按权重替换为福袋载体鱼。
@@ -16,7 +13,7 @@ import (
 //   - 开关：tunable giftpond_enabled（默认关），管理后台与工具的 /api/dev/giftpond/state 都写它；
 //   - 地图：仅 level_ban；
 //   - 载体：命中后 RolledFish.Species 使用 perch，27.f24 携带福袋模型；
-//   - 袋型：dev_gift_bag_weights 权重（15 袋，默认等权）；
+//   - 袋型：生成固定为 gift_bag_4；其他 bag 仅用于历史物品/奖励池兼容；
 //   - 上限：dev_gift_daily_limit（按 UTC 日、按玩家计数，口径=到手结算成功）。
 //
 // 公网多人注意：开关是全局的，上限是按 uid 的；派袋判定只读共享状态（tunables 缓存 + kv 计数），
@@ -31,17 +28,11 @@ const (
 	giftBagSpeciesName = "福袋"
 	// giftBagCount 是福袋编号上限（gift_bag_1 .. gift_bag_15，静态库已定义）。
 	giftBagCount = 15
+	// giftPondGeneratedBag 是福袋池塘唯一会生成的袋子。
+	giftPondGeneratedBag = 4
 
 	giftPondEnabledKey    = "giftpond_enabled"
 	giftPondDailyLimitKey = "dev_gift_daily_limit"
-	giftPondWeightsKey    = "dev_gift_bag_weights"
-)
-
-// giftPondSpawnMu/giftPondSpawnNext 是 /api/dev/giftpond/spawn 的「下一杆必出袋 N」内存覆盖，
-// 仅进程内有效，用于工具与管理端调试；不走持久化，重启即失效。
-var (
-	giftPondSpawnMu   sync.Mutex
-	giftPondSpawnNext = map[int64]int{}
 )
 
 // giftPondEnabled 读全局开关（tunables 30s 热更缓存）。
@@ -76,62 +67,6 @@ func (s *Server) giftPondActive(ctx context.Context, uid int64, locLevel string)
 	return s.giftPondEnabled() && locLevel == giftPondMapKey
 }
 
-// devGiftBagWeights 解析袋型权重。tunable 文本同时兼容两种格式：
-// 工具的 `1=2,2=0,...` 与 JSON `{"1":2,...}`。非法或全零时回退 15 袋等权。
-func (s *Server) devGiftBagWeights() map[int]int {
-	raw := strings.TrimSpace(s.tunableS(giftPondWeightsKey, ""))
-	weights := parseGiftBagWeights(raw)
-	if len(weights) == 0 {
-		weights = map[int]int{}
-		for i := 1; i <= giftBagCount; i++ {
-			weights[i] = 1
-		}
-	}
-	return weights
-}
-
-// parseGiftBagWeights 解析 `1=2,2=0` 或 {"1":2} 两种写法；返回 nil 表示无效。
-func parseGiftBagWeights(raw string) map[int]int {
-	if raw == "" {
-		return nil
-	}
-	out := map[int]int{}
-	if strings.HasPrefix(raw, "{") {
-		var m map[string]int
-		if err := json.Unmarshal([]byte(raw), &m); err != nil {
-			return nil
-		}
-		for k, v := range m {
-			n, err := strconv.Atoi(strings.TrimSpace(k))
-			if err != nil || n < 1 || n > giftBagCount || v < 0 {
-				continue
-			}
-			out[n] = v
-		}
-	} else {
-		for _, part := range strings.Split(raw, ",") {
-			kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
-			if len(kv) != 2 {
-				return nil
-			}
-			n, err1 := strconv.Atoi(strings.TrimSpace(kv[0]))
-			w, err2 := strconv.Atoi(strings.TrimSpace(kv[1]))
-			if err1 != nil || err2 != nil || n < 1 || n > giftBagCount || w < 0 {
-				return nil
-			}
-			out[n] = w
-		}
-	}
-	total := 0
-	for _, w := range out {
-		total += w
-	}
-	if total <= 0 {
-		return nil
-	}
-	return out
-}
-
 func giftPondModel(item string) string {
 	const prefix = "gift_bag_ny24_ex_"
 	if strings.HasPrefix(item, prefix) {
@@ -140,35 +75,6 @@ func giftPondModel(item string) string {
 		}
 	}
 	return item
-}
-
-// pickGiftBagForFish 按权重抽袋，返回 gift_bag_N；权重表为空时等权。
-func (s *Server) pickGiftBagForFish() int {
-	weights := s.devGiftBagWeights()
-	total := 0
-	for _, w := range weights {
-		total += w
-	}
-	if total <= 0 {
-		return 1 + rand.Intn(giftBagCount)
-	}
-	roll := rand.Intn(total)
-	for i := 1; i <= giftBagCount; i++ {
-		roll -= weights[i]
-		if roll < 0 {
-			return i
-		}
-	}
-	return giftBagCount
-}
-
-// giftPondSpawnOverride 取出并消费「下一杆必出袋」覆盖；无覆盖返回 0。
-func giftPondSpawnOverride(uid int64) int {
-	giftPondSpawnMu.Lock()
-	defer giftPondSpawnMu.Unlock()
-	n := giftPondSpawnNext[uid]
-	delete(giftPondSpawnNext, uid)
-	return n
 }
 
 // maybeMarkGiftBagCatch 在派鱼完成后尝试把本尾鱼标记为福袋载体。
@@ -187,23 +93,10 @@ func (s *Server) maybeMarkGiftBagCatch(ctx context.Context, uid int64, f *Rolled
 	if locLevel != giftPondMapKey {
 		return false
 	}
-	bagN := 0
-	if n := giftPondSpawnOverride(uid); n >= 1 && n <= giftBagCount {
-		// 调试覆盖：绕过每日上限，但仍需开关开启（关掉开关时调试也不该出袋）。
-		if !s.giftPondEnabled() {
-			return false
-		}
-		bagN = n
-	} else if !s.giftPondActive(ctx, uid, locLevel) {
+	if !s.giftPondActive(ctx, uid, locLevel) {
 		return false
 	}
-	if bagN == 0 {
-		bagN = s.pickGiftBagForFish()
-	}
-	bag := fmt.Sprintf("gift_bag_%d", bagN)
-	if bagN > 10 {
-		bag = fmt.Sprintf("gift_bag_ny24_ex_%d", bagN-8)
-	}
+	bag := fmt.Sprintf("gift_bag_%d", giftPondGeneratedBag)
 	// 静态库必须有该物品定义，否则结算建树会失败；缺失时降级为普通鱼（福袋载体已跳过）。
 	if def, err := s.DB.GetItemDefByItemID(ctx, bag); err != nil || def == nil {
 		s.log.Warn("福袋载体已跳过：物品定义不存在", "item", bag)

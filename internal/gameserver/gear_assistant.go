@@ -10,6 +10,14 @@ import (
 
 const gearAssistantUID int64 = 2147483646
 const gearAssistantName = "钓具助手"
+const gearAssistantEnabledKey = "gear_assistant_enabled"
+
+// gearAssistantEnabled is the server-wide kill switch for the virtual gear
+// assistant. It hides the contact and also disables existing per-player
+// overload/stamina/drink settings when turned off.
+func (s *Server) gearAssistantEnabled() bool {
+	return s != nil && s.tunableF(gearAssistantEnabledKey, 0) == 1
+}
 
 func overloadProtectionKey(uid int64) string {
 	return fmt.Sprintf("gear-assistant:overload-protection:%d", uid)
@@ -197,6 +205,9 @@ func (s *Server) gearAssistantReplyText(ctx *Ctx, uid int64, reply string) ([]by
 
 // receiveGearAssistant 路由两级菜单：先判断是否在二级，否则处理一级。
 func (s *Server) receiveGearAssistant(ctx *Ctx, text string) ([]byte, bool) {
+	if !s.gearAssistantEnabled() {
+		return nil, true
+	}
 	if !ctx.ExpectResponse {
 		return nil, true
 	}
