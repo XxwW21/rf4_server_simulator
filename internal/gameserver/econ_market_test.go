@@ -125,6 +125,11 @@ func TestFishMarketFlow(t *testing.T) {
 	if err := db.TunableSet(context.Background(), "bite_delay_fixed", "0.3", "test"); err != nil {
 		t.Fatal(err)
 	}
+	// 本用例验证鱼市流程，不涉及渔获奖励：随机的奖杯/蓝冠会触发奖励入账，
+	// 打破「14/4 结算不改银币」的断言，这里整体关掉。
+	if err := db.TunableSet(context.Background(), "trophy_reward_enabled", "0", "test"); err != nil {
+		t.Fatal(err)
+	}
 	importFishStaticForProbe(t, db)
 	gsAddr, srv := startGameserverWithDB(t, db)
 	gw := testutil.StartGateway(t, gsAddr, testutil.TestPSK)

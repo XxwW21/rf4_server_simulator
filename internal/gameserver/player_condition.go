@@ -62,8 +62,12 @@ const (
 	//                                     回到 00046 迁移后、PR317 之前的口径。
 	//   condition_fishing_pause_enabled=0 PR449 垂钓停摆旁路——竿在水中时精力
 	//                                     照常按基础速率自然恢复。
-	tunableHealthEnabled       = "condition_health_enabled"
-	tunableFishingPauseEnabled = "condition_fishing_pause_enabled"
+	//   membership_full_energy=0          会员满精力增益旁路——默认开：会员
+	//                                     有效期内（含永久会员）精力恒满、
+	//                                     动作不消耗；置 0 回到普通口径。
+	tunableHealthEnabled        = "condition_health_enabled"
+	tunableFishingPauseEnabled  = "condition_fishing_pause_enabled"
+	tunableMembershipFullEnergy = "membership_full_energy"
 )
 
 // 缺省标定值：
@@ -223,6 +227,26 @@ func (s *Server) conditionParamsForUID(ctx context.Context, uid int64) condition
 	return p
 }
 
+// membershipFullEnergy 报告会员满精力增益是否对该玩家生效：会员有效期内
+// （含永久会员）精力恒满、动作不消耗。membership_full_energy=0 整体关闭
+// （默认开），30 秒缓存热生效。
+func (s *Server) membershipFullEnergy(ctx context.Context, uid int64) bool {
+	if s == nil || s.DB == nil || uid <= 0 {
+		return false
+	}
+	if s.tunableF(tunableMembershipFullEnergy, 1) == 0 {
+		return false
+	}
+	var kind, expires int64
+	err := s.DB.SQL.QueryRowContext(ctx,
+		`SELECT COALESCE(membership,0),COALESCE(membership_exp,0) FROM profile WHERE uid=?`, uid).
+		Scan(&kind, &expires)
+	if err != nil {
+		return false
+	}
+	return store.MembershipAt(kind, expires, time.Now().Unix()).Active
+}
+
 // conditionEnv 环境快照：舒适度均衡点与晒阳精力恢复的输入。
 // 由会话侧解析天气/昼夜/篝火，推进函数只消费布尔结果；
 // 零值表示"环境未知"，均衡点回到 1.0（与无环境联动时行为一致）。
@@ -379,6 +403,10 @@ func (s *Server) currentPlayerConditionP(ctx context.Context, uid int64, p condi
 		return def
 	}
 	next := advancePlayerCondition(*cur, now, p, env)
+	// 会员增益：有效期内精力恒满（含永久会员）。
+	if s.membershipFullEnergy(ctx, uid) && next.Primary < p.EnergyMax {
+		next.Primary = p.EnergyMax
+	}
 	if math.Abs(next.Primary-cur.Primary) > conditionWriteBackDelta ||
 		math.Abs(next.Secondary-cur.Secondary) > conditionWriteBackDelta ||
 		math.Abs(next.Comfort-cur.Comfort) > conditionWriteBackDelta ||
@@ -424,6 +452,10 @@ func (s *Server) peekPlayerCondition(ctx context.Context, uid int64) store.Playe
 	if !p.HealthEnabled {
 		out.LuckPenalty = 0
 	}
+	// 会员增益：307/档案里的精力同样恒满，与推进口径一致（只读不回写）。
+	if s.membershipFullEnergy(ctx, uid) && out.Primary < p.EnergyMax {
+		out.Primary = p.EnergyMax
+	}
 	return out
 }
 
@@ -431,6 +463,10 @@ func (s *Server) peekPlayerCondition(ctx context.Context, uid int64) store.Playe
 // 总开关关闭时不产生任何状态变化。
 func (s *Server) spendEnergy(ctx context.Context, uid int64, amount float64) {
 	if s == nil || s.DB == nil || amount <= 0 {
+		return
+	}
+	// 会员增益：有效期内精力恒满，动作不消耗。
+	if s.membershipFullEnergy(ctx, uid) {
 		return
 	}
 	p := s.conditionParamsForUID(ctx, uid)
