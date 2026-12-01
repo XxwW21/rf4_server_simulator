@@ -339,6 +339,10 @@ type RolledFish struct {
 	HuntStage      int     // 发鱼时的鱼猎阶段；用于结算保底，不随入护时状态变化
 	HuntStageKnown bool
 
+	// GiftBagID 非空表示本尾鱼是福袋载体（福袋池塘玩法）：Species 为河鲈，27.f24 下发福袋外观，
+	// 收竿结算走 settleNativeGiftCatch 发袋不发鱼。仅开关开启时由派鱼路径写入，随 pending_json 持久化。
+	GiftBagID string
+
 	FishGUID string
 	Species  string
 	Grade    int64
@@ -672,6 +676,14 @@ func (s *Server) ensureTunablesLocked() {
 	s.tunCache = m
 	s.tunText = txt
 	s.tunAt = time.Now()
+}
+
+// invalidateTunables 立即使 tunables 热更缓存过期；本进程内写 tunable（如 localapi 开关）后调用，
+// 让紧跟着的回读立刻反映新值。跨进程写入仍走 30s TTL。
+func (s *Server) invalidateTunables() {
+	s.tunMu.Lock()
+	s.tunAt = time.Time{}
+	s.tunMu.Unlock()
 }
 
 // tunableF 运行参数读取（数值，缓存 30s；缺省回退）。
@@ -1404,6 +1416,9 @@ func (s *Server) lureFamilyBaits(ctx context.Context, c fishRollContext, ids []s
 
 func (s *Server) rollFishWithRules(loc, bait string, gearCapKg float64, bonus fishingSkillBonus, contexts ...fishRollContext) *RolledFish {
 	c := rollContext(contexts)
+	if loc == giftPondMapKey && s.giftPondActive(s.dbCtx(), c.uid, loc) {
+		return &RolledFish{FishGUID: newFishGUID(), Species: giftCarrierSpecies, Grade: 1, WeightG: 500, LengthM: .3, LocLevel: loc}
+	}
 	if c.baits == nil {
 		c.baits = []string{bait}
 	}
@@ -2939,6 +2954,14 @@ func (s *Server) buildFish27(f *RolledFish, hookGUID, gearGuid string, rigType i
 		f22 = named
 	}
 
+	prop := proto.Null()
+	if f.GiftBagID != "" {
+		f22 = nil
+		prop = wiregen.MustMakeObj("llfjgdbbgph", map[int]*proto.Value{
+			0: proto.StrVal(giftPondModel(f.GiftBagID)),
+			1: proto.U32(uint32(f.WeightG)),
+		})
+	}
 	return wiregen.MustMakeObj("fgogccpglhb", map[int]*proto.Value{
 		0:  proto.Guid(f.FishGUID),
 		1:  proto.StrVal(f.Species),
@@ -2963,7 +2986,7 @@ func (s *Server) buildFish27(f *RolledFish, hookGUID, gearGuid string, rigType i
 		21: s.buildFightCurvesForFish(f, pull),
 		22: proto.Str(f22),
 		23: proto.Guid(hook),
-		24: proto.Null(),
+		24: prop,
 	})
 }
 
@@ -3367,14 +3390,18 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 		}
 	}
 	rollCtx := buildRollCtx(false)
-	f := s.rollFishForRig(s.dbCtx(), uid, st.GearGuid, st.Loc, st.Bait, st.Bonus, rollCtx)
+	rollLoc := st.Loc
+	if s.currentLevel(uid) == giftPondMapKey {
+		rollLoc = giftPondMapKey
+	}
+	f := s.rollFishForRig(s.dbCtx(), uid, st.GearGuid, rollLoc, st.Bait, st.Bonus, rollCtx)
 	if f == nil {
 		st.EmptyStreak++
 		// 保底杂口（bite_gate_pity_rounds，0=关）：连续空杆后放宽环境类因素重掷一次，
 		// 食性硬门不动——泥鳅依然不攻亮片，只是「鱼群不在/水层不对」不再死寂。
 		if pityN := int(s.tunableF("bite_gate_pity_rounds", 0)); pityN > 0 && st.EmptyStreak >= pityN {
 			rollCtx = buildRollCtx(true)
-			if f = s.rollFishForRig(s.dbCtx(), uid, st.GearGuid, st.Loc, st.Bait, st.Bonus, rollCtx); f != nil {
+			if f = s.rollFishForRig(s.dbCtx(), uid, st.GearGuid, rollLoc, st.Bait, st.Bonus, rollCtx); f != nil {
 				st.EmptyStreak = 0
 				s.log.Info("保底杂口", "rod", shortGUID(st.GearGuid), "鱼种", f.Species, "连续空轮", pityN)
 			}
@@ -3421,6 +3448,9 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 	f.QualBait = s.qualificationMountedBait(s.dbCtx(), f.BaitGUIDs)
 	// 多钩钓组：主鱼定下来后，其余已挂饵的钩位各自掷骰。
 	// 闸门在 rollExtraFishForRig 内部完成，返回的鱼已经绑定各自钩位。
+	// 福袋池塘：命中后把本尾鱼改写为福袋载体（仅福袋池塘且 giftpond_enabled 时生效）；
+	// GM 武装路径不经过这里，指定的下一杆鱼保留原行为。
+	s.maybeMarkGiftBagCatch(s.dbCtx(), uid, f)
 	cfg := s.multiHookConfig()
 	extras := s.rollExtraFishForRig(s.dbCtx(), uid, st.GearGuid, st.Loc, st.Bait, st.Bonus, rollCtx, f, cfg)
 	if len(extras) > 0 {

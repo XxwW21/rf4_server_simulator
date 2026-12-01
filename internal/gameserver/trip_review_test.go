@@ -9,6 +9,7 @@ package gameserver
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -22,6 +23,55 @@ func tripReviewCtx(srv *Server, uid int64, tree *proto.Value) *Ctx {
 	sess.startedAt = time.Now().Add(-time.Minute)
 	sess.closed.Store(true)
 	return &Ctx{Sess: sess, Main: 1, Sub: 14, Tree: tree, DecodeOK: true, Log: logging.Discard()}
+}
+
+func TestGiftPondTravelRequiresActivePlaneTicket(t *testing.T) {
+	srv, db := newEconomyTxTestServer(t)
+	ctx := context.Background()
+	const uid = int64(1000090)
+	if _, err := db.EnsureProfile(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.TunableSet(ctx, giftPondEnabledKey, "1", "test"); err != nil {
+		t.Fatal(err)
+	}
+	expireTunables(srv)
+
+	travel := func() (bool, []byte) {
+		c := tripReviewCtx(srv, uid, proto.Args524(proto.StrVal(giftPondMapKey)))
+		body, handled := hTravel(c)
+		return handled, body
+	}
+	if handled, body := travel(); !handled || body != nil {
+		t.Fatalf("无飞机票应拒绝进入: handled=%v body=%v", handled, body != nil)
+	}
+	loc, err := db.GetPlayerLocation(ctx, uid)
+	if err != nil && err != sql.ErrNoRows {
+		t.Fatal(err)
+	}
+	if loc != nil && loc.LevelKey == giftPondMapKey {
+		t.Fatal("拒绝后不得写入福袋地图位置")
+	}
+
+	if _, err := db.SQL.Exec(`UPDATE profile SET silver=99999999, gold=1000 WHERE uid=?`, uid); err != nil {
+		t.Fatal(err)
+	}
+	buyCtx := &Ctx{Sess: tripReviewCtx(srv, uid, nil).Sess, Main: 3, Sub: 38,
+		Tree: tripArgs(giftPondMapKey, false, 10_000_000), DecodeOK: true, Log: logging.Discard()}
+	if body, handled := hPlaceTripTx(buyCtx); !handled || body == nil {
+		t.Fatalf("购买福袋飞机票失败: handled=%v body=%v", handled, body != nil)
+	}
+	remaining, _, purchases := tripStateRow(t, srv, uid, giftPondMapKey)
+	if remaining != 1800 || purchases != 1 {
+		t.Fatalf("福袋机票状态错误: remaining=%.0f purchases=%d", remaining, purchases)
+	}
+	if handled, body := travel(); !handled || body == nil {
+		t.Fatalf("有效飞机票应允许进入: handled=%v body=%v", handled, body != nil)
+	}
+	loc, err = db.GetPlayerLocation(ctx, uid)
+	if err != nil || loc == nil || loc.LevelKey != giftPondMapKey {
+		t.Fatalf("持票进入未落库: loc=%+v err=%v", loc, err)
+	}
 }
 
 // TestTravelLockedVoucherMapRejected 审查 P1 回归：无有效 trip/buyout/house

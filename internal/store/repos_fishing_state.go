@@ -48,6 +48,8 @@ type FishingFish struct {
 	DepthCM          int64   `json:"depth_cm,omitempty"`
 	OnBoat           bool    `json:"on_boat,omitempty"`
 	Drift            bool    `json:"drift,omitempty"`
+	// GiftBagID 非空表示本尾鱼是福袋载体（福袋池塘），随 pending_json 持久化，重连恢复后仍走福袋结算。
+	GiftBagID string `json:"gift_bag_id,omitempty"`
 }
 
 // FishingState 是 FishState 的可持久化子集。Keepnet 是 DB 权威缓存，

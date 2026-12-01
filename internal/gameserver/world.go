@@ -582,6 +582,10 @@ func hPlaceTripTx(ctx *Ctx) ([]byte, bool) {
 		ctx.ReplyFailure("System.InvalidOperationException", "钓鱼游购买参数无效")
 		return nil, true
 	}
+	if place == giftPondMapKey && !srv.giftPondEnabled() {
+		ctx.ReplyFailure("System.InvalidOperationException", "福袋池塘活动未开放")
+		return nil, true
+	}
 	// 票价必须整段走固定票价表，不能回落客户端报价：购票面板价格由客户端
 	// 本地静态数据渲染，是固定值——服务端按报价结算等于把定价权交给请求方，
 	// gold=true price=1 曾被按 1 金币成交（审查 P1 实测）。未收录地点与

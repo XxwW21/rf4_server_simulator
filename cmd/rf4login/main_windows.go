@@ -201,6 +201,34 @@ func main() {
 			return
 		}
 
+		enabled, err := pondStatus(ctx, upstreamServer, pool)
+		if err != nil {
+			logf("读取福袋池塘状态失败: %v", err)
+			return
+		}
+		if err := ensureGameStopped(); err != nil {
+			logf("%v", err)
+			return
+		}
+		if enabled && !cfg.GiftPondConsent {
+			accepted := awaitPondConsent(mw.Synchronize, func() bool {
+				return walk.MsgBox(mw, "福袋池塘", "为当前游戏安装福袋池塘补丁？登录器会备份原文件，活动关闭时在下次启动前还原。", walk.MsgBoxYesNo|walk.MsgBoxIconQuestion) == walk.DlgCmdYes
+			})
+			if !accepted {
+				logf("已取消启动游戏")
+				return
+			}
+			cfg.GiftPondConsent = true
+			if err := cfg.Save(cfgPath, protector); err != nil {
+				cfg.GiftPondConsent = false
+				logf("保存补丁安装授权失败: %v", err)
+				return
+			}
+		}
+		if err := syncPondFiles(filepath.Dir(cfg.GamePath), filepath.Join(exeDir, "gift-pond"), pondFiles, enabled); err != nil {
+			logf("处理福袋池塘补丁失败: %v", err)
+			return
+		}
 		cmd := exec.Command(cfg.GamePath, "-region", "CN")
 		cmd.Dir = filepath.Dir(cfg.GamePath)
 		if err := cmd.Start(); err != nil {

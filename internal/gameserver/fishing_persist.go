@@ -192,6 +192,7 @@ func rolledFishToStore(f *RolledFish) *store.FishingFish {
 		DepthCM:          f.DepthCM,
 		OnBoat:           f.OnBoat,
 		Drift:            f.Drift,
+		GiftBagID:        f.GiftBagID,
 	}
 }
 
@@ -229,12 +230,13 @@ func rolledFishFromStore(f *store.FishingFish) *RolledFish {
 			LenCM:    f.QualBaitLenCM,
 			SizeMM:   f.QualBaitSizeMM,
 		},
-		CastM:    f.CastM,
-		IsNight:  f.IsNight,
-		BiteUnix: f.BiteUnix,
-		DepthCM:  f.DepthCM,
-		OnBoat:   f.OnBoat,
-		Drift:    f.Drift,
+		CastM:     f.CastM,
+		IsNight:   f.IsNight,
+		BiteUnix:  f.BiteUnix,
+		DepthCM:   f.DepthCM,
+		OnBoat:    f.OnBoat,
+		Drift:     f.Drift,
+		GiftBagID: f.GiftBagID,
 	}
 }
 

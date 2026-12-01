@@ -267,6 +267,22 @@ func (s *Server) fishingKeep(ctx *Ctx) ([]byte, bool) {
 			ctx.ReplyFailure("System.ArgumentException", "入护的鱼与本次钓获不一致")
 			return nil, true
 		}
+		if pending.GiftBagID != "" {
+			// 福袋已在 14/4 到手结算入包；入护只清理状态：不进护网、不开钓获礼包、不计成就。
+			st.Pending = nil
+			st.CastActive = false
+			st.Hooked = false
+			st.Resolved = true
+			st.persist.recoverCompleted, st.persist.recoverPending = false, false
+			st.cancelBiteTimerLocked()
+			st.cancelPendingTimerLocked()
+			st.mu.Unlock()
+			body, err2 := proto.EncodeValue(build800(proto.Args(proto.S("61")), proto.Null(), proto.Null()), ctx.Sess.Table())
+			if err2 != nil {
+				return nil, false
+			}
+			return body, true
+		}
 		echo := pending.FishGUID
 		kept := *pending
 		if kept.LocLevel == "" {
@@ -489,6 +505,33 @@ func (s *Server) fishingRelease(ctx *Ctx) ([]byte, bool) {
 		st.mu.Unlock()
 		ctx.ReplyFailure("System.ArgumentException", "放生的鱼与本次钓获不一致")
 		return nil, true
+	}
+	if pending != nil && pending.GiftBagID != "" {
+		// 福袋放生：袋里不是鱼，不命名、不给放生经验、不写统计，只清理状态。
+		st.Pending = nil
+		st.CastActive = false
+		st.Hooked = false
+		st.Resolved = true
+		st.persist.recoverCompleted, st.persist.recoverPending = false, false
+		st.cancelBiteTimerLocked()
+		st.cancelPendingTimerLocked()
+		st.mu.Unlock()
+		profileTree, err := s.BuildProfile307W(ctx.Sess.pushCtx(), uid, worldTotalGameMin(time.Now()))
+		if err != nil {
+			profileTree = proto.Null()
+		}
+		obj807, err := wiregen.MakeObj("gnilpafigmn", map[int]*proto.Value{
+			0: proto.Null(), 1: proto.Null(), 2: profileTree,
+			3: proto.Null(), 4: proto.Null(), 5: proto.Null(),
+		})
+		if err != nil {
+			return nil, false
+		}
+		body, err := proto.EncodeValue(obj807, ctx.Sess.Table())
+		if err != nil {
+			return nil, false
+		}
+		return body, true
 	}
 	loc := st.Loc
 	rigType := st.RigType

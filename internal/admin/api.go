@@ -562,6 +562,12 @@ func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.Key == "gift_bag_rewards" {
+		if err := gameserver.ValidateGiftBagRewards(r.Context(), s.db, req.Value); err != nil {
+			httpError(w, 400, err.Error())
+			return
+		}
+	}
 	if req.Key == "event_stage_gifts" {
 		if err := validateEventStageGifts(req.Value); err != nil {
 			httpError(w, 400, err.Error())

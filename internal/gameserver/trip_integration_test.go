@@ -75,3 +75,50 @@ func TestTripCaptureSimulation(t *testing.T) {
 		t.Fatalf("启表后 started 应为 1: %d", started)
 	}
 }
+
+func TestGiftPondTicketExpiresAfterThirtyMinutes(t *testing.T) {
+	srv, db := newEconomyTxTestServer(t)
+	ctx := context.Background()
+	const uid = int64(3918)
+	if _, err := db.EnsureProfile(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.TunableSet(ctx, giftPondEnabledKey, "1", "test"); err != nil {
+		t.Fatal(err)
+	}
+	expireTunables(srv)
+	if _, err := db.SQL.Exec(`UPDATE profile SET silver=10000000 WHERE uid=?`, uid); err != nil {
+		t.Fatal(err)
+	}
+	buyCtx := &Ctx{Sess: tripReviewCtx(srv, uid, nil).Sess, Main: 3, Sub: 38,
+		Tree: tripArgs(giftPondMapKey, false, 10_000_000), DecodeOK: true, Log: logging.Discard()}
+	if body, handled := hPlaceTripTx(buyCtx); !handled || body == nil {
+		t.Fatalf("购票失败: handled=%v body=%v", handled, body != nil)
+	}
+
+	now := time.Now()
+	sess := &Session{ID: 1, Userid: uid, Srv: srv, log: logging.Discard()}
+	sess.startedAt = now.Add(-2 * time.Hour)
+	sess.closed.Store(true)
+	if _, err := db.SQL.Exec(
+		`UPDATE trip_state SET last_consume_ts=? WHERE uid=? AND place=?`,
+		float64(now.Add(-30*time.Minute-time.Second).Unix()), uid, giftPondMapKey); err != nil {
+		t.Fatal(err)
+	}
+	if !sess.consumeTripTimes(now) {
+		t.Fatal("30 分钟到期应回收福袋机票")
+	}
+	remaining, _, _ := tripStateRow(t, srv, uid, giftPondMapKey)
+	if remaining != 0 {
+		t.Fatalf("到期后 remaining=%0.f，期望 0", remaining)
+	}
+	if n := tripAccessCount(t, srv, uid, giftPondMapKey); n != 0 {
+		t.Fatalf("到期后 trip access=%d，期望 0", n)
+	}
+	if vouchers := profileVouchers(t, srv, uid); len(vouchers) != 0 {
+		t.Fatalf("到期后 f23 不应继续下发福袋机票: %d", len(vouchers))
+	}
+	if !srv.loginRestoreTripExpired(ctx, uid, giftPondMapKey) {
+		t.Fatal("到期后登录恢复必须回一图")
+	}
+}

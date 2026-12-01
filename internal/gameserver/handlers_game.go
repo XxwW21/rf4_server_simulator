@@ -521,7 +521,7 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
 			key = v
 		}
 	}
-	key = travelLevelKey(key)
+	key = ctx.Sess.Srv.entryLevelKey(key)
 	nowUnix := time.Now().Unix()
 	body, err := ctx.Sess.Srv.buildMapDobBody(ctx.Sess.Userid, key, nowUnix)
 	if err != nil {
@@ -628,8 +628,12 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
 			key = v
 		}
 	}
-	key = travelLevelKey(key)
+	key = ctx.Sess.Srv.entryLevelKey(key)
 	sess := ctx.Sess
+	if key == giftPondMapKey && !sess.Srv.giftPondEntryAllowed(sess.pushCtx(), sess.Userid) {
+		ctx.ReplyFailure("System.InvalidOperationException", "请先购买福袋池塘飞机票")
+		return nil, true
+	}
 	// 凭证地图不再在入口一律拒绝：settleTravel 在同一事务内判断有效
 	// trip/buyout/house 是否免票；无有效凭证时按普通切图费收费，余额不足
 	// 则整体回滚。这样票到期后可以重新付费进入，也不会无扣款绕过切图结算。
@@ -699,12 +703,18 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
 	// 只写回位置、不收旅费。
 	charge := requested != ""
 	if charge {
-		level = travelLevelKey(requested)
+		level = srv.entryLevelKey(requested)
 		scene = sceneForLevel(level)
 	}
-	level = travelLevelKey(level)
+	if target := srv.entryLevelKey(level); target != level {
+		level, scene, spot = target, sceneForLevel(target), 0
+	}
 	if scene == "" {
 		scene = sceneForLevel(level)
+	}
+	if level == giftPondMapKey && !srv.giftPondEntryAllowed(sess.pushCtx(), uid) {
+		ctx.ReplyFailure("System.InvalidOperationException", "请先购买福袋池塘飞机票")
+		return nil, true
 	}
 	// 空请求只恢复上次位置；银币票停留没有 access 记录，不能直接用
 	// tripLevelLocked 判断。只有上次地图明确依赖已到期钓鱼游且之后没有

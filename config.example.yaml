@@ -53,6 +53,7 @@ game:
   obs_addr: ":9502"                   # 健康检查、指标和性能分析监听地址。
   default_userid: 1000001             # seed 创建的玩家档案 user ID。
   keepalive_interval_sec: 5.0         # 世界时钟推送间隔（秒）。
+  localapi_addr: "127.0.0.1:9345"   # 福袋池塘等本机调试 HTTP 接口；"off" 关闭。只应绑回环，公网不要暴露。
   # 天气序列：启动时按每张图加权生成晴/少云/多云/雨/暴雨/雷暴。
   weather:
     randomize: true                   # false=沿用地图模板的固定 kind 顺序。

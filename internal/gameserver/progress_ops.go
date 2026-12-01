@@ -38,6 +38,8 @@ type settleXpResult struct {
 	rarityGifts      []*store.Item // 本次结算新发的「稀有鱼」族奖座（挂 801.f4 来源码 5）
 	superRarityGifts []*store.Item // 本次结算新发的「超级稀有鱼」族奖座（另起一行，同来源码）
 	waterwayGifts    []*store.Item // 本次结算集齐的水域奖杯（挂 801.f4 来源码 6）
+	// giftPondItems 是福袋池塘到手结算直发的福袋本体（挂 801.f4 来源码 2「游戏活动」礼物行 + f8 奖励列表 + 4/22 背包增量）。
+	giftPondItems []*store.Item
 	// 两族判定时的鱼种数：811.f1 的「条数」参数。填 0 客户端会整枚跳过。
 	raritySpeciesCount      int64
 	superRaritySpeciesCount int64
@@ -55,6 +57,7 @@ func (r *settleXpResult) allGiftItems() []*store.Item {
 	out = append(out, r.rarityGifts...)
 	out = append(out, r.superRarityGifts...)
 	out = append(out, r.waterwayGifts...)
+	out = append(out, r.giftPondItems...)
 	return out
 }
 
@@ -408,20 +411,31 @@ func (s *Server) fishingEndSettle(ctx *Ctx) ([]byte, bool) {
 		}
 		// 资格事件在结算前用咬钩快照装配；判定与经验/回执在同一事务提交。
 		// 达标当尾的结算响应即带完成（增量下发），重放从回执还原同一增量。
-		ev := s.qualificationEventForCatch(cctx, pending, rigType)
-		res, qualChanges = s.settleCatchXPWithQualifications(cctx, uid, pending, rigType, &ev)
+		if pending.GiftBagID != "" {
+			// 福袋载体：发袋不发鱼，经验/银币/熟练度全零（见 native_giftpond_result.go）。
+			gres, gerr := s.settleNativeGiftCatch(cctx, uid, pending, rigType)
+			if gerr != nil {
+				ctx.Log.Warn("福袋结算失败", "fish", pending.FishGUID, "err", gerr)
+			}
+			res = gres
+		} else {
+			ev := s.qualificationEventForCatch(cctx, pending, rigType)
+			res, qualChanges = s.settleCatchXPWithQualifications(cctx, uid, pending, rigType, &ev)
+		}
 		if res == nil {
 			ctx.ReplyFailure("System.IO.IOException", "钓获结算未能保存，请重试")
 			return nil, true
 		}
-		stats813 = s.buildSettle813(cctx, uid, pending, res)
+		if pending.GiftBagID == "" {
+			stats813 = s.buildSettle813(cctx, uid, pending, res)
+		}
 		profileTree, _ = s.BuildProfile307W(cctx, uid, worldTotalGameMin(time.Now()))
 		skill312 = s.buildSingleSkill312(cctx, uid, res.skillID)
 		st.mu.Lock()
 		st.LastSkill = res.skillID
 		st.mu.Unlock()
 		// 奖杯/蓝冠与破纪录经聊天频道播报；普通鱼由结算卡展示。
-		if !res.replayed {
+		if !res.replayed && pending.GiftBagID == "" {
 			s.notifyFishLanded(ctx.Sess, pending, res.isRecord)
 		}
 	}
@@ -458,7 +472,9 @@ func (s *Server) fishingEndSettle(ctx *Ctx) ([]byte, bool) {
 
 	// 801 即使空竿也返回完整对象，f0/f6/f7 为 null。
 	f0 := proto.Null()
-	if hasFish {
+	if hasFish && pending.GiftBagID != "" {
+		f0 = proto.Args(proto.S("174"))
+	} else if hasFish {
 		f0 = proto.Args(proto.S("174"), stats813)
 	}
 	f6 := proto.Null()
@@ -563,6 +579,11 @@ func (s *Server) fishingEndSettle(ctx *Ctx) ([]byte, bool) {
 		// 多钩额外鱼在同一杆里升级/跨奖座档时，卡也得弹出来：同源合并成一行，
 		// 参数取最大值，避免一杆弹出多张同源卡。
 		lines = append(lines, extraGift811Lines(extraResults)...)
+		// 福袋池塘：到手结算的福袋本体挂 801.f4 礼物行（来源码 2「游戏活动」），
+		// 客户端结算界面弹礼物卡展示福袋；物品本体同时在 f8 与结算后 4/22。
+		if len(res.giftPondItems) > 0 {
+			lines = append(lines, gift811Line{source: giftSourceGameEvent, param: 1, items: res.giftPondItems})
+		}
 		if len(lines) > 0 {
 			if rows, rerr := s.giftRows811(cctx, lines); rerr != nil {
 				ctx.Log.Warn("礼物行构造失败（801.f4 置空）", "err", rerr)
@@ -633,7 +654,7 @@ func (s *Server) fishingEndSettle(ctx *Ctx) ([]byte, bool) {
 	}
 	// 上鱼事件交给成就规则判断一次；2/8 弹窗排在 801 应答之后。
 	// 连续上鱼数只有真正结算（非回执重放）才算一条；中断已在计数器写入处清零。
-	if hasFish {
+	if hasFish && pending.GiftBagID == "" {
 		// 竿型/轮型只认本杆解析成功的装备：竿 GUID 无效时 castDistanceForRig 会回退
 		// 到背包里的任意一支竿算投距，那支竿不是玩家这一杆的竿，不能拿它判成就。
 		var achRodType, achReelType int64
@@ -671,6 +692,17 @@ func (s *Server) fishingEndSettle(ctx *Ctx) ([]byte, bool) {
 			ctx.AfterResponse(func() { s.resyncTradingCardsTwice(sess, uid) })
 			break
 		}
+	}
+	if hasFish && pending.GiftBagID != "" {
+		st.mu.Lock()
+		if st.Pending == pending {
+			st.Pending = nil
+			st.Resolved = true
+			st.Hooked = false
+			st.persist.recoverCompleted, st.persist.recoverPending = false, false
+			st.cancelPendingTimerLocked()
+		}
+		st.mu.Unlock()
 	}
 	// 礼物 4/22 与卡片同步：801 响应发送后再更新背包缓存，避免与结算快照竞态。
 	if hasFish && res != nil {

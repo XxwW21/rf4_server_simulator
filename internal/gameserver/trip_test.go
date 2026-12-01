@@ -66,6 +66,104 @@ func TestGiftPondPlaneTicketPricesAndDuration(t *testing.T) {
 	}
 }
 
+func TestGiftPondPlaneTicketPurchaseModes(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		gold        bool
+		price       uint64
+		startSilver int64
+		startGold   int64
+		wantSilver  int64
+		wantGold    int64
+	}{
+		{name: "silver", price: 10_000_000, startSilver: 10_000_000, startGold: 100, wantSilver: 0, wantGold: 100},
+		{name: "gold", gold: true, price: 500, startSilver: 100, startGold: 500, wantSilver: 100, wantGold: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, db := newEconomyTxTestServer(t)
+			ctx := context.Background()
+			const uid = int64(3916)
+			if _, err := db.EnsureProfile(ctx, uid); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.TunableSet(ctx, giftPondEnabledKey, "1", "test"); err != nil {
+				t.Fatal(err)
+			}
+			expireTunables(srv)
+			if _, err := db.SQL.Exec(`UPDATE profile SET silver=?, gold=? WHERE uid=?`, tc.startSilver, tc.startGold, uid); err != nil {
+				t.Fatal(err)
+			}
+			buyCtx := &Ctx{Sess: tripReviewCtx(srv, uid, nil).Sess, Main: 3, Sub: 38,
+				Tree: tripArgs(giftPondMapKey, tc.gold, tc.price), DecodeOK: true, Log: logging.Discard()}
+			if body, handled := hPlaceTripTx(buyCtx); !handled || body == nil {
+				t.Fatalf("购票失败: handled=%v body=%v", handled, body != nil)
+			}
+			var silver, gold int64
+			if err := db.SQL.QueryRow(`SELECT silver, gold FROM profile WHERE uid=?`, uid).Scan(&silver, &gold); err != nil {
+				t.Fatal(err)
+			}
+			if silver != tc.wantSilver || gold != tc.wantGold {
+				t.Fatalf("余额错误: silver=%d gold=%d", silver, gold)
+			}
+			remaining, _, purchases := tripStateRow(t, srv, uid, giftPondMapKey)
+			if remaining != 1800 || purchases != 1 {
+				t.Fatalf("票状态错误: remaining=%.0f purchases=%d", remaining, purchases)
+			}
+		})
+	}
+}
+
+func TestGiftPondPlaneTicketRejectedWhileActivityClosed(t *testing.T) {
+	srv, db := newEconomyTxTestServer(t)
+	ctx := context.Background()
+	const uid = int64(3917)
+	if _, err := db.EnsureProfile(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.TunableSet(ctx, giftPondEnabledKey, "0", "test"); err != nil {
+		t.Fatal(err)
+	}
+	expireTunables(srv)
+	if _, err := db.SQL.Exec(`UPDATE profile SET silver=99999999 WHERE uid=?`, uid); err != nil {
+		t.Fatal(err)
+	}
+	buyCtx := &Ctx{Sess: tripReviewCtx(srv, uid, nil).Sess, Main: 3, Sub: 38,
+		Tree: tripArgs(giftPondMapKey, false, 10_000_000), DecodeOK: true, Log: logging.Discard()}
+	if body, handled := hPlaceTripTx(buyCtx); !handled || body != nil {
+		t.Fatalf("活动关闭时不应售出福袋机票: handled=%v body=%v", handled, body != nil)
+	}
+	if srv.giftPondDailyCount(ctx, uid) != 0 {
+		t.Fatal("拒绝购票不应写入福袋状态")
+	}
+}
+
+func TestGiftPondPlaneTicketHasNoThreePurchaseCap(t *testing.T) {
+	srv, db := newEconomyTxTestServer(t)
+	ctx := context.Background()
+	const uid = int64(3919)
+	if _, err := db.EnsureProfile(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.TunableSet(ctx, giftPondEnabledKey, "1", "test"); err != nil {
+		t.Fatal(err)
+	}
+	expireTunables(srv)
+	if _, err := db.SQL.Exec(`UPDATE profile SET silver=999999999 WHERE uid=?`, uid); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 4; i++ {
+		buyCtx := &Ctx{Sess: tripReviewCtx(srv, uid, nil).Sess, Main: 3, Sub: 38,
+			Tree: tripArgs(giftPondMapKey, false, 10_000_000), DecodeOK: true, Log: logging.Discard()}
+		if body, handled := hPlaceTripTx(buyCtx); !handled || body == nil {
+			t.Fatalf("第 %d 张福袋机票购买失败: handled=%v body=%v", i+1, handled, body != nil)
+		}
+	}
+	remaining, _, purchases := tripStateRow(t, srv, uid, giftPondMapKey)
+	if purchases != 4 || remaining != 4*1800 {
+		t.Fatalf("福袋机票不应受 3 次上限: remaining=%.0f purchases=%d", remaining, purchases)
+	}
+}
+
 // profileVouchers 取档案 307 f23（钓鱼游数组）。
 func profileVouchers(t *testing.T, srv *Server, uid int64) []*proto.Value {
 	t.Helper()
