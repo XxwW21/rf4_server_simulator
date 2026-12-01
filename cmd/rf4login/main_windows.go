@@ -237,20 +237,18 @@ func main() {
 			return
 		}
 		logf("游戏已启动")
-		if enabled {
-			watchCtx, stopWatcher := context.WithCancel(context.Background())
-			go func() {
-				err := watchGiftPondPurchases(watchCtx, mw, cfg.Server, cfg.Username, password, token, pool, logf)
-				if err != nil && watchCtx.Err() == nil {
-					logf("福袋机票确认监听失败: %v", err)
-				}
-			}()
-			go func() {
-				_ = cmd.Wait()
-				stopWatcher()
-				logf("游戏已退出")
-			}()
-		}
+		watchCtx, stopWatcher := context.WithCancel(context.Background())
+		go func() {
+			err := watchGiftPondPurchases(watchCtx, mw, cfg.Server, cfg.Username, password, token, pool, logf)
+			if err != nil && watchCtx.Err() == nil {
+				logf("福袋机票确认监听失败: %v", err)
+			}
+		}()
+		go func() {
+			_ = cmd.Wait()
+			stopWatcher()
+			logf("游戏已退出")
+		}()
 	}
 
 	saveBtn.Clicked().Attach(func() {
