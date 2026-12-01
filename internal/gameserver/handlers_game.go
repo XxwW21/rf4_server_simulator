@@ -712,16 +712,20 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
 	if scene == "" {
 		scene = sceneForLevel(level)
 	}
-	if level == giftPondMapKey && !srv.giftPondEntryAllowed(sess.pushCtx(), uid) {
-		ctx.ReplyFailure("System.InvalidOperationException", "请先购买福袋池塘飞机票")
-		return nil, true
-	}
 	// 空请求只恢复上次位置；银币票停留没有 access 记录，不能直接用
 	// tripLevelLocked 判断。只有上次地图明确依赖已到期钓鱼游且之后没有
 	// 新银币票流水时才回出生图。带 key 的真正进入交给 settleTravel：
 	// 买断/有效钓鱼游/房屋免票，否则扣银币门票。
 	if !charge && srv.loginRestoreTripExpired(sess.pushCtx(), uid, level) {
 		ctx.Log.Info("1/13 上次地图钓鱼游已到期，回出生地图", "level", level)
+		level, scene, spot = spawnLevelKey, sceneForLevel(spawnLevelKey), 0
+	}
+	if level == giftPondMapKey && !srv.giftPondEntryAllowed(sess.pushCtx(), uid) {
+		if charge {
+			ctx.ReplyFailure("System.InvalidOperationException", "请先购买福袋池塘飞机票")
+			return nil, true
+		}
+		ctx.Log.Info("1/13 无有效福袋机票，回出生地图", "level", level)
 		level, scene, spot = spawnLevelKey, sceneForLevel(spawnLevelKey), 0
 	}
 

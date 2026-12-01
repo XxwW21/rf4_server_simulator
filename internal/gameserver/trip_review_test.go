@@ -74,6 +74,32 @@ func TestGiftPondTravelRequiresActivePlaneTicket(t *testing.T) {
 	}
 }
 
+func TestGiftPondLoginRestoreWithoutTicketFallsBackToSpawn(t *testing.T) {
+	srv, db := newEconomyTxTestServer(t)
+	ctx := context.Background()
+	const uid = int64(1000092)
+	if _, err := db.EnsureProfile(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.TunableSet(ctx, giftPondEnabledKey, "1", "test"); err != nil {
+		t.Fatal(err)
+	}
+	expireTunables(srv)
+	if err := db.SetPlayerLocation(ctx, uid, giftPondMapKey, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	c := tripReviewCtx(srv, uid, proto.Args524())
+	c.Main, c.Sub = 1, 13
+	body, handled := hEnterMap(c)
+	if !handled || body == nil {
+		t.Fatalf("无票登录恢复应回一图: handled=%v body=%v", handled, body != nil)
+	}
+	level, _ := decodeLocator(t, srv, body)
+	if level != spawnLevelKey {
+		t.Fatalf("无票登录恢复回 %q，期望 %q", level, spawnLevelKey)
+	}
+}
+
 // TestTravelLockedVoucherMapRejected 审查 P1 回归：无有效 trip/buyout/house
 // 时 1/14 必须拒绝凭证地图，且不得改写位置。此前 hTravel 无资格校验，
 // 构造请求即可直接切进钓鱼游地图。
