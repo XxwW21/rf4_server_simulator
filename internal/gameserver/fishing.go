@@ -276,16 +276,20 @@ func (s *Server) baitDepthForBiteCMLocked(st *FishState, now time.Time) int64 {
 }
 
 // baitDepthGateReachedLocked decides whether the pre-spawn depth gate is
-// satisfied. When the client reports the actual bait position (14/7 f9), that
-// observation is authoritative for every rig family. Older clients or a cast
-// without this field fall back to the local estimate. Marine rigs fail open
+// satisfied. In float fishing the client's 14/7 f9 can exceed the set depth
+// by metres, so the float's estimated descent bounds that observation.
+// Missing observations fall back to the local estimate. Marine rigs fail open
 // only when neither source is available, avoiding a fabricated 60-second sink.
 func (s *Server) baitDepthGateReachedLocked(st *FishState, now time.Time, minDepthCM int64) bool {
 	if minDepthCM <= 0 || st == nil {
 		return true
 	}
 	if st.BaitDepthSeen {
-		return math.Round(st.BaitDepthM*100) >= float64(minDepthCM)
+		observedCM := int64(math.Round(st.BaitDepthM * 100))
+		if floatRigTypes[st.RigType] {
+			observedCM = min(observedCM, st.effectiveBaitDepthCMLocked(now))
+		}
+		return observedCM >= minDepthCM
 	}
 	if !marineRigType(st.RigType) {
 		return st.effectiveBaitDepthCMLocked(now) >= minDepthCM
