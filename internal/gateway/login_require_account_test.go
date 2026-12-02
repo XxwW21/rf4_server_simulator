@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 
 	"rf4server/internal/config"
 	"rf4server/internal/logging"
@@ -88,6 +91,59 @@ func TestRequireAccountRejectsUnbound(t *testing.T) {
 	}
 	if got := tokenCount(t, db); got != before {
 		t.Fatalf("拒绝后不得签发 token: %d → %d", before, got)
+	}
+}
+
+func TestForwardedGameLoginNeedsPortalAuthentication(t *testing.T) {
+	db := openGateTestDB(t)
+	ctx := t.Context()
+	hash, err := bcrypt.GenerateFromPassword([]byte("fixture-password"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc, err := db.CreateAccount(ctx, "forward_fixture", string(hash))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, st := newLoginGateTestServer(t, db, true)
+	const gamePath = "/lv54/https://api.rf4game.ru/login.php"
+	const accountPath = "/portal/api/account/session"
+	const correct = `{"username":"forward_fixture","password":"fixture-password"}`
+	const wrong = `{"username":"forward_fixture","password":"fixture-wrong"}`
+	send := func(path, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "https://api.rf4game.ru"+path, strings.NewReader(body))
+		r.RemoteAddr = "203.0.113.20:5000"
+		w := httptest.NewRecorder()
+		s.handler.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s: got HTTP %d, want %d", path, w.Code, status)
+		}
+		t.Logf("%s returned HTTP %d", path, w.Code)
+		return w
+	}
+	send(gamePath, "", http.StatusForbidden)
+	send(gamePath, correct, http.StatusForbidden)
+	send(accountPath, wrong, http.StatusUnauthorized)
+	send(gamePath, "", http.StatusForbidden)
+	if got := tokenCount(t, db); got != 0 {
+		t.Fatalf("unauthenticated requests issued %d game tokens", got)
+	}
+	send(accountPath, correct, http.StatusOK)
+	body := send(gamePath, "", http.StatusOK).Body.String()
+	if !strings.Contains(body, "<userid>"+strconv.FormatInt(acc.Userid, 10)+"</userid>") {
+		t.Fatal("game response did not identify the authenticated account")
+	}
+	_, token, ok := strings.Cut(body, "<token>")
+	if !ok {
+		t.Fatal("game response missing its token")
+	}
+	token, _, ok = strings.Cut(token, "</token>")
+	if !ok || token == "" {
+		t.Fatal("game response has an invalid token element")
+	}
+	if _, found, err := st.LookupToken(ctx, token); err != nil || !found {
+		t.Fatalf("game token was not registered: found=%v err=%v", found, err)
 	}
 }
 
