@@ -54,14 +54,36 @@ func TestRemoveHostsBlock(t *testing.T) {
 	}
 }
 
-func TestApplyHostsBlockPreservesConflictingMapping(t *testing.T) {
+func TestApplyHostsBlockTemporarilyOverridesConflictingMapping(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hosts")
-	original := "127.182.7.138 unrelated.example API.RF4GAME.COM. # another tool\n"
+	original := "127.182.7.138 unrelated.example API.RF4GAME.COM. # another tool\r\n::1 api.rf4game.ru\r\n"
 	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := applyHostsBlock(path, renderHostsBlock(proxyLoopbackIP, loginDomains)); err == nil {
-		t.Fatal("允许了同名的外部映射")
+	block := renderHostsBlock(proxyLoopbackIP, loginDomains)
+	if err := applyHostsBlock(path, block); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, _, _ := strings.Cut(string(applied), hostsBegin)
+	for line := range strings.SplitSeq(active, "\n") {
+		entry, _, _ := strings.Cut(line, "#")
+		if strings.Contains(strings.ToLower(entry), "api.rf4game.") {
+			t.Fatalf("其他工具的游戏域名仍然生效: %q", entry)
+		}
+	}
+	if !strings.Contains(active, "127.182.7.138\tunrelated.example") ||
+		!strings.Contains(string(applied), "127.0.0.2 api.rf4game.ru\r\n127.0.0.2 api.rf4game.com") {
+		t.Fatalf("别名或登录器映射丢失: %q", applied)
+	}
+	if repeated := updateGameHosts(string(applied), block); repeated != string(applied) {
+		t.Fatalf("重复应用改变了 hosts: %q", repeated)
+	}
+	if err := applyHostsBlock(path, ""); err != nil {
+		t.Fatal(err)
 	}
 	got, err := os.ReadFile(path)
 	if err != nil || string(got) != original {
