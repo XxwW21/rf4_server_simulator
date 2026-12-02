@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lxn/walk"
+	ui "github.com/lxn/walk/declarative"
 	"golang.org/x/sys/windows"
 )
 
@@ -81,117 +82,129 @@ func main() {
 		logFilef("配置读取失败（按空配置继续）: %v", err)
 		cfg = &Config{}
 	}
-	// 服务器地址硬编码，忽略配置文件中的历史值。
-	cfg.Server = upstreamServer
-
-	mw, err := walk.NewMainWindow()
-	if err != nil {
-		// 最常见原因：rf4login.exe.manifest 没和 exe 放在一起（comctl32 v6 缺失）
-		fatal("创建窗口失败（检查 rf4login.exe.manifest 是否与 exe 同目录）", err)
-	}
-	mw.SetTitle("RF4 登陆器")
-	mw.SetSize(walk.Size{Width: 560, Height: 460})
-	mw.SetLayout(walk.NewVBoxLayout())
-
-	mkRow := func(label string) *walk.LineEdit {
-		row, err := walk.NewComposite(mw)
+	var rememberedUser, rememberedPassword string
+	if cfg.RememberPassword {
+		rememberedUser = cfg.Username
+		rememberedPassword, err = cfg.Password(protector)
 		if err != nil {
-			fatal("创建界面失败", err)
+			logFilef("读取已保存密码失败: %v", err)
 		}
-		row.SetLayout(walk.NewHBoxLayout())
-		lb, err := walk.NewLabel(row)
-		if err != nil {
-			fatal("创建界面元素失败", err)
-		}
-		lb.SetText(label)
-		lb.SetMinMaxSize(walk.Size{Width: 80}, walk.Size{Width: 80})
-		ed, err := walk.NewLineEdit(row)
-		if err != nil {
-			fatal("创建输入框失败", err)
-		}
-		return ed
 	}
-	serverEd := mkRow("服务器")
-	serverEd.SetEnabled(false)
-	serverEd.SetText(upstreamServer)
-	userEd := mkRow("账号")
-	passEd := mkRow("密码")
-	passEd.SetPasswordMode(true)
-	gameEd := mkRow("游戏路径")
-	userEd.SetText(cfg.Username)
-	gameEd.SetText(cfg.GamePath)
 
-	logView, err := walk.NewTextEdit(mw)
-	if err != nil {
-		fatal("创建日志框失败", err)
+	var mw *walk.MainWindow
+	var userEd, passEd *walk.LineEdit
+	var remember *walk.CheckBox
+	var loginBtn *walk.PushButton
+	var status *walk.TextLabel
+	navy := walk.RGB(22, 42, 64)
+	muted := walk.RGB(75, 92, 110)
+	if err := (ui.MainWindow{
+		AssignTo:   &mw,
+		Title:      "RF4 登录器",
+		Size:       ui.Size{Width: 420, Height: 370},
+		MinSize:    ui.Size{Width: 380, Height: 350},
+		Background: ui.SolidColorBrush{Color: walk.RGB(247, 250, 253)},
+		Font:       ui.Font{Family: "Microsoft YaHei UI", PointSize: 10},
+		Layout:     ui.VBox{Margins: ui.Margins{Left: 28, Top: 22, Right: 28, Bottom: 20}, Spacing: 9},
+		Children: []ui.Widget{
+			ui.TextLabel{Text: "Russian Fishing 4", TextColor: navy, Font: ui.Font{Family: "Segoe UI", PointSize: 23, Bold: true}},
+			ui.Composite{Layout: ui.VBox{MarginsZero: true, Spacing: 4}, Children: []ui.Widget{
+				ui.TextLabel{Text: "账号", TextColor: navy},
+				ui.LineEdit{AssignTo: &userEd, Text: rememberedUser, MinSize: ui.Size{Height: 30}},
+			}},
+			ui.Composite{Layout: ui.VBox{MarginsZero: true, Spacing: 4}, Children: []ui.Widget{
+				ui.TextLabel{Text: "密码", TextColor: navy},
+				ui.LineEdit{AssignTo: &passEd, Text: rememberedPassword, PasswordMode: true, MinSize: ui.Size{Height: 30}},
+			}},
+			ui.CheckBox{AssignTo: &remember, Text: "记住密码", Checked: cfg.RememberPassword},
+			ui.PushButton{AssignTo: &loginBtn, Text: "登录", MinSize: ui.Size{Height: 36}},
+			ui.TextLabel{AssignTo: &status, TextColor: muted, NoPrefix: true, MinSize: ui.Size{Width: 1, Height: 32}},
+			ui.VSpacer{},
+		},
+	}).Create(); err != nil {
+		fatal("创建登录窗口失败（检查 exe.manifest 是否与 exe 同目录）", err)
 	}
-	logView.SetReadOnly(true)
 	lifetime, cancelLauncher := context.WithCancel(context.Background())
-	// 界面日志同时写文件，便于事后排查。
-	logf := func(format string, args ...any) {
-		logFilef(format, args...)
-		if lifetime.Err() != nil {
-			return
+	setStatus := func(message string, failed bool) {
+		color := muted
+		if failed {
+			color = walk.RGB(157, 42, 39)
 		}
-		mw.Synchronize(func() {
-			logView.AppendText(fmt.Sprintf(format+"\r\n", args...))
-		})
+		status.SetTextColor(color)
+		status.SetText(message)
 	}
-
-	btnRow, _ := walk.NewComposite(mw)
-	btnRow.SetLayout(walk.NewHBoxLayout())
-	saveBtn, _ := walk.NewPushButton(btnRow)
-	saveBtn.SetText("保存配置")
-	startBtn, _ := walk.NewPushButton(btnRow)
-	startBtn.SetText("启动游戏")
-
-	saveCfg := func() error {
-		cfg.Server = strings.TrimSpace(serverEd.Text())
-		cfg.Username = strings.TrimSpace(userEd.Text())
-		cfg.GamePath = strings.TrimSpace(gameEd.Text())
-		if pw := passEd.Text(); pw != "" {
-			if err := cfg.SetPassword(protector, pw); err != nil {
-				return err
-			}
+	report := func(message string, failed bool) {
+		logFilef("%s", message)
+		if lifetime.Err() == nil {
+			mw.Synchronize(func() { setStatus(message, failed) })
 		}
-		return cfg.Save(cfgPath, protector)
 	}
 
 	var gameSessionDone chan struct{}
-	runGame := func(cfg Config) {
-		password, err := cfg.Password(protector)
-		if err != nil || password == "" {
-			logf("请先填写并保存密码")
-			return
-		}
-		if cfg.Server == "" || cfg.Username == "" {
-			logf("请填写服务器与账号")
-			return
-		}
-		base := filepath.Base(cfg.GamePath)
-		if !filepath.IsAbs(cfg.GamePath) || !strings.EqualFold(base, "rf4_x64.exe") {
-			logf("游戏路径必须是 rf4_x64.exe 的绝对路径")
-			return
-		}
-
-		logf("连接 %s ...", cfg.Server)
+	runGame := func(snapshot Config, username, password string, keepPassword bool) {
 		pool, err := LoadCAPool(caPath)
 		if err != nil {
-			logf("%v（ca.crt 应与登陆器放在同一目录）", err)
+			logFilef("%v", err)
+			report("无法读取服务器证书，请检查登录器同目录的 ca.crt。", true)
 			return
 		}
 		ctx, cancel := context.WithTimeout(lifetime, 30*time.Second)
-		_, uid, err := PostAccountSession(ctx, cfg.Server, cfg.Username, password, pool)
+		_, uid, err := PostAccountSession(ctx, upstreamServer, username, password, pool)
 		cancel()
 		if err != nil {
-			logf("登录失败: %v", err)
+			report(fmt.Sprintf("登录失败：%v", err), true)
 			return
 		}
-		logf("认证成功（uid=%d）", uid)
+		logFilef("认证成功（uid=%d）", uid)
+		report("登录成功，正在准备游戏…", false)
+
+		gamePath := findGameExecutable(exeDir, snapshot.GamePath)
+		if gamePath == "" {
+			result := make(chan string, 1)
+			mw.Synchronize(func() {
+				dialog := walk.FileDialog{Title: "首次启动：选择游戏程序", Filter: "RF4 游戏程序 (rf4_x64.exe)|rf4_x64.exe"}
+				ok, err := dialog.ShowOpen(mw)
+				if err != nil {
+					logFilef("打开游戏选择对话框失败: %v", err)
+				}
+				if ok && isGameExecutable(dialog.FilePath) {
+					result <- dialog.FilePath
+				} else {
+					result <- ""
+				}
+			})
+			select {
+			case gamePath = <-result:
+			case <-lifetime.Done():
+				return
+			}
+			if gamePath == "" {
+				report("请选择有效的 rf4_x64.exe 后重试。", true)
+				return
+			}
+		}
+		snapshot.GamePath = gamePath
+		snapshot.Server = upstreamServer
+		snapshot.Username, snapshot.PasswordCipher, snapshot.RememberPassword = "", "", false
+		var preferenceWarning string
+		if keepPassword {
+			if err := snapshot.SetPassword(protector, password); err != nil {
+				logFilef("记住密码失败: %v", err)
+				preferenceWarning = "无法记住密码。"
+			} else {
+				snapshot.Username, snapshot.RememberPassword = username, true
+			}
+		}
+		if err := snapshot.Save(cfgPath, protector); err != nil {
+			logFilef("保存登录偏好失败: %v", err)
+			preferenceWarning = "无法保存登录偏好。"
+		} else if lifetime.Err() == nil {
+			mw.Synchronize(func() { *cfg = snapshot })
+		}
 
 		proxyCert, err := ensureProxyCert(proxyCertPath, proxyKeyPath)
 		if err != nil {
-			logf("准备本地反代证书失败: %v", err)
+			report(fmt.Sprintf("准备本地代理证书失败：%v", err), true)
 			return
 		}
 		// 装进系统信任区的是本地反代证书而非服务器 CA：游戏客户端只和本地
@@ -200,102 +213,133 @@ func main() {
 		err = ensureCAInstalled(certCtx, proxyCertPath)
 		cancelCert()
 		if err != nil {
-			logf("%v", err)
+			report(err.Error(), true)
 			return
 		}
-		logf("本地反代证书就绪")
+		logFilef("本地反代证书就绪")
 
 		if lifetime.Err() != nil {
 			return
 		}
 		proxyCtx, stopProxy := context.WithCancel(context.Background())
 		defer stopProxy()
-		listener, err := startProxy(proxyCtx, proxyListenAddr, upstreamServer+":443", proxyCert, pool, logf)
+		listener, err := startProxy(proxyCtx, proxyListenAddr, upstreamServer+":443", proxyCert, pool, logFilef)
 		if err != nil {
-			logf("%v", err)
+			report(err.Error(), true)
 			return
 		}
 		defer listener.Close()
 		defer func() {
 			if err := applyHostsBlock(hostsPath, ""); err != nil {
-				logf("清理游戏域名映射失败: %v", err)
+				report(fmt.Sprintf("清理游戏域名映射失败：%v", err), true)
 			}
 		}()
 		if err := applyHostsBlock(hostsPath, renderHostsBlock(proxyLoopbackIP, loginDomains)); err != nil {
-			logf("%v", err)
+			report(err.Error(), true)
 			return
 		}
-		logf("hosts 已临时映射游戏登录域名到 %s", proxyLoopbackIP)
+		logFilef("hosts 已临时映射游戏登录域名到 %s", proxyLoopbackIP)
 		if lifetime.Err() != nil {
 			return
 		}
 
-		cmd := exec.Command(cfg.GamePath, "-region", "CN")
-		cmd.Dir = filepath.Dir(cfg.GamePath)
+		cmd := exec.Command(gamePath, "-region", "CN")
+		cmd.Dir = filepath.Dir(gamePath)
 		if err := cmd.Start(); err != nil {
-			logf("启动游戏失败: %v", err)
+			report(fmt.Sprintf("启动游戏失败：%v", err), true)
 			return
 		}
-		logf("游戏已启动")
+		report("游戏运行中，请保持登录器开启。"+preferenceWarning, preferenceWarning != "")
 		exited := make(chan error, 1)
 		go func() { exited <- cmd.Wait() }()
 		select {
 		case err := <-exited:
 			if err != nil {
-				logf("游戏已退出: %v", err)
+				report(fmt.Sprintf("游戏已退出：%v", err), true)
 			} else {
-				logf("游戏已退出")
+				report("游戏已退出。", false)
 			}
 		case <-lifetime.Done():
 		}
 	}
 
-	startGame := func() {
-		if gameSessionDone != nil {
-			select {
-			case <-gameSessionDone:
-			default:
-				return
+	setBusy := func(busy bool) {
+		userEd.SetEnabled(!busy)
+		passEd.SetEnabled(!busy)
+		remember.SetEnabled(!busy)
+		loginBtn.SetEnabled(!busy)
+	}
+	remember.CheckedChanged().Attach(func() {
+		if !remember.Checked() && cfg.PasswordCipher != "" {
+			forgotten := *cfg
+			forgotten.Username, forgotten.PasswordCipher, forgotten.RememberPassword = "", "", false
+			if err := forgotten.Save(cfgPath, protector); err != nil {
+				report(fmt.Sprintf("清除已保存密码失败：%v", err), true)
+			} else {
+				*cfg = forgotten
 			}
 		}
-		if err := saveCfg(); err != nil {
-			logf("保存配置失败: %v", err)
+	})
+	login := func() {
+		if gameSessionDone != nil {
+			return
+		}
+		username, password := strings.TrimSpace(userEd.Text()), passEd.Text()
+		if username == "" || password == "" {
+			setStatus("请输入账号和密码。", true)
 			return
 		}
 		done := make(chan struct{})
 		gameSessionDone = done
-		go func(snapshot Config) {
-			defer close(done)
-			runGame(snapshot)
-		}(*cfg)
+		setBusy(true)
+		setStatus("正在验证账号密码…", false)
+		go func(snapshot Config, keepPassword bool) {
+			runGame(snapshot, username, password, keepPassword)
+			close(done)
+			if lifetime.Err() == nil {
+				mw.Synchronize(func() {
+					gameSessionDone = nil
+					setBusy(false)
+					if !remember.Checked() {
+						passEd.SetText("")
+					}
+				})
+			}
+		}(*cfg, remember.Checked())
 	}
-
-	saveBtn.Clicked().Attach(func() {
-		if err := saveCfg(); err != nil {
-			logf("保存配置失败: %v", err)
-			return
-		}
-		logf("配置已保存")
-	})
-	startBtn.Clicked().Attach(startGame)
-
-	// 自动启动必须挂在 Starting 事件上：消息循环跑起来之后 Synchronize 才不会阻塞，
-	// 否则窗口还没显示就死锁，表现为"双击没反应"。
-	autoStart := cfg.Server != "" && cfg.Username != "" && cfg.PasswordCipher != "" && cfg.GamePath != ""
-	mw.Starting().Attach(func() {
-		logFilef("窗口已显示，消息循环启动")
-		if autoStart {
-			startGame()
-		} else {
-			go logf("首次使用：填写账号、密码和游戏路径，点「保存配置」")
-		}
-	})
-	// 命令式 NewMainWindow 创建风格不含 WS_VISIBLE，必须显式 Show；
-	// 否则窗口以隐藏状态进消息循环，表现为"双击没反应"。
+	loginBtn.Clicked().Attach(login)
+	for _, input := range []*walk.LineEdit{userEd, passEd} {
+		input.KeyDown().Attach(func(key walk.Key) {
+			if key == walk.KeyReturn {
+				login()
+			}
+		})
+	}
 	mw.Show()
 	mw.Run()
 	cancelLauncher()
 	if gameSessionDone != nil {
 		<-gameSessionDone
 	}
+}
+
+func findGameExecutable(dir, saved string) string {
+	for _, path := range []string{
+		saved,
+		filepath.Join(dir, "rf4_x64.exe"),
+		filepath.Join(dir, "Game", "rf4_x64.exe"),
+	} {
+		if isGameExecutable(path) {
+			return path
+		}
+	}
+	return ""
+}
+
+func isGameExecutable(path string) bool {
+	if !filepath.IsAbs(path) || !strings.EqualFold(filepath.Base(path), "rf4_x64.exe") {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }

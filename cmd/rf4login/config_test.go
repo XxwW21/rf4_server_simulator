@@ -30,7 +30,7 @@ func (fakeProtector) Unprotect(c []byte) ([]byte, error) {
 func TestConfigRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	p := fakeProtector{}
-	c := &Config{Server: "rf4.example.com", Username: "alice", GamePath: `D:\Games\RF4EN\Game\rf4_x64.exe`}
+	c := &Config{Server: "rf4.example.com", Username: "alice", GamePath: `D:\Games\RF4EN\Game\rf4_x64.exe`, RememberPassword: true}
 	if err := c.SetPassword(p, "secret123"); err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestConfigRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.Server != c.Server || loaded.Username != c.Username || loaded.GamePath != c.GamePath {
+	if loaded.Server != c.Server || loaded.Username != c.Username || loaded.GamePath != c.GamePath || !loaded.RememberPassword {
 		t.Fatalf("字段不一致: %+v", loaded)
 	}
 	pw, err := loaded.Password(p)
@@ -63,6 +63,21 @@ func TestLoadConfigMissing(t *testing.T) {
 	}
 	if c.Server != "" || c.Username != "" {
 		t.Fatalf("缺文件应零值: %+v", c)
+	}
+}
+
+func TestLegacyConfigKeepsGamePathWithoutOptIn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	legacy := `{"username":"alice","password_cipher":"dGVzdA==","game_path":"previous/rf4_x64.exe"}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(path, fakeProtector{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RememberPassword || cfg.GamePath != "previous/rf4_x64.exe" {
+		t.Fatal("legacy configuration must preserve the game path without opting in to remember password")
 	}
 }
 
