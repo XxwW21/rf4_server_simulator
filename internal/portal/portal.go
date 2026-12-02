@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"rf4server/internal/accountauth"
 	"rf4server/internal/store"
 )
 
@@ -194,7 +195,47 @@ func (s *Server) accountLogin(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "请求格式无效")
 		return
 	}
-	key := remoteHost(r) + "|" + req.Username
+	acc, authErr := s.verifyAccount(r, req.Username, req.Password, false)
+	if authErr != nil {
+		fail(w, authErr.code, authErr.message)
+		return
+	}
+	if acc.GamePasswordHash == "" {
+		gameHash, err := accountauth.HashGamePassword(req.Password)
+		if err != nil || s.db.EnrollGameCredential(r.Context(), acc.ID, acc.PasswordHash, gameHash) != nil {
+			fail(w, 500, "登录服务暂不可用，请重试")
+			return
+		}
+	}
+
+	if err := s.db.BindAccountIP(r.Context(), acc.ID, remoteHost(r), accountBindingTTL); err != nil {
+		fail(w, 500, "登录服务暂不可用，请重试")
+		return
+	}
+	token, serr := s.issueSession(acc.Userid, remoteHost(r))
+	if serr != nil {
+		fail(w, serr.code, serr.Error())
+		return
+	}
+	write(w, map[string]any{"token": token, "uid": acc.Userid})
+}
+
+// VerifyGameLogin applies the same rate limits as Portal without creating an IP
+// binding or issuing a Portal session. The caller signs a game token for the UID.
+func (s *Server) VerifyGameLogin(r *http.Request, username, value string) (int64, int) {
+	credential, ok := accountauth.NormalizeGameCredential(value)
+	if !ok || username == "" || len(username) > 32 {
+		return 0, http.StatusUnauthorized
+	}
+	acc, err := s.verifyAccount(r, username, credential, true)
+	if err != nil {
+		return 0, err.code
+	}
+	return acc.Userid, http.StatusOK
+}
+
+func (s *Server) verifyAccount(r *http.Request, username, password string, gameLogin bool) (*store.Account, *portalError) {
+	key := remoteHost(r) + "|" + username
 	s.mu.Lock()
 	// 来源 IP 总量窗口（抗喷洒）：窗口内失败过多，直接锁该 IP 一段时间。
 	ip := remoteHost(r)
@@ -206,27 +247,30 @@ func (s *Server) accountLogin(w http.ResponseWriter, r *http.Request) {
 	if sw.count >= loginSprayLimit {
 		s.sprays[ip] = sw
 		s.mu.Unlock()
-		fail(w, 429, "尝试过多，请稍后重试")
-		return
+		return nil, &portalError{429, "尝试过多，请稍后重试"}
 	}
 	f := s.failures[key]
 	if f.lockedUntil.After(now) {
 		s.mu.Unlock()
-		fail(w, 429, "尝试过多，请稍后重试")
-		return
+		return nil, &portalError{429, "尝试过多，请稍后重试"}
 	}
 	s.mu.Unlock()
 
-	acc, err := s.db.AccountByUsername(r.Context(), req.Username)
+	acc, err := s.db.AccountByUsername(r.Context(), username)
 	hash := dummyPasswordHash
 	if err == nil {
-		hash = acc.PasswordHash
+		if gameLogin {
+			if acc.GamePasswordHash != "" {
+				hash = acc.GamePasswordHash
+			}
+		} else {
+			hash = acc.PasswordHash
+		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
-		fail(w, 500, "登录服务暂不可用，请重试")
-		return
+		return nil, &portalError{500, "登录服务暂不可用，请重试"}
 	}
-	passwordOK := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)) == nil
-	if !passwordOK || acc == nil || acc.Status != "active" {
+	passwordOK := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
+	if !passwordOK || acc == nil || acc.Status != "active" || (gameLogin && acc.GamePasswordHash == "") {
 		s.mu.Lock()
 		f := s.failures[key]
 		f.count++
@@ -251,23 +295,13 @@ func (s *Server) accountLogin(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.mu.Unlock()
-		fail(w, 401, "账号或密码错误")
-		return
+		return nil, &portalError{401, "账号或密码错误"}
 	}
 	s.mu.Lock()
 	delete(s.failures, key)
 	s.mu.Unlock()
 
-	if err := s.db.BindAccountIP(r.Context(), acc.ID, remoteHost(r), accountBindingTTL); err != nil {
-		fail(w, 500, "登录服务暂不可用，请重试")
-		return
-	}
-	token, serr := s.issueSession(acc.Userid, remoteHost(r))
-	if serr != nil {
-		fail(w, serr.code, serr.Error())
-		return
-	}
-	write(w, map[string]any{"token": token, "uid": acc.Userid})
+	return acc, nil
 }
 
 func (s *Server) identity(w http.ResponseWriter, r *http.Request) (int64, bool) {

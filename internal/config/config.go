@@ -63,15 +63,16 @@ type Gateway struct {
 
 	ObsAddr string `yaml:"obs_addr"` // 观测端口 /healthz /readyz /metrics /debug/pprof
 
-	TokenTTL          int     `yaml:"token_ttl_days"`         // 登录 token 有效期（天）
-	RequireAccount    bool    `yaml:"require_account"`        // 公网账号模式：非本机来源须先经 Portal 账号认证绑定 IP（默认关，局域网行为不变）
+	TokenTTL          int      `yaml:"token_ttl_days"`         // 登录 token 有效期（天）
+	RequireAccount    bool     `yaml:"require_account"`        // 公网账号模式：非本机来源须先经 Portal 账号认证绑定 IP（默认关，局域网行为不变）
+	NativeGameLogin   bool     `yaml:"native_game_login"`      // HTTPS 游戏登录页提交账号凭据，须开启 require_account。
 	TLSExtraSANs      []string `yaml:"tls_extra_sans"`         // 自签证书的额外 SAN（公网部署时填 api.rf4game.com 与自有域名）
-	UseridStart       int64   `yaml:"userid_start"`           // 自增 userid 起点
-	UseridMapFile     string  `yaml:"userid_map_file"`        // 局域网 IP→userid 映射表路径；空则用工作目录下的 gateway_ip_uids.json
-	BiteProbability   float64 `yaml:"bite_probability"`       // 起竿判出鱼概率（1.0=每杆必出）
-	BiteDelayScale    float64 `yaml:"bite_delay_scale"`       // 咬钩延迟倍率
-	BiteDelayFixed    float64 `yaml:"bite_delay_fixed"`       // 固定咬钩延迟秒（>0 时忽略分布）
-	KeepaliveInterval float64 `yaml:"keepalive_interval_sec"` // 2/2 世界时钟推送间隔（秒）
+	UseridStart       int64    `yaml:"userid_start"`           // 自增 userid 起点
+	UseridMapFile     string   `yaml:"userid_map_file"`        // 局域网 IP→userid 映射表路径；空则用工作目录下的 gateway_ip_uids.json
+	BiteProbability   float64  `yaml:"bite_probability"`       // 起竿判出鱼概率（1.0=每杆必出）
+	BiteDelayScale    float64  `yaml:"bite_delay_scale"`       // 咬钩延迟倍率
+	BiteDelayFixed    float64  `yaml:"bite_delay_fixed"`       // 固定咬钩延迟秒（>0 时忽略分布）
+	KeepaliveInterval float64  `yaml:"keepalive_interval_sec"` // 2/2 世界时钟推送间隔（秒）
 }
 
 type Game struct {
@@ -312,6 +313,9 @@ func (c *Config) validate() error {
 	}
 	if c.Gateway.AdvertisePort == 0 {
 		return fmt.Errorf("gateway.advertise_port 未配置")
+	}
+	if c.Gateway.NativeGameLogin && !c.Gateway.RequireAccount {
+		return fmt.Errorf("gateway.native_game_login 需要 gateway.require_account")
 	}
 	if err := CheckMaxConns(c.Gateway.MaxConns); err != nil {
 		return err

@@ -171,14 +171,15 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 
 ## 公网部署（账号模式）
 
-面向小圈子（朋友 + 自己）的公网部署：管理后台开号，朋友侧用登陆器认证后自动完成 hosts 与证书配置。游戏客户端登录时不携带凭据（协议事实），认证全部发生在客户端之外。
+面向小圈子（朋友 + 自己）的公网部署可开启游戏内账号认证。客户端 4.0.25034 会把账号名和密码的 SHA-1 十六进制摘要放在 HTTPS 登录查询参数中。网关校验凭据后为该账号签发游戏令牌。既有 Portal 的账号认证与出口 IP 绑定仍可使用。
 
 ### 信任边界
 
 - 云服务器安全组只开放 `443/TCP`（登录 + Portal API）和 `9341/TCP`（realtime）。
 - `game.tunnel.addr`（9401）、观测端口（9501/9502）、管理后台（9500 或 8080）一律绑 `127.0.0.1`；管理后台经 SSH 隧道访问：`ssh -L 9500:127.0.0.1:9500 <vps>`。
 - `config.yaml` 中设置 `gateway.require_account: true`，并替换 `admin.jwt_secret`、`admin.password`、隧道 PSK 等全部默认凭据。
-- 开启 `require_account` 后：非本机来源须命中 `account_binding` 表（Portal 账号认证写入，24 小时滑动过期）才会被签发 token；绑定查询出错时拒绝而非放行。realtime 层只认 `gw_token` 签发记录，登录层是唯一闸门。
+- 开启 `require_account` 后，启用游戏内登录需另设 `gateway.native_game_login: true`。带游戏账号凭据的 HTTPS 登录按当前请求认证，其他旧登录请求仍由 `account_binding` 表处理。realtime 层只认 `gw_token` 签发记录。
+- 游戏发送的摘要具有凭据效力。游戏内账号入口仅接受 HTTPS。如果另有反代或访问日志，关闭该登录入口的查询串记录。
 
 ### 域名与证书
 
@@ -191,9 +192,9 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 
 1. VPS 上按前文完成构建、配置与 `seed`，启动 `gameserver` 与 `gateway`。
 2. 管理后台「账号管理」页创建账号（用户名 + 初始密码，自动建立玩家存档）。
-3. 把 `bin/rf4login.exe`、`bin/rf4login.exe.manifest` 与 `certs/server.crt`（改名 `ca.crt`）打包发给朋友，附上账号密码。
-4. 朋友将登录器压缩包解压到 `rf4_x64.exe` 所在目录，以管理员身份运行登录器，输入账号和密码，点「登录」。密码框右侧可切换显隐。勾选「记住密码」会用 Windows DPAPI 保存密码，下次打开时可直接确认登录。无法在同级目录找到 `rf4_x64.exe` 时，登录器会提示放置位置。
-5. 登录器准备本地反代、临时写入游戏域名映射，再启动游戏。**游玩期间保持登录器窗口开着**。退出游戏或正常关闭登录器时会撤销映射并停止反代，异常退出留下的受管映射会在下次启动时清理。hosts 映射按域名对本机所有进程生效。同一游戏域名已有其他映射时，登录器会在会话期间覆盖它们，清理时恢复原条目。同一行的其他域名会继续生效。
+3. 把 `rf4login.exe`、`rf4login.exe.manifest` 与 `certs/server.crt`（改名 `ca.crt`）打包发给朋友。升级前已存在的账号，需要通过账号启用工具成功验证一次原密码，或由管理员重置密码。新版管理后台新建或重置账号时会同时准备两种校验凭据。构建账号启用工具可用 `go build -tags rf4loginenroll -ldflags "-H windowsgui" -o rf4login-enroll.exe ./cmd/rf4login`。
+4. 朋友将启动器压缩包解压到 `rf4_x64.exe` 所在目录，以管理员身份运行后，直接在游戏登录页输入账号密码。
+5. 启动器准备本地反代、临时写入游戏域名映射，再启动游戏。**游玩期间保持启动器窗口开着**。退出游戏或正常关闭启动器时会撤销映射并停止反代，异常退出留下的受管映射会在下次启动时清理。hosts 映射按域名对本机所有进程生效。同一游戏域名已有其他映射时，启动器会在会话期间覆盖它们，清理时恢复原条目。同一行的其他域名会继续生效。
 
 ### 边界与限制
 
@@ -213,7 +214,7 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 
 ## 安全与协议约束
 
-- 网关登录流程在默认配置下不认证游戏账户：它为配置的用户 ID 或按来源 IP 分配的用户 ID 签发 token。开启 `gateway.require_account` 后，非本机来源必须先经 Portal 账号认证绑定 IP 才会签发 token（见[公网部署（账号模式）](#公网部署账号模式)）；未开启时不要将服务暴露到公网。
+- 网关登录流程在默认配置下不认证游戏账户：它为配置的用户 ID 或按来源 IP 分配的用户 ID 签发 token。公网账号模式支持 HTTPS 游戏内认证和 Portal 绑定两种入口，见[公网部署（账号模式）](#公网部署账号模式)。未开启账号模式时不要将服务暴露到公网。
 - 完整的登录 token 就是 RC4 密钥。输入和输出 RC4 流会跨帧连续。帧分配、加密和套接字写入必须通过会话写入器保持有序。
 - 在处理客户端帧之前先发送 ACK。改变这一顺序会破坏客户端协议。
 - 服务器到客户端的推送必须使用预期的顶层 value 结构，并通过响应契约检查。无效推送会被拒绝，而不会发送。

@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"rf4server/internal/accountauth"
 )
 
 // 账号管理：创建/列表/重置密码/启停。用户名与密码规则在此收口，
@@ -62,7 +64,12 @@ func (s *Server) handleAccountCreate(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 500, "密码加密失败")
 		return
 	}
-	acc, err := s.db.CreateAccount(r.Context(), req.Username, string(hash))
+	gameHash, err := accountauth.HashGamePassword(req.Password)
+	if err != nil {
+		httpError(w, 500, "密码加密失败")
+		return
+	}
+	acc, err := s.db.CreateAccountWithGameCredential(r.Context(), req.Username, string(hash), gameHash)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			httpError(w, 409, "用户名已存在")
@@ -98,7 +105,12 @@ func (s *Server) handleAccountPassword(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 500, "密码加密失败")
 		return
 	}
-	if err := s.db.SetAccountPassword(r.Context(), req.ID, string(hash)); err != nil {
+	gameHash, err := accountauth.HashGamePassword(req.Password)
+	if err != nil {
+		httpError(w, 500, "密码加密失败")
+		return
+	}
+	if err := s.db.SetAccountPasswordHashes(r.Context(), req.ID, string(hash), gameHash); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			httpError(w, 404, "账号不存在")
 			return

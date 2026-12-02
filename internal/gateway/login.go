@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -66,6 +67,7 @@ type LoginServer struct {
 	// requireAccount 开启时，非回环来源必须命中 boundUID（Portal 账号认证写入的
 	// IP→账号绑定）才签发 token；boundUID 为 nil 表示装配失败，宁拒不放。
 	requireAccount bool
+	nativeAccount  *portal.Server
 	boundUID       func(ctx context.Context, ip string, now time.Time) (int64, bool, error)
 	// 登录限流：单来源 IP 每分钟请求上限（抗公网扫描），回环来源不参与。
 	loginMu   sync.Mutex
@@ -106,6 +108,9 @@ func (s *LoginServer) loginLimited(host string) bool {
 // NewLoginServer 构建登录服务（含观测指标注册）。
 func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metrics.Server) (*LoginServer, error) {
 	s := &LoginServer{cfg: cfg, store: store, log: log, ipUID: newIPUIDTable(cfg), requireAccount: cfg.RequireAccount, loginHits: map[string]ipWindow{}}
+	if cfg.NativeGameLogin && !cfg.RequireAccount {
+		return nil, errors.New("native_game_login 需要 require_account")
+	}
 	if cfg.RequireAccount {
 		if storage, ok := store.(*SQLiteStore); ok {
 			s.boundUID = storage.DB.BoundUserid
@@ -124,6 +129,9 @@ func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metr
 	s.handler = http.HandlerFunc(s.handleLogin)
 	if storage, ok := store.(*SQLiteStore); ok {
 		accountPortal := portal.New(storage.DB, s.useridForRemote)
+		if cfg.NativeGameLogin {
+			s.nativeAccount = accountPortal
+		}
 		s.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if strings.HasPrefix(r.URL.Path, "/portal/") {
 				accountPortal.ServeHTTP(w, r)
@@ -131,6 +139,9 @@ func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metr
 			}
 			s.handleLogin(w, r)
 		})
+	}
+	if cfg.NativeGameLogin && s.nativeAccount == nil {
+		return nil, errors.New("native_game_login 需要 SQLite 账号库")
 	}
 	s.srv = &http.Server{
 		Addr:              cfg.LoginAddr,
@@ -223,6 +234,7 @@ func (s *LoginServer) Shutdown(ctx context.Context) error {
 func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 	loginRequests.Inc()
 	_ = r.Body.Close()
+	w.Header().Set("Cache-Control", "no-store")
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
 	loopback := isLoopbackRemote(r.RemoteAddr)
 	if !loopback && s.loginLimited(host) {
@@ -230,7 +242,21 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var userid int64
-	if s.requireAccount && !loopback {
+	credentials, native := nativeGameCredentials(r)
+	if s.nativeAccount != nil && native {
+		if r.TLS == nil || len(credentials["login"]) != 1 || len(credentials["password"]) != 1 {
+			loginErrors.Inc()
+			http.Error(w, "account required", http.StatusUnauthorized)
+			return
+		}
+		var status int
+		userid, status = s.nativeAccount.VerifyGameLogin(r, credentials.Get("login"), credentials.Get("password"))
+		if status != http.StatusOK {
+			loginErrors.Inc()
+			http.Error(w, "account authentication failed", status)
+			return
+		}
+	} else if s.requireAccount && !loopback {
 		// 公网账号模式：只有经 Portal 账号认证绑定过来源 IP 的连接才签发 token。
 		// 闸门前置：被拒来源全程不触碰 ipUID 表，避免扫描面下映射文件无界增长。
 		if s.boundUID == nil {
@@ -253,7 +279,7 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		userid = uid
 	} else {
-		// 客户端登录不发送账号凭据；本机固定 userid，其他来源 IP 分配独立 userid，
+		// 无账号模式本机固定 userid，其他来源 IP 分配独立 userid，
 		// 这样同一台机器重登档案连续，Radmin/局域网多客户端也能各自有账号。
 		userid = s.useridForRemote(r.RemoteAddr)
 		if userid <= 0 {
@@ -319,9 +345,29 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(xml))
 	s.log.Info("登录",
-		"method", r.Method, "request_uri", r.RequestURI, "path", r.URL.Path,
-		"raw_path", r.URL.RawPath, "remote", r.RemoteAddr,
+		"method", r.Method, "remote", r.RemoteAddr,
 		"userid", userid, "region", s.cfg.Region, "realtime", s.cfg.AdvertiseHost)
+}
+
+func nativeGameCredentials(r *http.Request) (url.Values, bool) {
+	if r.Method != http.MethodGet {
+		return nil, false
+	}
+	if r.URL.Path != "/login.php" {
+		version, target, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		if !ok || !strings.HasPrefix(version, "lv") ||
+			(target != "https://api.rf4game.ru/login.php" && target != "https://api.rf4game.com/login.php") {
+			return nil, false
+		}
+		if _, err := strconv.ParseUint(version[2:], 10, 16); err != nil {
+			return nil, false
+		}
+	}
+	fields, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, true
+	}
+	return fields, fields.Has("login") || fields.Has("password")
 }
 
 func (s *LoginServer) nextUserid(ctx context.Context) (int64, error) {

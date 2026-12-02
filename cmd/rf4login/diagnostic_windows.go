@@ -5,11 +5,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/md5"
-	"crypto/sha1"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,7 +13,6 @@ import (
 	"mime"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -30,9 +24,9 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/sys/windows"
 
+	"rf4server/internal/accountauth"
 	"rf4server/internal/config"
 	"rf4server/internal/gateway"
 	"rf4server/internal/logging"
@@ -101,16 +95,16 @@ func runDiagnostic() error {
 	if err := db.Migrate(); err != nil {
 		return err
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(diagnosticFixtureGameCredential()), bcrypt.DefaultCost)
+	hash, err := accountauth.HashGamePassword(diagnosticFixturePassword)
 	if err != nil {
 		return err
 	}
-	account, err := db.CreateAccount(context.Background(), diagnosticFixtureUser, string(hash))
+	account, err := db.CreateAccountWithGameCredential(context.Background(), diagnosticFixtureUser, "", hash)
 	if err != nil {
 		return err
 	}
 	cfg := config.Gateway{
-		LoginDomain: loginDomains[0], RequireAccount: true,
+		LoginDomain: loginDomains[0], RequireAccount: true, NativeGameLogin: true,
 		CertFile:      filepath.Join(temporary, "gateway.crt"),
 		KeyFile:       filepath.Join(temporary, "gateway.key"),
 		UseridMapFile: filepath.Join(temporary, "ip-uids.json"),
@@ -150,7 +144,7 @@ func runDiagnostic() error {
 		return err
 	}
 	defer listener.Close()
-	observe := observeDiagnosticRequests(adaptDiagnosticLogin(login.DiagnosticHandler(), report), report)
+	observe := observeDiagnosticRequests(login.DiagnosticHandler(), report)
 	newProbe := func() *http.Server {
 		return &http.Server{
 			ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 12 * time.Second,
@@ -215,99 +209,6 @@ const (
 	diagnosticFixtureUser     = "rf4probe2026"
 	diagnosticFixturePassword = "RF4Probe-Example-72"
 )
-
-func diagnosticFixtureGameCredential() string {
-	sum := sha1.Sum([]byte(diagnosticFixturePassword))
-	return hex.EncodeToString(sum[:])
-}
-
-// Adapt only the diagnostic game login. Require Portal verification every time,
-// including after a prior success has established a binding.
-func adaptDiagnosticLogin(next http.Handler, logger *log.Logger) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || (r.URL.Path != "/login.php" && !strings.HasSuffix(r.URL.Path, "/https://"+loginDomains[0]+"/login.php") && !strings.HasSuffix(r.URL.Path, "/https://"+loginDomains[1]+"/login.php")) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		query := r.URL.Query()
-		user, password := query.Get("login"), query.Get("password")
-		if user != diagnosticFixtureUser || len(query["login"]) != 1 || password == "" || len(query["password"]) != 1 {
-			logger.Printf("game_auth=rejected fixture_user_matched=%t password_present=%t", user == diagnosticFixtureUser, password != "")
-			http.Error(w, "account required", http.StatusUnauthorized)
-			return
-		}
-		logger.Printf("game_auth=password_format %s", diagnosticPasswordFormat(password))
-		digest, err := hex.DecodeString(password)
-		if err != nil || len(digest) != sha1.Size {
-			http.Error(w, "account authentication failed", http.StatusUnauthorized)
-			return
-		}
-		password = hex.EncodeToString(digest)
-		body, err := json.Marshal(map[string]string{"username": user, "password": password})
-		if err != nil {
-			http.Error(w, "authentication unavailable", http.StatusInternalServerError)
-			return
-		}
-		verify, err := http.NewRequestWithContext(r.Context(), http.MethodPost, "https://localhost/portal/api/account/session", bytes.NewReader(body))
-		if err != nil {
-			http.Error(w, "authentication unavailable", http.StatusInternalServerError)
-			return
-		}
-		verify.RemoteAddr = r.RemoteAddr
-		verify.Header.Set("Content-Type", "application/json")
-		result := httptest.NewRecorder()
-		next.ServeHTTP(result, verify)
-		logger.Printf("game_auth=portal_check status=%d", result.Code)
-		if result.Code != http.StatusOK {
-			http.Error(w, "account authentication failed", result.Code)
-			return
-		}
-
-		clean := r.Clone(r.Context())
-		query.Del("login")
-		query.Del("password")
-		clean.URL.RawQuery = query.Encode()
-		clean.RequestURI = clean.URL.RequestURI()
-		next.ServeHTTP(w, clean)
-	})
-}
-
-// Compare only against the public test fixture. Never log the supplied value
-// or any digest, and never treat an encoding match as successful authentication.
-func diagnosticPasswordFormat(received string) string {
-	password := []byte(diagnosticFixturePassword)
-	if received == diagnosticFixturePassword {
-		return "fixture=plaintext"
-	}
-	md5Sum := md5.Sum(password)
-	sha1Sum := sha1.Sum(password)
-	sha256Sum := sha256.Sum256(password)
-	for _, candidate := range []struct {
-		name string
-		sum  []byte
-	}{{"md5", md5Sum[:]}, {"sha1", sha1Sum[:]}, {"sha256", sha256Sum[:]}} {
-		if strings.EqualFold(received, hex.EncodeToString(candidate.sum)) {
-			return "fixture=" + candidate.name + "_hex"
-		}
-		for _, encoding := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
-			if received == encoding.EncodeToString(candidate.sum) {
-				return "fixture=" + candidate.name + "_base64"
-			}
-		}
-	}
-	for _, encoding := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
-		if received == encoding.EncodeToString(password) {
-			return "fixture=base64"
-		}
-	}
-	kind := "other"
-	if _, err := hex.DecodeString(received); err == nil {
-		kind = "hex"
-	} else if _, err := base64.StdEncoding.DecodeString(received); err == nil {
-		kind = "base64-shaped"
-	}
-	return fmt.Sprintf("fixture=no_match shape=%s length=%d", kind, len(received))
-}
 
 // The gateway sees a documentation-only, unbound address, so the normal account
 // gate applies even though the diagnostic listener itself is loopback-only.

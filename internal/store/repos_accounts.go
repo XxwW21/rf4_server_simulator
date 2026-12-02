@@ -10,13 +10,14 @@ import (
 
 // Account 游戏账号：管理后台创建，username+password_hash 认证，userid 关联玩家档案。
 type Account struct {
-	ID           int64
-	Userid       int64
-	Username     string
-	PasswordHash string
-	Status       string
-	CreatedTS    int64
-	UpdatedTS    int64
+	ID               int64
+	Userid           int64
+	Username         string
+	PasswordHash     string
+	GamePasswordHash string
+	Status           string
+	CreatedTS        int64
+	UpdatedTS        int64
 }
 
 // useridSeqKey 共享 userid 计数器在 kv 表中的键（与 gateway 登录签发同源）。
@@ -49,6 +50,11 @@ func (d *DB) NextUserid(ctx context.Context) (int64, error) {
 
 // CreateAccount 在一个 IMMEDIATE 事务中分配 uid、建档并写入账号，避免半截账号。
 func (d *DB) CreateAccount(ctx context.Context, username, passwordHash string) (*Account, error) {
+	return d.CreateAccountWithGameCredential(ctx, username, passwordHash, "")
+}
+
+// CreateAccountWithGameCredential writes both password formats in the account transaction.
+func (d *DB) CreateAccountWithGameCredential(ctx context.Context, username, passwordHash, gamePasswordHash string) (*Account, error) {
 	conn, err := d.SQL.Conn(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("获取建号事务连接: %w", err)
@@ -81,16 +87,16 @@ func (d *DB) CreateAccount(ctx context.Context, username, passwordHash string) (
 	}
 	var id int64
 	if err := conn.QueryRowContext(ctx, `
-		INSERT INTO account(username, password_hash, userid, status, created_ts, updated_ts)
-		VALUES(?, ?, ?, 'active', ?, ?)
-		RETURNING id`, username, passwordHash, uid, now, now).Scan(&id); err != nil {
+		INSERT INTO account(username, password_hash, game_password_hash, userid, status, created_ts, updated_ts)
+		VALUES(?, ?, ?, ?, 'active', ?, ?)
+		RETURNING id`, username, passwordHash, gamePasswordHash, uid, now, now).Scan(&id); err != nil {
 		return nil, fmt.Errorf("写入账号 %q: %w", username, err)
 	}
 	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
 		return nil, fmt.Errorf("提交建号事务: %w", err)
 	}
 	committed = true
-	return &Account{ID: id, Userid: uid, Username: username, PasswordHash: passwordHash,
+	return &Account{ID: id, Userid: uid, Username: username, PasswordHash: passwordHash, GamePasswordHash: gamePasswordHash,
 		Status: "active", CreatedTS: now, UpdatedTS: now}, nil
 }
 
@@ -98,9 +104,9 @@ func (d *DB) CreateAccount(ctx context.Context, username, passwordHash string) (
 func (d *DB) AccountByUsername(ctx context.Context, username string) (*Account, error) {
 	a := &Account{}
 	err := d.SQL.QueryRowContext(ctx, `
-		SELECT id, userid, username, password_hash, status, created_ts, updated_ts
+		SELECT id, userid, username, password_hash, game_password_hash, status, created_ts, updated_ts
 		FROM account WHERE username=?`, username).
-		Scan(&a.ID, &a.Userid, &a.Username, &a.PasswordHash, &a.Status, &a.CreatedTS, &a.UpdatedTS)
+		Scan(&a.ID, &a.Userid, &a.Username, &a.PasswordHash, &a.GamePasswordHash, &a.Status, &a.CreatedTS, &a.UpdatedTS)
 	if err != nil {
 		return nil, err
 	}
@@ -111,9 +117,9 @@ func (d *DB) AccountByUsername(ctx context.Context, username string) (*Account, 
 func (d *DB) AccountByID(ctx context.Context, id int64) (*Account, error) {
 	a := &Account{}
 	err := d.SQL.QueryRowContext(ctx, `
-		SELECT id, userid, username, password_hash, status, created_ts, updated_ts
+		SELECT id, userid, username, password_hash, game_password_hash, status, created_ts, updated_ts
 		FROM account WHERE id=?`, id).
-		Scan(&a.ID, &a.Userid, &a.Username, &a.PasswordHash, &a.Status, &a.CreatedTS, &a.UpdatedTS)
+		Scan(&a.ID, &a.Userid, &a.Username, &a.PasswordHash, &a.GamePasswordHash, &a.Status, &a.CreatedTS, &a.UpdatedTS)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +129,7 @@ func (d *DB) AccountByID(ctx context.Context, id int64) (*Account, error) {
 // ListAccounts 列出全部账号（管理后台用），按创建顺序。
 func (d *DB) ListAccounts(ctx context.Context) ([]Account, error) {
 	rows, err := d.SQL.QueryContext(ctx, `
-		SELECT id, userid, username, password_hash, status, created_ts, updated_ts
+		SELECT id, userid, username, password_hash, game_password_hash, status, created_ts, updated_ts
 		FROM account ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -132,7 +138,7 @@ func (d *DB) ListAccounts(ctx context.Context) ([]Account, error) {
 	var out []Account
 	for rows.Next() {
 		var a Account
-		if err := rows.Scan(&a.ID, &a.Userid, &a.Username, &a.PasswordHash,
+		if err := rows.Scan(&a.ID, &a.Userid, &a.Username, &a.PasswordHash, &a.GamePasswordHash,
 			&a.Status, &a.CreatedTS, &a.UpdatedTS); err != nil {
 			return nil, err
 		}
@@ -159,8 +165,13 @@ func (d *DB) SetAccountStatus(ctx context.Context, id int64, status string) erro
 
 // SetAccountPassword 重置账号密码哈希。
 func (d *DB) SetAccountPassword(ctx context.Context, id int64, passwordHash string) error {
+	return d.SetAccountPasswordHashes(ctx, id, passwordHash, "")
+}
+
+// SetAccountPasswordHashes changes both verifiers atomically.
+func (d *DB) SetAccountPasswordHashes(ctx context.Context, id int64, passwordHash, gamePasswordHash string) error {
 	res, err := d.SQL.ExecContext(ctx,
-		`UPDATE account SET password_hash=?, updated_ts=? WHERE id=?`, passwordHash, time.Now().Unix(), id)
+		`UPDATE account SET password_hash=?, game_password_hash=?, updated_ts=? WHERE id=?`, passwordHash, gamePasswordHash, time.Now().Unix(), id)
 	if err != nil {
 		return err
 	}
@@ -168,6 +179,15 @@ func (d *DB) SetAccountPassword(ctx context.Context, id int64, passwordHash stri
 		return sql.ErrNoRows
 	}
 	return nil
+}
+
+// EnrollGameCredential fills the missing verifier only if the verified password is still current.
+func (d *DB) EnrollGameCredential(ctx context.Context, id int64, verifiedHash, gamePasswordHash string) error {
+	_, err := d.SQL.ExecContext(ctx, `
+		UPDATE account SET game_password_hash=?, updated_ts=?
+		WHERE id=? AND status='active' AND password_hash=? AND game_password_hash=''`,
+		gamePasswordHash, time.Now().Unix(), id, verifiedHash)
+	return err
 }
 
 // BindAccountIP 把来源 IP 绑定到账号（滑动过期）。同一 IP 被第二个账号绑定时

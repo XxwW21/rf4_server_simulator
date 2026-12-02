@@ -1,11 +1,17 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha1"
 	"crypto/tls"
+	"encoding/hex"
+	"encoding/xml"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,6 +21,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"rf4server/internal/accountauth"
 	"rf4server/internal/config"
 	"rf4server/internal/logging"
 	"rf4server/internal/store"
@@ -23,20 +30,25 @@ import (
 // newLoginGateTestServer 装配带真实 SQLiteStore 的 LoginServer（不监听端口），
 // 让 require_account 闸门测试直接打到 handleLogin。
 func newLoginGateTestServer(t *testing.T, db *store.DB, require bool) (*LoginServer, *SQLiteStore) {
+	return newLoginGateTestServerWithNative(t, db, require, false)
+}
+
+func newLoginGateTestServerWithNative(t *testing.T, db *store.DB, require, native bool) (*LoginServer, *SQLiteStore) {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := config.Gateway{
-		CertFile:       filepath.Join(dir, "cert.pem"),
-		KeyFile:        filepath.Join(dir, "key.pem"),
-		UseridMapFile:  filepath.Join(dir, "ip_uids.json"), // 测试不得向源码树写真实文件
-		AdvertiseHost:  "127.0.0.1",
-		AdvertisePort:  9341,
-		Region:         "CN",
-		ServerName:     "t",
-		LoginDomain:    "api.rf4game.ru",
-		TokenTTL:       1,
-		UseridStart:    1000001,
-		RequireAccount: require,
+		CertFile:        filepath.Join(dir, "cert.pem"),
+		KeyFile:         filepath.Join(dir, "key.pem"),
+		UseridMapFile:   filepath.Join(dir, "ip_uids.json"), // 测试不得向源码树写真实文件
+		AdvertiseHost:   "127.0.0.1",
+		AdvertisePort:   9341,
+		Region:          "CN",
+		ServerName:      "t",
+		LoginDomain:     "api.rf4game.ru",
+		TokenTTL:        1,
+		UseridStart:     1000001,
+		RequireAccount:  require,
+		NativeGameLogin: native,
 	}
 	if err := EnsureCert(cfg.CertFile, cfg.KeyFile, cfg.LoginDomain, nil); err != nil {
 		t.Fatal(err)
@@ -48,6 +60,104 @@ func newLoginGateTestServer(t *testing.T, db *store.DB, require bool) (*LoginSer
 		t.Fatal(err)
 	}
 	return s, st
+}
+
+func TestNativeGameLoginUsesVerifiedAccountInsteadOfIPBinding(t *testing.T) {
+	ctx := t.Context()
+	db := openGateTestDB(t)
+	const username, password, changed = "legacy_fixture", "portal-test-only-123", "new-test-only-456"
+	passwordHash := func(p string) string {
+		t.Helper()
+		hash, err := bcrypt.GenerateFromPassword([]byte(p), bcrypt.MinCost)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(hash)
+	}
+	account, err := db.CreateAccount(ctx, username, passwordHash(password))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := db.CreateAccount(ctx, "other_fixture", passwordHash(password))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ip = "203.0.113.25"
+	bindOther := func() {
+		t.Helper()
+		if err := db.BindAccountIP(ctx, other.ID, ip, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bindOther()
+	server, storage := newLoginGateTestServerWithNative(t, db, true, true)
+	var logs bytes.Buffer
+	server.log = slog.New(slog.NewTextHandler(&logs, nil))
+	call := func(method, path, body string, secure bool, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		scheme := "https"
+		if !secure {
+			scheme = "http"
+		}
+		request := httptest.NewRequest(method, scheme+"://api.rf4game.ru"+path, strings.NewReader(body))
+		request.RemoteAddr = ip + ":5555"
+		result := httptest.NewRecorder()
+		server.handler.ServeHTTP(result, request)
+		if result.Code != status {
+			t.Fatalf("login HTTP %d, want %d", result.Code, status)
+		}
+		return result
+	}
+	game := func(p string, secure bool, status int) {
+		t.Helper()
+		sum := sha1.Sum([]byte(p))
+		credential := hex.EncodeToString(sum[:])
+		fields := url.Values{"login": {username}, "password": {credential}}
+		before := tokenCount(t, db)
+		reply := call(http.MethodGet, "/login.php?"+fields.Encode(), "", secure, status)
+		if status != http.StatusOK {
+			if tokenCount(t, db) != before {
+				t.Fatal("rejected credentials issued a game token")
+			}
+			return
+		}
+		var gameReply struct {
+			Token string `xml:"token"`
+			UID   int64  `xml:"userid"`
+		}
+		if xml.Unmarshal(reply.Body.Bytes(), &gameReply) != nil || gameReply.UID != account.Userid || gameReply.Token == "" {
+			t.Fatal("game response does not identify the validated account")
+		}
+		if _, found, err := storage.LookupToken(ctx, gameReply.Token); err != nil || !found {
+			t.Fatal("issued game token was not registered")
+		}
+		if strings.Contains(logs.String(), credential) || strings.Contains(logs.String(), gameReply.Token) {
+			t.Fatal("login logs contain credentials")
+		}
+	}
+	game(password, true, http.StatusUnauthorized)
+	call(http.MethodPost, "/portal/api/account/session",
+		fmt.Sprintf(`{"username":%q,"password":%q}`, username, password), true, http.StatusOK)
+	bindOther()
+	game(password, false, http.StatusUnauthorized)
+	game(password, true, http.StatusOK)
+	game(changed, true, http.StatusUnauthorized)
+	if uid, ok, err := db.BoundUserid(ctx, ip, time.Now()); err != nil || !ok || uid != other.Userid {
+		t.Fatal("native game login changed the Portal binding")
+	}
+	gameHash, err := accountauth.HashGamePassword(changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetAccountPasswordHashes(ctx, account.ID, passwordHash(changed), gameHash); err != nil {
+		t.Fatal(err)
+	}
+	game(password, true, http.StatusUnauthorized)
+	game(changed, true, http.StatusOK)
+	if err := db.SetAccountStatus(ctx, account.ID, "disabled"); err != nil {
+		t.Fatal(err)
+	}
+	game(changed, true, http.StatusUnauthorized)
 }
 
 func openGateTestDB(t *testing.T) *store.DB {

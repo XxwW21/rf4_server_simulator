@@ -1,0 +1,157 @@
+//go:build windows && !rf4logindiag && !rf4loginenroll
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
+
+	"github.com/lxn/walk"
+	ui "github.com/lxn/walk/declarative"
+	"golang.org/x/sys/windows"
+)
+
+func main() {
+	if err := runGameLauncher(); err != nil {
+		walk.MsgBox(nil, "RF4 启动失败", err.Error(), walk.MsgBoxIconError)
+	}
+}
+
+func runGameLauncher() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(exe)
+	gamePath := findGameExecutable(dir)
+	if gamePath == "" {
+		return errors.New(gameDirectoryHint)
+	}
+	lockName, err := windows.UTF16PtrFromString(`Global\RF4LoginHostsSession`)
+	if err != nil {
+		return err
+	}
+	lock, err := windows.CreateMutex(nil, false, lockName)
+	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		_ = windows.CloseHandle(lock)
+		return errors.New("请先关闭正在运行的 RF4 启动器")
+	}
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(lock)
+
+	hostsPath := filepath.Join(os.Getenv("SystemRoot"), "System32", "drivers", "etc", "hosts")
+	if err := applyHostsBlock(hostsPath, ""); err != nil {
+		return err
+	}
+	logFile, err := os.OpenFile(filepath.Join(dir, "rf4login.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer logFile.Close()
+	report := log.New(logFile, "", log.Ltime|log.Lmicroseconds)
+
+	var mw *walk.MainWindow
+	var status *walk.TextLabel
+	if err := (ui.MainWindow{
+		AssignTo: &mw, Title: "RF4 启动器", Size: ui.Size{Width: 395, Height: 175},
+		Font:   ui.Font{Family: "Microsoft YaHei UI", PointSize: 10},
+		Layout: ui.VBox{Margins: ui.Margins{Left: 24, Top: 18, Right: 24, Bottom: 16}, Spacing: 8},
+		Children: []ui.Widget{
+			ui.TextLabel{Text: "Russian Fishing 4", Font: ui.Font{Family: "Segoe UI", PointSize: 18, Bold: true}},
+			ui.TextLabel{AssignTo: &status, Text: "正在准备游戏连接…", MinSize: ui.Size{Width: 1, Height: 38}, NoPrefix: true},
+			ui.VSpacer{},
+		},
+	}).Create(); err != nil {
+		return err
+	}
+	lifetime, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var done chan struct{}
+	mw.Starting().Attach(func() {
+		finished := make(chan struct{})
+		done = finished
+		go func() {
+			defer close(finished)
+			update := func(message string) {
+				report.Print(message)
+				if lifetime.Err() == nil {
+					mw.Synchronize(func() { _ = status.SetText(message) })
+				}
+			}
+			err := startNativeGame(lifetime, dir, hostsPath, gamePath, report.Printf, update)
+			if lifetime.Err() != nil {
+				return
+			}
+			if err != nil {
+				update("启动失败：" + err.Error())
+			} else {
+				mw.Synchronize(func() { _ = mw.Close() })
+			}
+		}()
+	})
+	mw.Show()
+	mw.Run()
+	cancel()
+	if done != nil {
+		<-done
+	}
+	return nil
+}
+
+func startNativeGame(ctx context.Context, dir, hostsPath, gamePath string, logf func(string, ...any), update func(string)) error {
+	pool, err := LoadCAPool(filepath.Join(dir, "ca.crt"))
+	if err != nil {
+		return fmt.Errorf("请检查启动器同目录的 ca.crt: %w", err)
+	}
+	certPath := filepath.Join(dir, "proxy.crt")
+	cert, err := ensureProxyCert(certPath, filepath.Join(dir, "proxy.key"))
+	if err != nil {
+		return err
+	}
+	certCtx, cancelCert := context.WithTimeout(ctx, 15*time.Second)
+	err = ensureCAInstalled(certCtx, certPath)
+	cancelCert()
+	if err != nil {
+		return err
+	}
+	proxyCtx, stopProxy := context.WithCancel(ctx)
+	defer stopProxy()
+	listener, err := startProxy(proxyCtx, proxyListenAddr, upstreamServer+":443", cert, pool, logf)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	defer func() {
+		if err := applyHostsBlock(hostsPath, ""); err != nil {
+			logf("清理游戏域名映射失败: %v", err)
+		}
+	}()
+	if err := applyHostsBlock(hostsPath, renderHostsBlock(proxyLoopbackIP, loginDomains)); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	cmd := exec.Command(gamePath, "-region", "CN")
+	cmd.Dir = dir
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	update("请在游戏界面登录。游玩期间请保持此窗口开启。")
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	select {
+	case err := <-exited:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}

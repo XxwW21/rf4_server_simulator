@@ -151,3 +151,31 @@ func TestNextUseridSharedCounter(t *testing.T) {
 		t.Fatalf("kv userid_seq=%q，期望 2", v)
 	}
 }
+func TestGamePasswordMigrationUpgradesExistingAccount(t *testing.T) {
+	db := openCatchHistoryDBAtVersion(t, 75)
+	if _, err := db.SQL.Exec(`INSERT INTO account(username, password_hash, userid, status, created_ts, updated_ts)
+		VALUES('legacy-migration', 'existing-hash', 73, 'active', 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.Exec(`CREATE TRIGGER fail_native_account BEFORE INSERT ON schema_migrations
+		WHEN NEW.name='migrations/00076_account_game_password.sql'
+		BEGIN SELECT RAISE(ABORT,'test migration failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(); err == nil {
+		t.Fatal("migration failure was ignored")
+	}
+	assertCount(t, db, `SELECT COUNT(*) FROM pragma_table_info('account') WHERE name='game_password_hash'`, 0)
+	if _, err := db.SQL.Exec(`DROP TRIGGER fail_native_account`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := db.Migrate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	account, err := db.AccountByUsername(t.Context(), "legacy-migration")
+	if err != nil || account.PasswordHash != "existing-hash" || account.GamePasswordHash != "" {
+		t.Fatalf("legacy account was not preserved: %v", err)
+	}
+}

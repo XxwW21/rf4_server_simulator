@@ -4,8 +4,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha1"
 	"crypto/tls"
-	"encoding/json"
+	"encoding/hex"
 	"encoding/xml"
 	"io"
 	"log"
@@ -19,8 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
-
+	"rf4server/internal/accountauth"
 	"rf4server/internal/config"
 	"rf4server/internal/gateway"
 	"rf4server/internal/logging"
@@ -42,16 +42,16 @@ func TestDiagnosticGameLoginOpensSession(t *testing.T) {
 	if err := db.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(diagnosticFixtureGameCredential()), bcrypt.MinCost)
+	hash, err := accountauth.HashGamePassword(diagnosticFixturePassword)
 	if err != nil {
 		t.Fatal(err)
 	}
-	account, err := db.CreateAccount(t.Context(), diagnosticFixtureUser, string(hash))
+	account, err := db.CreateAccountWithGameCredential(t.Context(), diagnosticFixtureUser, "", hash)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := config.Gateway{
-		LoginDomain: loginDomains[0], RequireAccount: true, TokenTTL: 1,
+		LoginDomain: loginDomains[0], RequireAccount: true, NativeGameLogin: true, TokenTTL: 1,
 		AdvertiseHost: "127.0.0.1", Region: "CN",
 		CertFile: filepath.Join(dir, "server.crt"), KeyFile: filepath.Join(dir, "server.key"),
 		UseridMapFile: filepath.Join(dir, "ip-uids.json"),
@@ -80,8 +80,9 @@ func TestDiagnosticGameLoginOpensSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := observeDiagnosticRequests(adaptDiagnosticLogin(login.DiagnosticHandler(), report), report)
-	query := url.Values{"login": {diagnosticFixtureUser}, "password": {diagnosticFixtureGameCredential()}}
+	handler := observeDiagnosticRequests(login.DiagnosticHandler(), report)
+	sum := sha1.Sum([]byte(diagnosticFixturePassword))
+	query := url.Values{"login": {diagnosticFixtureUser}, "password": {hex.EncodeToString(sum[:])}}
 	req := httptest.NewRequest(http.MethodGet, "https://api.rf4game.ru/login.php?"+query.Encode(), nil)
 	req.TLS = &tls.ConnectionState{}
 	res := httptest.NewRecorder()
@@ -129,45 +130,6 @@ func (l *diagnosticTestLog) Write(p []byte) (int, error) {
 		l.session <- struct{}{}
 	}
 	return len(p), nil
-}
-
-func TestDiagnosticGameLoginRequiresSuccessfulPortalCheck(t *testing.T) {
-	var logs bytes.Buffer
-	issued := 0
-	handler := adaptDiagnosticLogin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/portal/api/account/session" {
-			var body map[string]string
-			if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&body) != nil ||
-				body["username"] != diagnosticFixtureUser || r.RemoteAddr != "203.0.113.20:5000" {
-				t.Fatal("game credentials were not presented to Portal")
-			}
-			if body["password"] != diagnosticFixtureGameCredential() {
-				w.WriteHeader(http.StatusUnauthorized)
-			}
-			return
-		}
-		if r.URL.Query().Has("login") || r.URL.Query().Has("password") || r.URL.Query().Get("region") != "CN" {
-			t.Fatal("gateway must receive the original game route without credentials")
-		}
-		issued++
-	}), log.New(&logs, "", 0))
-	for _, tc := range []struct {
-		password string
-		status   int
-	}{{strings.Repeat("0", 40), 401}, {diagnosticFixtureGameCredential(), 200},
-		{strings.Repeat("0", 40), 401}, {diagnosticFixturePassword, 401}} {
-		query := url.Values{"login": {diagnosticFixtureUser}, "password": {tc.password}, "region": {"CN"}}
-		req := httptest.NewRequest(http.MethodGet, "/login.php?"+query.Encode(), nil)
-		req.RemoteAddr = "203.0.113.20:5000"
-		res := httptest.NewRecorder()
-		handler.ServeHTTP(res, req)
-		if res.Code != tc.status {
-			t.Fatalf("status = %d, want %d", res.Code, tc.status)
-		}
-	}
-	if issued != 1 || strings.Contains(logs.String(), diagnosticFixturePassword) || strings.Contains(logs.String(), "fixture-wrong") {
-		t.Fatal("unexpected token issuance or credential value in logs")
-	}
 }
 
 func TestDiagnosticLogsMetadataAndPreservesRequest(t *testing.T) {
