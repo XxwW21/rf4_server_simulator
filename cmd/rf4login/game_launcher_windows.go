@@ -18,6 +18,12 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--enroll" {
+		if err := runEnrollment(); err != nil {
+			walk.MsgBox(nil, "RF4 账号启用失败", err.Error(), walk.MsgBoxIconError)
+		}
+		return
+	}
 	if err := runGameLauncher(); err != nil {
 		walk.MsgBox(nil, "RF4 启动失败", err.Error(), walk.MsgBoxIconError)
 	}
@@ -51,7 +57,15 @@ func runGameLauncher() error {
 	if err := applyHostsBlock(hostsPath, ""); err != nil {
 		return err
 	}
-	logFile, err := os.OpenFile(filepath.Join(dir, "rf4login.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	localAppData, err := os.UserCacheDir()
+	if err != nil {
+		return err
+	}
+	stateDir := filepath.Join(localAppData, "RF4Login")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return err
+	}
+	logFile, err := os.OpenFile(filepath.Join(stateDir, "rf4login.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -86,7 +100,7 @@ func runGameLauncher() error {
 					mw.Synchronize(func() { _ = status.SetText(message) })
 				}
 			}
-			err := startNativeGame(lifetime, dir, hostsPath, gamePath, report.Printf, update)
+			err := startNativeGame(lifetime, dir, stateDir, hostsPath, gamePath, report.Printf, update)
 			if lifetime.Err() != nil {
 				return
 			}
@@ -106,13 +120,13 @@ func runGameLauncher() error {
 	return nil
 }
 
-func startNativeGame(ctx context.Context, dir, hostsPath, gamePath string, logf func(string, ...any), update func(string)) error {
-	pool, err := LoadCAPool(filepath.Join(dir, "ca.crt"))
+func startNativeGame(ctx context.Context, dir, stateDir, hostsPath, gamePath string, logf func(string, ...any), update func(string)) error {
+	pool, err := loadReleaseCAPool(dir)
 	if err != nil {
-		return fmt.Errorf("请检查启动器同目录的 ca.crt: %w", err)
+		return fmt.Errorf("加载服务器证书: %w", err)
 	}
-	certPath := filepath.Join(dir, "proxy.crt")
-	cert, err := ensureProxyCert(certPath, filepath.Join(dir, "proxy.key"))
+	certPath := filepath.Join(stateDir, "proxy.crt")
+	cert, err := ensureProxyCert(certPath, filepath.Join(stateDir, "proxy.key"))
 	if err != nil {
 		return err
 	}

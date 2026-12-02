@@ -1,4 +1,4 @@
-//go:build windows && !rf4logindiag && rf4loginenroll
+//go:build windows && !rf4logindiag
 
 package main
 
@@ -14,18 +14,12 @@ import (
 	ui "github.com/lxn/walk/declarative"
 )
 
-func main() {
-	if err := runEnrollment(); err != nil {
-		walk.MsgBox(nil, "RF4 账号启用失败", err.Error(), walk.MsgBoxIconError)
-	}
-}
-
 func runEnrollment() error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	pool, err := LoadCAPool(filepath.Join(filepath.Dir(exe), "ca.crt"))
+	pool, err := loadReleaseCAPool(filepath.Dir(exe))
 	if err != nil {
 		return err
 	}

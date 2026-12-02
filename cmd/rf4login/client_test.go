@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"net/http"
@@ -13,6 +14,28 @@ import (
 	"testing"
 	"time"
 )
+
+func TestEmbeddedCAWorksWithoutSidecar(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	saved := embeddedServerCA
+	t.Cleanup(func() { embeddedServerCA = saved })
+	embeddedServerCA = base64.StdEncoding.EncodeToString(pemBytes)
+	pool, err := loadReleaseCAPool(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.Certificate().Verify(x509.VerifyOptions{Roots: pool}); err != nil {
+		t.Fatalf("embedded certificate did not establish trust: %v", err)
+	}
+	embeddedServerCA = "invalid!"
+	if _, err := loadReleaseCAPool(filepath.Dir(writeTestCA(t, server))); err == nil {
+		t.Fatal("invalid embedded certificate must not fall back to a sidecar")
+	}
+}
 
 // writeTestCA 把 httptest TLS 服务器的证书写成 PEM 文件，模拟随包分发的 ca.crt。
 func writeTestCA(t *testing.T, ts *httptest.Server) string {

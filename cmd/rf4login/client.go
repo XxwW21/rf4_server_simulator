@@ -4,26 +4,46 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
 
-// LoadCAPool 从随包分发的 ca.crt 构建证书池：登陆器自身的 API 调用只信这张 CA，
+// embeddedServerCA is set by the single-file release build.
+var embeddedServerCA string
+
+func loadReleaseCAPool(dir string) (*x509.CertPool, error) {
+	if embeddedServerCA == "" {
+		return LoadCAPool(filepath.Join(dir, "ca.crt"))
+	}
+	pemBytes, err := base64.StdEncoding.DecodeString(embeddedServerCA)
+	if err != nil {
+		return nil, fmt.Errorf("内置服务器证书编码无效: %w", err)
+	}
+	return parseCAPool(pemBytes, "内置服务器证书")
+}
+
+// LoadCAPool 从 PEM 文件构建证书池：登陆器自身的 API 调用只信这张 CA，
 // 不依赖系统信任区（证书可能还没装进去）。
 func LoadCAPool(path string) (*x509.CertPool, error) {
 	pemBytes, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("读取 CA 证书 %s: %w", path, err)
 	}
+	return parseCAPool(pemBytes, path)
+}
+
+func parseCAPool(pemBytes []byte, name string) (*x509.CertPool, error) {
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(pemBytes) {
-		return nil, fmt.Errorf("CA 证书 %s 不是有效的 PEM", path)
+		return nil, fmt.Errorf("CA 证书 %s 不是有效的 PEM", name)
 	}
 	return pool, nil
 }

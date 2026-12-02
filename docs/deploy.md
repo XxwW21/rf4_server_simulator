@@ -192,7 +192,7 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 
 1. VPS 上按前文完成构建、配置与 `seed`，启动 `gameserver` 与 `gateway`。
 2. 管理后台「账号管理」页创建账号（用户名 + 初始密码，自动建立玩家存档）。
-3. 把 `rf4login.exe`、`rf4login.exe.manifest` 与 `certs/server.crt`（改名 `ca.crt`）打包发给朋友。升级前已存在的账号，需要通过账号启用工具成功验证一次原密码，或由管理员重置密码。新版管理后台新建或重置账号时会同时准备两种校验凭据。构建账号启用工具可用 `go build -tags rf4loginenroll -ldflags "-H windowsgui" -o rf4login-enroll.exe ./cmd/rf4login`。
+3. 用 PowerShell 7 执行 `./tools/package-rf4login.ps1 -ServerCertificate certs/server.crt -Output dist/rf4login.exe`，只分发生成的 EXE。服务器公钥证书和 Windows 清单已内置。升级前已存在的账号可运行 `rf4login.exe --enroll` 验证一次原密码，或由管理员重置密码。新版管理后台新建或重置账号时会同时准备两种校验凭据。服务器更换证书后需重新构建启动器。启动器首次运行生成的本地反代密钥、证书和日志保存在 `%LOCALAPPDATA%\RF4Login`。
 4. 朋友将启动器压缩包解压到 `rf4_x64.exe` 所在目录，以管理员身份运行后，直接在游戏登录页输入账号密码。
 5. 启动器准备本地反代、临时写入游戏域名映射，再启动游戏。**游玩期间保持启动器窗口开着**。退出游戏或正常关闭启动器时会撤销映射并停止反代，异常退出留下的受管映射会在下次启动时清理。hosts 映射按域名对本机所有进程生效。同一游戏域名已有其他映射时，启动器会在会话期间覆盖它们，清理时恢复原条目。同一行的其他域名会继续生效。
 
