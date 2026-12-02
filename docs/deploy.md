@@ -171,14 +171,14 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 
 ## 公网部署（账号模式）
 
-面向小圈子（朋友 + 自己）的公网部署可开启游戏内账号认证。客户端 4.0.25034 会把账号名和密码的 SHA-1 十六进制摘要放在 HTTPS 登录查询参数中。网关校验凭据后为该账号签发游戏令牌。既有 Portal 的账号认证与出口 IP 绑定仍可使用。
+面向小圈子（朋友 + 自己）的公网部署可开启游戏内账号认证。客户端 4.0.25034 会把账号名和密码的 SHA-1 十六进制摘要放在 HTTPS 登录查询参数中。网关校验凭据后为该账号签发游戏令牌。
 
 ### 信任边界
 
 - 云服务器安全组只开放 `443/TCP`（登录 + Portal API）和 `9341/TCP`（realtime）。
 - `game.tunnel.addr`（9401）、观测端口（9501/9502）、管理后台（9500 或 8080）一律绑 `127.0.0.1`；管理后台经 SSH 隧道访问：`ssh -L 9500:127.0.0.1:9500 <vps>`。
 - `config.yaml` 中设置 `gateway.require_account: true`，并替换 `admin.jwt_secret`、`admin.password`、隧道 PSK 等全部默认凭据。
-- 开启 `require_account` 后，启用游戏内登录需另设 `gateway.native_game_login: true`。启用后，网关只为当前 HTTPS 请求验证通过的游戏账号签发令牌。旧启动器按 `account_binding` 绑定来源 IP 的登录方式使用 `native_game_login: false`。两种模式均可访问 Portal，realtime 层只认 `gw_token` 签发记录。
+- 设置 `gateway.native_game_login: true` 后，游戏和个人中心都通过 HTTPS 验证账号凭据。个人中心按会话令牌确定角色，切换网络后仍可使用同一会话。已有的 IP 绑定在此模式下停用。旧启动器的 IP 绑定方式只适用于单独配置为 `native_game_login: false` 的部署。
 - 游戏发送的摘要具有凭据效力。游戏内账号入口仅接受 HTTPS。如果另有反代或访问日志，关闭该登录入口的查询串记录。
 
 ### 域名与证书
@@ -198,9 +198,9 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 
 ### 边界与限制
 
-- 同一出口 IP 被两个账号先后绑定时后绑定者胜出（熟人圈共用出口的场景少见，出现后重新认证即可恢复）。
+- 共用出口 IP 的玩家可分别用各自的账号登录。来源 IP 用于登录限流和连接诊断。
 - 禁用账号立即切断新登录；正在游戏内的会话不主动踢出，token 过期后自然失效。
-- 未认证来源访问登录端点会得到 HTTP 403；该路径在真实客户端上的表现未逐项验证（不影响已认证玩家）。
+- 游戏登录缺少有效凭据时会收到 HTTP 401。
 
 ## 数据
 
@@ -214,7 +214,7 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 
 ## 安全与协议约束
 
-- 网关登录流程在默认配置下不认证游戏账户：它为配置的用户 ID 或按来源 IP 分配的用户 ID 签发 token。公网账号模式支持 HTTPS 游戏内认证和 Portal 绑定两种入口，见[公网部署（账号模式）](#公网部署账号模式)。未开启账号模式时不要将服务暴露到公网。
+- 默认配置用于本机或局域网，通过配置或来源 IP 分配用户 ID。公网部署应启用 HTTPS 游戏内账号认证，见[公网部署（账号模式）](#公网部署账号模式)。
 - 完整的登录 token 就是 RC4 密钥。输入和输出 RC4 流会跨帧连续。帧分配、加密和套接字写入必须通过会话写入器保持有序。
 - 在处理客户端帧之前先发送 ACK。改变这一顺序会破坏客户端协议。
 - 服务器到客户端的推送必须使用预期的顶层 value 结构，并通过响应契约检查。无效推送会被拒绝，而不会发送。

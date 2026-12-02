@@ -83,14 +83,13 @@ func TestNativeGameLoginUsesVerifiedAccountInsteadOfIPBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	const ip = "203.0.113.25"
-	bindOther := func() {
-		t.Helper()
-		if err := db.BindAccountIP(ctx, other.ID, ip, time.Hour); err != nil {
-			t.Fatal(err)
-		}
+	if err := db.BindAccountIP(ctx, other.ID, ip, time.Hour); err != nil {
+		t.Fatal(err)
 	}
-	bindOther()
 	server, storage := newLoginGateTestServerWithNative(t, db, true, true)
+	if server.ipUID != nil || server.boundUID != nil {
+		t.Fatal("native mode wired an IP identity source")
+	}
 	requestIP := ip
 	var logs bytes.Buffer
 	server.log = slog.New(slog.NewTextHandler(&logs, nil))
@@ -154,9 +153,14 @@ func TestNativeGameLoginUsesVerifiedAccountInsteadOfIPBinding(t *testing.T) {
 	game(password, true, http.StatusUnauthorized)
 	call(http.MethodPost, "/portal/api/account/session",
 		fmt.Sprintf(`{"username":%q,"password":%q}`, username, password), true, http.StatusOK)
-	bindOther()
+	if uid, ok, err := db.BoundUserid(ctx, ip, time.Now()); err != nil || !ok || uid != other.Userid {
+		t.Fatal("enabling game credentials replaced the other account's binding")
+	}
 	game(password, false, http.StatusUnauthorized)
 	game(password, true, http.StatusOK)
+	requestIP = "203.0.113.27"
+	game(password, true, http.StatusOK)
+	requestIP = ip
 	game(changed, true, http.StatusUnauthorized)
 	if uid, ok, err := db.BoundUserid(ctx, ip, time.Now()); err != nil || !ok || uid != other.Userid {
 		t.Fatal("native game login changed the Portal binding")

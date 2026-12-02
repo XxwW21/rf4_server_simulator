@@ -7,6 +7,7 @@
 #main_menu>a[aria-current="page"]{color:#fff8ea;border-bottom-color:#a5c84b}
 
 #local-auth-message{line-height:1.6;margin:12px 0;min-height:22px}#local-auth .local-actions{margin-top:12px}
+#local-credentials{border:0;margin:0;padding:0}
 
 /* 使用文字和 CSS 绘制标记，发布包不包含第三方图片。 */
 .small_logo{background:none!important;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-family:system-ui,sans-serif}

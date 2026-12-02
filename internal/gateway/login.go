@@ -107,11 +107,16 @@ func (s *LoginServer) loginLimited(host string) bool {
 
 // NewLoginServer 构建登录服务（含观测指标注册）。
 func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metrics.Server) (*LoginServer, error) {
-	s := &LoginServer{cfg: cfg, store: store, log: log, ipUID: newIPUIDTable(cfg), requireAccount: cfg.RequireAccount, loginHits: map[string]ipWindow{}}
+	s := &LoginServer{cfg: cfg, store: store, log: log, requireAccount: cfg.RequireAccount, loginHits: map[string]ipWindow{}}
 	if cfg.NativeGameLogin && !cfg.RequireAccount {
 		return nil, errors.New("native_game_login 需要 require_account")
 	}
-	if cfg.RequireAccount {
+	var deviceIdentity func(string) int64
+	if !cfg.NativeGameLogin {
+		s.ipUID = newIPUIDTable(cfg)
+		deviceIdentity = s.useridForRemote
+	}
+	if cfg.RequireAccount && !cfg.NativeGameLogin {
 		if storage, ok := store.(*SQLiteStore); ok {
 			s.boundUID = storage.DB.BoundUserid
 		} else {
@@ -128,7 +133,7 @@ func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metr
 	// 登录服务本来就接受任意路径，因此直接使用 HandlerFunc，保留 RequestURI。
 	s.handler = http.HandlerFunc(s.handleLogin)
 	if storage, ok := store.(*SQLiteStore); ok {
-		accountPortal := portal.New(storage.DB, s.useridForRemote)
+		accountPortal := portal.New(storage.DB, deviceIdentity)
 		if cfg.NativeGameLogin {
 			s.nativeAccount = accountPortal
 		}

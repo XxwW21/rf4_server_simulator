@@ -38,8 +38,8 @@ gateway:
 
   # 运行参数默认值，钓鱼限制可通过管理后台覆盖。
   token_ttl_days: 365                 # 登录 token 有效期（天）。
-  require_account: false              # 公网账号模式：true 时非本机来源须先在管理后台开号、并经 Portal/登陆器认证绑定 IP 后才签发 token；本机回环始终放行。
-  native_game_login: false            # HTTPS 游戏内账号认证，开启时须设置 require_account: true。
+  require_account: false              # 公网账号模式。与 native_game_login 同时开启时，所有玩家都须使用账号凭据。
+  native_game_login: false            # HTTPS 游戏内账号认证，开启后个人中心也使用账号登录，无需 IP 绑定。
   userid_start: 1000001               # 登录服务分配的第一个 user ID。
   userid_map_file: ""                 # 局域网 IP→userid 映射表路径；留空则用工作目录下的 gateway_ip_uids.json。
   bite_probability: 1.0               # 每次抛竿出鱼的概率；1.0 表示每次都有鱼。

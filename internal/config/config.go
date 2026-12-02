@@ -64,8 +64,8 @@ type Gateway struct {
 	ObsAddr string `yaml:"obs_addr"` // 观测端口 /healthz /readyz /metrics /debug/pprof
 
 	TokenTTL          int      `yaml:"token_ttl_days"`         // 登录 token 有效期（天）
-	RequireAccount    bool     `yaml:"require_account"`        // 公网账号模式：非本机来源须先经 Portal 账号认证绑定 IP（默认关，局域网行为不变）
-	NativeGameLogin   bool     `yaml:"native_game_login"`      // HTTPS 游戏登录页提交账号凭据，须开启 require_account。
+	RequireAccount    bool     `yaml:"require_account"`        // 公网账号模式，默认关闭。
+	NativeGameLogin   bool     `yaml:"native_game_login"`      // 游戏与个人中心使用 HTTPS 账号凭据，须开启 require_account。
 	TLSExtraSANs      []string `yaml:"tls_extra_sans"`         // 自签证书的额外 SAN（公网部署时填 api.rf4game.com 与自有域名）
 	UseridStart       int64    `yaml:"userid_start"`           // 自增 userid 起点
 	UseridMapFile     string   `yaml:"userid_map_file"`        // 局域网 IP→userid 映射表路径；空则用工作目录下的 gateway_ip_uids.json

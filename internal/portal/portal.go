@@ -1,4 +1,4 @@
-// Package portal serves the player page using the gateway's existing device identity.
+// Package portal serves the player page for authenticated accounts and local devices.
 package portal
 
 import (
@@ -73,9 +73,10 @@ var dummyPasswordHash = func() string {
 	return string(h)
 }()
 
-// New uses the same source-address identity as game login; callers cannot choose a UID.
+// New creates the player portal. A nil resolve enables HTTPS account-only login.
 func New(db *store.DB, resolve func(string) int64) *Server {
 	s := &Server{db: db, resolve: resolve, sessions: map[string]session{}, failures: map[string]loginFailures{}, sprays: map[string]ipSprayWindow{}, mux: http.NewServeMux()}
+	s.mux.HandleFunc("GET /portal/api/session", s.sessionMode)
 	s.mux.HandleFunc("POST /portal/api/session", s.login)
 	s.mux.HandleFunc("DELETE /portal/api/session", s.logout)
 	s.mux.HandleFunc("POST /portal/api/account/session", s.accountLogin)
@@ -92,6 +93,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "same-origin")
+	if s.resolve == nil && r.TLS == nil {
+		fail(w, http.StatusForbidden, "请使用 HTTPS 访问个人中心")
+		return
+	}
 	if origin := r.Header.Get("Origin"); origin != "" {
 		u, err := url.Parse(origin)
 		if err != nil || u.Host != r.Host || (u.Scheme != "https" && u.Scheme != "http") {
@@ -119,7 +124,15 @@ func fail(w http.ResponseWriter, code int, message string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 }
 
+func (s *Server) sessionMode(w http.ResponseWriter, _ *http.Request) {
+	write(w, map[string]bool{"accountRequired": s.resolve == nil})
+}
+
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	if s.resolve == nil {
+		fail(w, http.StatusUnauthorized, "请使用账号密码登录个人中心")
+		return
+	}
 	uid := s.resolve(r.RemoteAddr)
 	if _, err := s.db.GetProfile(r.Context(), uid); err != nil {
 		fail(w, 404, "请先从当前设备进入游戏，创建角色后再打开个人中心")
@@ -148,10 +161,8 @@ func (s *Server) issueSession(uid int64, host string) (string, *portalError) {
 			delete(s.sessions, key)
 			continue
 		}
-		// 同一账号在同一出口 IP 上只保留一个 Portal 会话。登录器启动、
-		// 重试时会重复调用账号登录；若每次都新增 token，
-		// 长时间运行后会堆满内存会话表并让所有登录返回 503。
-		if value.uid == uid && value.host == host {
+		// 设备模式复用同一账号和来源的会话。账号模式为每次登录签发独立令牌。
+		if host != "" && value.uid == uid && value.host == host {
 			value.expires = now.Add(time.Hour)
 			s.sessions[key] = value
 			return key, nil
@@ -183,8 +194,7 @@ type portalError struct {
 
 func (e *portalError) Error() string { return e.message }
 
-// accountLogin 账号密码登录（公网账号模式）：校验成功即把来源 IP 绑定到账号，
-// 网关登录闸门据此放行。错误响应统一 401，不区分「用户不存在/密码错误/账号禁用」。
+// accountLogin 校验账号密码并准备游戏内凭据。旧模式还会写入来源 IP 绑定。
 func (s *Server) accountLogin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Username string `json:"username"`
@@ -208,11 +218,15 @@ func (s *Server) accountLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := s.db.BindAccountIP(r.Context(), acc.ID, remoteHost(r), accountBindingTTL); err != nil {
-		fail(w, 500, "登录服务暂不可用，请重试")
-		return
+	host := ""
+	if s.resolve != nil {
+		host = remoteHost(r)
+		if err := s.db.BindAccountIP(r.Context(), acc.ID, host, accountBindingTTL); err != nil {
+			fail(w, 500, "登录服务暂不可用，请重试")
+			return
+		}
 	}
-	token, serr := s.issueSession(acc.Userid, remoteHost(r))
+	token, serr := s.issueSession(acc.Userid, host)
 	if serr != nil {
 		fail(w, serr.code, serr.Error())
 		return
@@ -313,8 +327,8 @@ func (s *Server) identity(w http.ResponseWriter, r *http.Request) (int64, bool) 
 		ok = false
 	}
 	s.mu.Unlock()
-	if !ok || value.host != remoteHost(r) {
-		fail(w, 401, "请重新进入当前设备的个人中心")
+	if !ok || (value.host != "" && value.host != remoteHost(r)) {
+		fail(w, 401, "请重新登录个人中心")
 		return 0, false
 	}
 	return value.uid, true

@@ -48,7 +48,7 @@ func parseCAPool(pemBytes []byte, name string) (*x509.CertPool, error) {
 	return pool, nil
 }
 
-// PostAccountSession 调 Portal 账号登录接口；成功即把本机出口 IP 绑定到账号。
+// PostAccountSession 调 Portal 账号登录接口以启用游戏内凭据。
 // server 为 "域名" 或 "域名:端口"。
 func PostAccountSession(ctx context.Context, server, username, password string, pool *x509.CertPool) (string, int64, error) {
 	host := server

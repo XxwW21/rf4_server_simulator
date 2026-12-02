@@ -3,6 +3,7 @@ package portal
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -173,6 +174,80 @@ func TestAccountSessionSuccess(t *testing.T) {
 	if !strings.Contains(pw.Body.String(), `"userId":`) {
 		t.Fatalf("profile 响应异常: %s", pw.Body)
 	}
+}
+
+func TestAccountOnlyPortalIgnoresDeviceAddress(t *testing.T) {
+	_, db := openAccountPortal(t)
+	s := New(db, nil)
+	account := mustAccount(t, db, "alice", "fixture-alice")
+	other := mustAccount(t, db, "bob", "fixture-bob")
+	const sharedIP = "192.0.2.9"
+	const newIP = "192.0.2.11"
+
+	call := func(method, url, ip, token string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, url, nil)
+		r.RemoteAddr = ip + ":5000"
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w
+	}
+	const sessionURL = "https://game.test/portal/api/session"
+	const profileURL = "https://game.test/portal/api/profile"
+	if w := call(http.MethodGet, sessionURL, sharedIP, ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"accountRequired":true`) {
+		t.Fatalf("unexpected login mode: %d %s", w.Code, w.Body)
+	}
+	if w := call(http.MethodPost, sessionURL, sharedIP, ""); w.Code != http.StatusUnauthorized {
+		t.Fatalf("account mode allowed device login: %d", w.Code)
+	}
+	if w := call(http.MethodGet, "http://game.test/portal/api/session", sharedIP, ""); w.Code != http.StatusForbidden {
+		t.Fatalf("account mode allowed plaintext portal access: %d", w.Code)
+	}
+
+	signIn := func(body string, uid int64) string {
+		t.Helper()
+		w := postAccountSession(t, s, body, sharedIP+":5000")
+		var reply struct {
+			UID   int64  `json:"uid"`
+			Token string `json:"token"`
+		}
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.UID != uid || reply.Token == "" {
+			t.Fatalf("sign in for uid=%d failed: HTTP %d", uid, w.Code)
+		}
+		return reply.Token
+	}
+	const alice = `{"username":"alice","password":"fixture-alice"}`
+	aliceToken := signIn(alice, account.Userid)
+	bobToken := signIn(`{"username":"bob","password":"fixture-bob"}`, other.Userid)
+	aliceSecondToken := signIn(alice, account.Userid)
+	if aliceToken == aliceSecondToken || aliceToken == bobToken {
+		t.Fatal("independent account logins shared a session")
+	}
+	if _, ok, err := db.BoundUserid(t.Context(), sharedIP, time.Now()); err != nil || ok {
+		t.Fatalf("account-only login created an IP binding: ok=%v err=%v", ok, err)
+	}
+	checkProfile := func(token string, uid int64) {
+		t.Helper()
+		w := call(http.MethodGet, profileURL, newIP, token)
+		var reply struct {
+			UID int64 `json:"userId"`
+		}
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.UID != uid {
+			t.Fatalf("profile on changed IP: status=%d uid=%d, want uid=%d", w.Code, reply.UID, uid)
+		}
+	}
+	checkProfile(aliceToken, account.Userid)
+	checkProfile(bobToken, other.Userid)
+	if w := call(http.MethodDelete, sessionURL, newIP, aliceToken); w.Code != http.StatusOK {
+		t.Fatalf("logout on changed IP failed: %d", w.Code)
+	}
+	if w := call(http.MethodGet, profileURL, sharedIP, aliceToken); w.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked session accepted: %d", w.Code)
+	}
+	checkProfile(aliceSecondToken, account.Userid)
 }
 
 func TestAccountSessionBadCredentials(t *testing.T) {

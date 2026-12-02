@@ -2,6 +2,7 @@
 (()=>{
 let token='',profile=null,busy=false,epoch=0;
 const $=id=>document.getElementById(id), auth=$('local-auth');
+const loginForm=$('local-login'), credentials=$('local-credentials'), loginSubmit=loginForm.querySelector('[type=submit]');
 const orders=new Map(); // Unconfirmed orders belong to the character, not the short-lived token.
 const money=n=>Number.isSafeInteger(n)?(n/100).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2}):'未知';
 function pendingOrder(){
@@ -55,12 +56,44 @@ async function buy(planID,state){
     try{state=await api('/api/membership');}catch{}
   }finally{if(own===epoch){busy=false;$('local-refresh').disabled=false;plans(state);}}
 }
-function requestLogin(){if(token)return;$('local-auth-message').textContent='请进入当前设备角色的个人中心。';$('local-member-message').textContent='请先登录：登录后会显示会员套餐。';if(!auth.open)auth.showModal();}
+async function requestLogin(){
+  if(token||auth.open)return;
+  loginSubmit.disabled=true;
+  credentials.hidden=credentials.disabled=true;
+  $('local-auth-message').textContent='';
+  auth.showModal();
+  try{
+    const mode=await api('/api/session');
+    credentials.hidden=credentials.disabled=!mode.accountRequired;
+    $('local-auth-message').textContent=mode.accountRequired?'':'将进入当前设备对应的角色。';
+    loginSubmit.disabled=false;
+    if(mode.accountRequired&&auth.open)loginForm.elements.username.focus();
+  }catch(e){$('local-auth-message').textContent=e.message;}
+}
 $('local-member-login').onclick=requestLogin;
 document.querySelector('#main_menu a[href="#local-member"]').addEventListener('click',e=>{if(!token){e.preventDefault();requestLogin();}});
-$('local-login').onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector('[type=submit]');if(button.disabled)return;button.disabled=true;try{if(!token){const d=await api('/api/session','POST',{});token=d.token;epoch++;}await refresh();if(token){auth.close();$('local-message').textContent='已进入当前设备角色。';}}catch(e){$('local-auth-message').textContent=e.message;if(token&&!profile)clearSession(e.message);}finally{button.disabled=false;}};
+loginForm.onsubmit=async e=>{
+  e.preventDefault();
+  if(loginSubmit.disabled)return;
+  loginSubmit.disabled=true;
+  try{
+    if(!token){
+      const data=credentials.disabled
+        ? await api('/api/session','POST',{})
+        : await api('/api/account/session','POST',{username:loginForm.elements.username.value.trim(),password:loginForm.elements.password.value});
+      token=data.token;
+      epoch++;
+    }
+    await refresh();
+    if(token){auth.close();$('local-message').textContent='已进入个人中心。';}
+  }catch(e){
+    $('local-auth-message').textContent=e.message;
+    if(token&&!profile)clearSession(e.message);
+  }finally{loginSubmit.disabled=false;}
+};
 $('login_button').onclick=async()=>{if(!token){requestLogin();return;}const own=epoch;try{await api('/api/session','DELETE');if(own===epoch)clearSession('已退出个人中心。');}catch(e){if(own===epoch)$('local-message').textContent=e.message;}};
 $('local-auth-close').onclick=()=>auth.close();$('local-refresh').onclick=()=>refresh().catch(e=>$('local-message').textContent=e.message);
+auth.addEventListener('close',()=>{loginForm.elements.password.value='';});
 $('close-banner').onclick=()=>document.getElementById('head_banner').hidden=true;
 render(null);
 })();
