@@ -195,10 +195,15 @@ func observeDiagnosticRequests(next http.Handler, logger *log.Logger) http.Handl
 		} else if r.ContentLength == 0 {
 			kind = "none"
 		}
+		query := diagnosticKeys(r.URL.Query())
+		headers := diagnosticKeys(r.Header)
+		authScheme := diagnosticAuthScheme(r.Header.Get("Authorization"))
+		cookie := len(r.Header.Values("Cookie")) > 0
 		response := &diagnosticResponse{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(response, r)
-		logger.Printf("HTTP method=%s route=%s type=%s length=%d fields=%v status=%d",
-			diagnosticMethod(r.Method), diagnosticRoute(r.URL), kind, r.ContentLength, fields, response.status)
+		logger.Printf("HTTP method=%s route=%s type=%s length=%d fields=%v query=%v headers=%v authorization=%s cookie=%t status=%d",
+			diagnosticMethod(r.Method), diagnosticRoute(r.URL), kind, r.ContentLength, fields,
+			query, headers, authScheme, cookie, response.status)
 	})
 }
 
@@ -245,31 +250,41 @@ func diagnosticRoute(u *url.URL) string {
 
 var diagnosticFieldName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,29}$`)
 
+func diagnosticKeys[M ~map[string]V, V any](fields M) []string {
+	keys := make([]string, 0, len(fields))
+	for key := range fields {
+		if diagnosticFieldName.MatchString(key) {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func diagnosticAuthScheme(header string) string {
+	parts := strings.Fields(header)
+	if len(parts) == 0 {
+		return "none"
+	}
+	switch scheme := strings.ToLower(parts[0]); scheme {
+	case "basic", "bearer", "digest", "negotiate", "ntlm":
+		return scheme
+	default:
+		return "other"
+	}
+}
+
 func diagnosticFields(mediaType string, body []byte) []string {
-	var keys []string
 	if mediaType == "application/json" {
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(body, &fields) != nil {
 			return nil
 		}
-		for field := range fields {
-			keys = append(keys, field)
-		}
-	} else {
-		fields, err := url.ParseQuery(string(body))
-		if err != nil {
-			return nil
-		}
-		for field := range fields {
-			keys = append(keys, field)
-		}
+		return diagnosticKeys(fields)
 	}
-	visible := keys[:0]
-	for _, key := range keys {
-		if diagnosticFieldName.MatchString(key) {
-			visible = append(visible, key)
-		}
+	fields, err := url.ParseQuery(string(body))
+	if err != nil {
+		return nil
 	}
-	sort.Strings(visible)
-	return visible
+	return diagnosticKeys(fields)
 }
