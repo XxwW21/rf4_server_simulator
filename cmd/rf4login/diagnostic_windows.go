@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -88,7 +89,11 @@ func runDiagnostic() error {
 		return err
 	}
 	defer os.RemoveAll(temporary)
-	db, err := store.Open(filepath.Join(temporary, "probe.db"))
+	staticPath := filepath.Join(dir, "rf4-probe-assets", "static.sqlite3")
+	if info, err := os.Stat(staticPath); err != nil || !info.Mode().IsRegular() {
+		return errors.New("缺少 rf4-probe-assets\\static.sqlite3，请完整解压游戏内登录测试包")
+	}
+	db, err := store.OpenWithStatic(filepath.Join(temporary, "probe.db"), staticPath)
 	if err != nil {
 		return err
 	}
@@ -100,31 +105,16 @@ func runDiagnostic() error {
 	if err != nil {
 		return err
 	}
-	if _, err := db.CreateAccount(context.Background(), diagnosticFixtureUser, string(hash)); err != nil {
-		return err
-	}
-	realtime, err := net.Listen("tcp", "127.0.0.1:0")
+	account, err := db.CreateAccount(context.Background(), diagnosticFixtureUser, string(hash))
 	if err != nil {
 		return err
 	}
-	defer realtime.Close()
-	go func() {
-		for {
-			conn, err := realtime.Accept()
-			if err != nil {
-				return
-			}
-			report.Print("realtime=client_connected (仅观察 TCP，不读取游戏数据)")
-			_ = conn.Close()
-		}
-	}()
 	cfg := config.Gateway{
 		LoginDomain: loginDomains[0], RequireAccount: true,
 		CertFile:      filepath.Join(temporary, "gateway.crt"),
 		KeyFile:       filepath.Join(temporary, "gateway.key"),
 		UseridMapFile: filepath.Join(temporary, "ip-uids.json"),
 		AdvertiseHost: "127.0.0.1",
-		AdvertisePort: realtime.Addr().(*net.TCPAddr).Port,
 		Region:        "CN",
 		ServerName:    "RF4 Login Probe",
 		TokenTTL:      1,
@@ -137,7 +127,21 @@ func runDiagnostic() error {
 		return err
 	}
 	logger := logging.Discard()
-	login, err := gateway.NewLoginServer(cfg, gateway.NewSQLiteStore(db, logger), logger, nil)
+	storage := gateway.NewSQLiteStore(db, logger)
+	realtime, stopRealtime, err := startDiagnosticGame(db, storage, cfg, account.Userid, report)
+	if err != nil {
+		return err
+	}
+	defer stopRealtime()
+	_, port, err := net.SplitHostPort(realtime)
+	if err != nil {
+		return err
+	}
+	cfg.AdvertisePort, err = strconv.Atoi(port)
+	if err != nil {
+		return err
+	}
+	login, err := gateway.NewLoginServer(cfg, storage, logger, nil)
 	if err != nil {
 		return err
 	}
@@ -200,8 +204,8 @@ func runDiagnostic() error {
 	if err := applyHostsBlock(hostsPath, renderHostsBlock(proxyLoopbackIP, loginDomains)); err != nil {
 		return err
 	}
-	report.Print("测试网关已就绪。测试账号未预绑定，游戏内登录将执行账号校验。")
-	fmt.Println("测试网关已就绪。请在游戏内用测试数据尝试登录。详情见 rf4-login-probe.log。")
+	report.Print("隔离游戏服和测试网关已就绪。测试账号未预绑定，游戏内登录将执行账号校验。")
+	fmt.Println("隔离游戏服已就绪。请在游戏内使用测试账号登录。详情见 rf4-login-probe.log。")
 	cmd := exec.CommandContext(ctx, gamePath, "-region", "CN")
 	cmd.Dir = dir
 	return cmd.Run()
