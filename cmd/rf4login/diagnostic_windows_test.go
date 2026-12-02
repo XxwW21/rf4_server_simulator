@@ -24,7 +24,7 @@ func TestDiagnosticGameLoginRequiresSuccessfulPortalCheck(t *testing.T) {
 				body["username"] != diagnosticFixtureUser || r.RemoteAddr != "203.0.113.20:5000" {
 				t.Fatal("game credentials were not presented to Portal")
 			}
-			if body["password"] != diagnosticFixturePassword {
+			if body["password"] != diagnosticFixtureGameCredential() {
 				w.WriteHeader(http.StatusUnauthorized)
 			}
 			return
@@ -37,7 +37,8 @@ func TestDiagnosticGameLoginRequiresSuccessfulPortalCheck(t *testing.T) {
 	for _, tc := range []struct {
 		password string
 		status   int
-	}{{"fixture-wrong", 401}, {diagnosticFixturePassword, 200}, {"fixture-wrong", 401}} {
+	}{{strings.Repeat("0", 40), 401}, {diagnosticFixtureGameCredential(), 200},
+		{strings.Repeat("0", 40), 401}, {diagnosticFixturePassword, 401}} {
 		query := url.Values{"login": {diagnosticFixtureUser}, "password": {tc.password}, "region": {"CN"}}
 		req := httptest.NewRequest(http.MethodGet, "/login.php?"+query.Encode(), nil)
 		req.RemoteAddr = "203.0.113.20:5000"

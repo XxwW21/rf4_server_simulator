@@ -96,7 +96,7 @@ func runDiagnostic() error {
 	if err := db.Migrate(); err != nil {
 		return err
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(diagnosticFixturePassword), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(diagnosticFixtureGameCredential()), bcrypt.DefaultCost)
 	if err != nil {
 		return err
 	}
@@ -212,6 +212,11 @@ const (
 	diagnosticFixturePassword = "RF4Probe-Example-72"
 )
 
+func diagnosticFixtureGameCredential() string {
+	sum := sha1.Sum([]byte(diagnosticFixturePassword))
+	return hex.EncodeToString(sum[:])
+}
+
 // Adapt only the diagnostic game login. Require Portal verification every time,
 // including after a prior success has established a binding.
 func adaptDiagnosticLogin(next http.Handler, logger *log.Logger) http.Handler {
@@ -228,6 +233,12 @@ func adaptDiagnosticLogin(next http.Handler, logger *log.Logger) http.Handler {
 			return
 		}
 		logger.Printf("game_auth=password_format %s", diagnosticPasswordFormat(password))
+		digest, err := hex.DecodeString(password)
+		if err != nil || len(digest) != sha1.Size {
+			http.Error(w, "account authentication failed", http.StatusUnauthorized)
+			return
+		}
+		password = hex.EncodeToString(digest)
 		body, err := json.Marshal(map[string]string{"username": user, "password": password})
 		if err != nil {
 			http.Error(w, "authentication unavailable", http.StatusInternalServerError)
