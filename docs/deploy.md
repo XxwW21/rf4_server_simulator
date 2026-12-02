@@ -178,7 +178,7 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 - 云服务器安全组只开放 `443/TCP`（登录 + Portal API）和 `9341/TCP`（realtime）。
 - `game.tunnel.addr`（9401）、观测端口（9501/9502）、管理后台（9500 或 8080）一律绑 `127.0.0.1`；管理后台经 SSH 隧道访问：`ssh -L 9500:127.0.0.1:9500 <vps>`。
 - `config.yaml` 中设置 `gateway.require_account: true`，并替换 `admin.jwt_secret`、`admin.password`、隧道 PSK 等全部默认凭据。
-- 开启 `require_account` 后，启用游戏内登录需另设 `gateway.native_game_login: true`。带游戏账号凭据的 HTTPS 登录按当前请求认证，其他旧登录请求仍由 `account_binding` 表处理。realtime 层只认 `gw_token` 签发记录。
+- 开启 `require_account` 后，启用游戏内登录需另设 `gateway.native_game_login: true`。启用后，网关只为当前 HTTPS 请求验证通过的游戏账号签发令牌。旧启动器按 `account_binding` 绑定来源 IP 的登录方式使用 `native_game_login: false`。两种模式均可访问 Portal，realtime 层只认 `gw_token` 签发记录。
 - 游戏发送的摘要具有凭据效力。游戏内账号入口仅接受 HTTPS。如果另有反代或访问日志，关闭该登录入口的查询串记录。
 
 ### 域名与证书

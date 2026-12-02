@@ -91,6 +91,7 @@ func TestNativeGameLoginUsesVerifiedAccountInsteadOfIPBinding(t *testing.T) {
 	}
 	bindOther()
 	server, storage := newLoginGateTestServerWithNative(t, db, true, true)
+	requestIP := ip
 	var logs bytes.Buffer
 	server.log = slog.New(slog.NewTextHandler(&logs, nil))
 	call := func(method, path, body string, secure bool, status int) *httptest.ResponseRecorder {
@@ -100,7 +101,7 @@ func TestNativeGameLoginUsesVerifiedAccountInsteadOfIPBinding(t *testing.T) {
 			scheme = "http"
 		}
 		request := httptest.NewRequest(method, scheme+"://api.rf4game.ru"+path, strings.NewReader(body))
-		request.RemoteAddr = ip + ":5555"
+		request.RemoteAddr = requestIP + ":5555"
 		result := httptest.NewRecorder()
 		server.handler.ServeHTTP(result, request)
 		if result.Code != status {
@@ -128,13 +129,28 @@ func TestNativeGameLoginUsesVerifiedAccountInsteadOfIPBinding(t *testing.T) {
 		if xml.Unmarshal(reply.Body.Bytes(), &gameReply) != nil || gameReply.UID != account.Userid || gameReply.Token == "" {
 			t.Fatal("game response does not identify the validated account")
 		}
-		if _, found, err := storage.LookupToken(ctx, gameReply.Token); err != nil || !found {
-			t.Fatal("issued game token was not registered")
+		if info, found, err := storage.LookupToken(ctx, gameReply.Token); err != nil || !found || info.Userid != account.Userid {
+			t.Fatal("issued game token does not belong to the verified account")
 		}
 		if strings.Contains(logs.String(), credential) || strings.Contains(logs.String(), gameReply.Token) {
 			t.Fatal("login logs contain credentials")
 		}
 	}
+	// Use a separate bound IP for the rejection cases to keep the login rate limit active.
+	const rejectionIP = "203.0.113.26"
+	if err := db.BindAccountIP(ctx, other.ID, rejectionIP, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	requestIP = rejectionIP
+	before := tokenCount(t, db)
+	call(http.MethodGet, "/login.php", "", true, http.StatusUnauthorized)
+	call(http.MethodGet, "/lv54/https://api.rf4game.ru/login.php?login=legacy_fixture", "", true, http.StatusUnauthorized)
+	call(http.MethodGet, "/other.php?login=legacy_fixture", "", true, http.StatusUnauthorized)
+	call(http.MethodPost, "/login.php", "", false, http.StatusUnauthorized)
+	if tokenCount(t, db) != before {
+		t.Fatal("native mode issued a token through the other account's IP binding")
+	}
+	requestIP = ip
 	game(password, true, http.StatusUnauthorized)
 	call(http.MethodPost, "/portal/api/account/session",
 		fmt.Sprintf(`{"username":%q,"password":%q}`, username, password), true, http.StatusOK)
