@@ -4,15 +4,16 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/lxn/walk"
+	"golang.org/x/sys/windows"
 )
 
 // exe 旁的文件
@@ -55,6 +56,24 @@ func main() {
 	proxyKeyPath = filepath.Join(exeDir, "proxy.key")
 	logPath = filepath.Join(exeDir, "rf4login.log")
 	logFilef("启动，exe=%s", exe)
+
+	// hosts 是整台机器共享的，避免多个登录器同时覆盖或清理同一个块。
+	mutexName, err := windows.UTF16PtrFromString(`Global\RF4LoginHostsSession`)
+	if err != nil {
+		fatal("创建登录器会话锁失败", err)
+	}
+	instance, err := windows.CreateMutex(nil, false, mutexName)
+	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		_ = windows.CloseHandle(instance)
+		fatal("登录器已在运行", err)
+	}
+	if err != nil {
+		fatal("创建登录器会话锁失败", err)
+	}
+	defer windows.CloseHandle(instance)
+	if err := applyHostsBlock(hostsPath, ""); err != nil {
+		fatal("清理上次的游戏域名映射失败", err)
+	}
 
 	protector := dpapiProtector{}
 	cfg, err := LoadConfig(cfgPath, protector)
@@ -107,9 +126,13 @@ func main() {
 		fatal("创建日志框失败", err)
 	}
 	logView.SetReadOnly(true)
+	lifetime, cancelLauncher := context.WithCancel(context.Background())
 	// 界面日志同时写文件，便于事后排查。
 	logf := func(format string, args ...any) {
 		logFilef(format, args...)
+		if lifetime.Err() != nil {
+			return
+		}
 		mw.Synchronize(func() {
 			logView.AppendText(fmt.Sprintf(format+"\r\n", args...))
 		})
@@ -134,17 +157,8 @@ func main() {
 		return cfg.Save(cfgPath, protector)
 	}
 
-	var running atomic.Bool // 启动流程重入保护
-	startGame := func() {
-		if !running.CompareAndSwap(false, true) {
-			return
-		}
-		defer running.Store(false)
-
-		if err := saveCfg(); err != nil {
-			logf("保存配置失败: %v", err)
-			return
-		}
+	var gameSessionDone chan struct{}
+	runGame := func(cfg Config) {
 		password, err := cfg.Password(protector)
 		if err != nil || password == "" {
 			logf("请先填写并保存密码")
@@ -166,22 +180,14 @@ func main() {
 			logf("%v（ca.crt 应与登陆器放在同一目录）", err)
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
+		ctx, cancel := context.WithTimeout(lifetime, 30*time.Second)
 		_, uid, err := PostAccountSession(ctx, cfg.Server, cfg.Username, password, pool)
+		cancel()
 		if err != nil {
 			logf("登录失败: %v", err)
 			return
 		}
 		logf("认证成功（uid=%d）", uid)
-
-		// hosts 指向本地反代：游戏客户端的 SNI 只到本机为止，云端按 SNI 的
-		// 备案过滤无从命中（实测京东云对未备案域名直接 RST）。
-		if err := applyHostsBlock(hostsPath, renderHostsBlock("127.0.0.1", loginDomains)); err != nil {
-			logf("%v", err)
-			return
-		}
-		logf("hosts 已指向本地反代 127.0.0.1")
 
 		proxyCert, err := ensureProxyCert(proxyCertPath, proxyKeyPath)
 		if err != nil {
@@ -190,14 +196,37 @@ func main() {
 		}
 		// 装进系统信任区的是本地反代证书而非服务器 CA：游戏客户端只和本地
 		// 反代说话；服务器 CA 私钥不出服务器。
-		if err := ensureCAInstalled(proxyCertPath); err != nil {
+		certCtx, cancelCert := context.WithTimeout(lifetime, 15*time.Second)
+		err = ensureCAInstalled(certCtx, proxyCertPath)
+		cancelCert()
+		if err != nil {
 			logf("%v", err)
 			return
 		}
 		logf("本地反代证书就绪")
 
-		if err := startProxy(proxyListenAddr, upstreamServer+":443", proxyCert, pool, logf); err != nil {
+		if lifetime.Err() != nil {
+			return
+		}
+		proxyCtx, stopProxy := context.WithCancel(context.Background())
+		defer stopProxy()
+		listener, err := startProxy(proxyCtx, proxyListenAddr, upstreamServer+":443", proxyCert, pool, logf)
+		if err != nil {
 			logf("%v", err)
+			return
+		}
+		defer listener.Close()
+		defer func() {
+			if err := applyHostsBlock(hostsPath, ""); err != nil {
+				logf("清理游戏域名映射失败: %v", err)
+			}
+		}()
+		if err := applyHostsBlock(hostsPath, renderHostsBlock(proxyLoopbackIP, loginDomains)); err != nil {
+			logf("%v", err)
+			return
+		}
+		logf("hosts 已临时映射游戏登录域名到 %s", proxyLoopbackIP)
+		if lifetime.Err() != nil {
 			return
 		}
 
@@ -208,6 +237,37 @@ func main() {
 			return
 		}
 		logf("游戏已启动")
+		exited := make(chan error, 1)
+		go func() { exited <- cmd.Wait() }()
+		select {
+		case err := <-exited:
+			if err != nil {
+				logf("游戏已退出: %v", err)
+			} else {
+				logf("游戏已退出")
+			}
+		case <-lifetime.Done():
+		}
+	}
+
+	startGame := func() {
+		if gameSessionDone != nil {
+			select {
+			case <-gameSessionDone:
+			default:
+				return
+			}
+		}
+		if err := saveCfg(); err != nil {
+			logf("保存配置失败: %v", err)
+			return
+		}
+		done := make(chan struct{})
+		gameSessionDone = done
+		go func(snapshot Config) {
+			defer close(done)
+			runGame(snapshot)
+		}(*cfg)
 	}
 
 	saveBtn.Clicked().Attach(func() {
@@ -217,7 +277,7 @@ func main() {
 		}
 		logf("配置已保存")
 	})
-	startBtn.Clicked().Attach(func() { go startGame() })
+	startBtn.Clicked().Attach(startGame)
 
 	// 自动启动必须挂在 Starting 事件上：消息循环跑起来之后 Synchronize 才不会阻塞，
 	// 否则窗口还没显示就死锁，表现为"双击没反应"。
@@ -225,7 +285,7 @@ func main() {
 	mw.Starting().Attach(func() {
 		logFilef("窗口已显示，消息循环启动")
 		if autoStart {
-			go startGame()
+			startGame()
 		} else {
 			go logf("首次使用：填写账号、密码和游戏路径，点「保存配置」")
 		}
@@ -234,4 +294,8 @@ func main() {
 	// 否则窗口以隐藏状态进消息循环，表现为"双击没反应"。
 	mw.Show()
 	mw.Run()
+	cancelLauncher()
+	if gameSessionDone != nil {
+		<-gameSessionDone
+	}
 }

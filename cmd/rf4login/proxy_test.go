@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -116,14 +117,28 @@ func TestProxyEndToEnd(t *testing.T) {
 	}()
 
 	proxyCert, proxyPool := testSelfSignedCert(t, nil)
-	proxyLn, err := net.Listen("tcp", "127.0.0.1:0")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	proxyLn, err := startProxy(ctx, net.JoinHostPort(proxyLoopbackIP, "0"), upstreamLn.Addr().String(), proxyCert, upstreamPool, func(string, ...any) {})
 	if err != nil {
-		t.Fatal(err)
-	}
-	proxyAddr := proxyLn.Addr().String()
-	proxyLn.Close()
-	if err := startProxy(proxyAddr, upstreamLn.Addr().String(), proxyCert, upstreamPool, func(string, ...any) {}); err != nil {
 		t.Fatalf("startProxy: %v", err)
+	}
+	defer proxyLn.Close()
+	proxyAddr := proxyLn.Addr().String()
+	for _, serverName := range []string{"example.test", ""} {
+		rejected, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", proxyAddr, &tls.Config{
+			RootCAs:    proxyPool,
+			ServerName: serverName,
+		})
+		if err == nil {
+			rejected.Close()
+			t.Fatalf("接受了非游戏域名 %q", serverName)
+		}
+	}
+	select {
+	case <-sniCh:
+		t.Fatal("拒绝握手前已连接上游")
+	default:
 	}
 
 	// 客户端：像游戏客户端一样带 SNI 连反代入口。
@@ -156,5 +171,12 @@ func TestProxyEndToEnd(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("上游未收到连接")
+	}
+	cancel()
+	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Read(buf); err != io.EOF {
+		t.Fatalf("取消后现有连接未关闭: %v", err)
 	}
 }

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -36,5 +38,33 @@ func TestUpsertHostsBlock(t *testing.T) {
 	}
 	if !strings.Contains(twice, "127.0.0.1 localhost") {
 		t.Fatalf("他人条目被误删: %q", twice)
+	}
+}
+
+func TestRemoveHostsBlock(t *testing.T) {
+	before := "# 其他程序的备注含 " + hostsBegin + "\r\n127.0.0.1 localhost\r\n"
+	after := "192.0.2.1 unrelated.example\r\n"
+	old := strings.ReplaceAll(renderHostsBlock("127.0.0.1", loginDomains), "\n", "\r\n")
+	mapped := upsertHostsBlock(before+old+after, renderHostsBlock(proxyLoopbackIP, loginDomains))
+	if strings.Contains(mapped, "127.0.0.1 api.rf4game") || !strings.Contains(mapped, "127.0.0.2 api.rf4game.ru\r\n") {
+		t.Fatalf("旧版映射未被替换: %q", mapped)
+	}
+	if got := upsertHostsBlock(mapped, ""); got != before+after {
+		t.Fatalf("移除映射后内容 = %q，预期 %q", got, before+after)
+	}
+}
+
+func TestApplyHostsBlockPreservesConflictingMapping(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hosts")
+	original := "127.182.7.138 unrelated.example API.RF4GAME.COM. # another tool\n"
+	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyHostsBlock(path, renderHostsBlock(proxyLoopbackIP, loginDomains)); err == nil {
+		t.Fatal("允许了同名的外部映射")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != original {
+		t.Fatalf("外部映射被修改: %q, err=%v", got, err)
 	}
 }

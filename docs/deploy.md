@@ -183,7 +183,7 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 ### 域名与证书
 
 - 自有域名 A 记录指向 VPS；`gateway.advertise_host` 填该域名。
-- 大陆云 VPS 注意：服务商在 443 上按 SNI 域名做备案白名单过滤（实测京东云对未备案域名直接 RST；hosts 改指向无效——客户端 SNI 仍是 `api.rf4game.ru`）。因此登陆器内置本地反代：hosts 指向 `127.0.0.1`，登陆器在本机 443 终结客户端 TLS（SNI 不出本机），再以无 SNI 的 IP 直连转发到 VPS。该模式要求 `advertise_host` 填公网 IP 且 IP 加入 `tls_extra_sans`（反代按上游证书的 IP SAN 校验）。
+- 大陆云 VPS 注意：服务商在 443 上按 SNI 域名做备案白名单过滤（实测京东云对未备案域名直接 RST）。登录器只在游戏会话期间通过 hosts 将 `api.rf4game.ru` 和 `api.rf4game.com` 指向 `127.0.0.2`。反代只在 `127.0.0.2:443` 接收这两个 TLS SNI，再以无 SNI 的 IP 直连转发到 VPS。该模式要求 `advertise_host` 填公网 IP 且 IP 加入 `tls_extra_sans`（反代按上游证书的 IP SAN 校验）。
 - 证书沿用单张自签 CA：`gateway.tls_extra_sans` 填 `["api.rf4game.com", "<自有域名>", "<公网IP>"]`（首次启动自动生成证书时生效；已生成的旧证书需删除 `certs/server.crt`/`server.key` 后重建）。朋友侧装进系统信任区的是登陆器本地生成的反代证书（proxy.crt），服务器 CA 私钥不出服务器；`ca.crt` 仅作为文件供登陆器校验上游。
 - CA 私钥只保留在服务器与运维手中。朋友安装根证书存在被该 CA 中间人的理论风险，分发时附带说明；停玩后指导其从「受信任的根证书颁发机构」移除证书并删除 hosts 条目。
 
@@ -192,7 +192,7 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 1. VPS 上按前文完成构建、配置与 `seed`，启动 `gameserver` 与 `gateway`。
 2. 管理后台「账号管理」页创建账号（用户名 + 初始密码，自动建立玩家存档）。
 3. 把 `bin/rf4login.exe`、`bin/rf4login.exe.manifest` 与 `certs/server.crt`（改名 `ca.crt`）打包发给朋友，附上账号密码。
-4. 朋友解压后以管理员身份运行登陆器，填入账号、密码和游戏路径，点「启动游戏」。登陆器自动：认证并绑定当前出口 IP → hosts 指向 127.0.0.1 → 生成并安装本地反代证书 → 启动本地反代 → 拉起游戏。**游玩期间保持登陆器窗口开着**（关闭即断代理）；之后双击即玩，家里宽带换 IP 无需任何手动操作。
+4. 朋友解压后以管理员身份运行登录器，填入账号、密码和游戏路径，点「启动游戏」。登录器自动认证并绑定当前出口 IP、准备本地反代证书、启动反代、临时写入游戏域名映射，再拉起游戏。**游玩期间保持登录器窗口开着**。退出游戏或正常关闭登录器时会撤销映射并停止反代，异常退出留下的受管映射会在下次启动时清理。hosts 映射按域名对本机所有进程生效。若其他工具已经映射同一游戏域名，先停用该工具的域名映射。
 
 ### 边界与限制
 

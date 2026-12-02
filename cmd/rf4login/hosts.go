@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -25,20 +26,30 @@ func renderHostsBlock(ip string, domains []string) string {
 	return b.String()
 }
 
-// upsertHostsBlock 把受管块写进既有 hosts 文本：有旧块整体替换，没有则追加。
+// upsertHostsBlock 替换或移除完整的受管块。空 block 表示移除。
 func upsertHostsBlock(existing, block string) string {
-	start := strings.Index(existing, hostsBegin)
-	end := strings.Index(existing, hostsEnd)
-	if start >= 0 && end > start {
-		end += len(hostsEnd)
-		// 吃掉块尾换行，避免逐次累积空行
-		if end < len(existing) && existing[end] == '\n' {
-			end++
+	newline := "\n"
+	if strings.Contains(existing, "\r\n") {
+		newline = "\r\n"
+		block = strings.ReplaceAll(block, "\n", newline)
+	}
+	start, offset := -1, 0
+	for line := range strings.SplitAfterSeq(existing, "\n") {
+		switch strings.TrimRight(line, "\r\n") {
+		case hostsBegin:
+			start = offset
+		case hostsEnd:
+			if start >= 0 {
+				return existing[:start] + block + existing[offset+len(line):]
+			}
 		}
-		return existing[:start] + block + existing[end:]
+		offset += len(line)
+	}
+	if block == "" {
+		return existing
 	}
 	if !strings.HasSuffix(existing, "\n") && existing != "" {
-		existing += "\n"
+		existing += newline
 	}
 	return existing + block
 }
@@ -55,6 +66,12 @@ func applyHostsBlock(path, block string) error {
 			lastErr = err
 			continue
 		}
+		if block != "" {
+			unmanaged := upsertHostsBlock(string(data), "")
+			if err := checkGameHostsConflicts(unmanaged); err != nil {
+				return err
+			}
+		}
 		updated := upsertHostsBlock(string(data), block)
 		if updated == string(data) {
 			return nil
@@ -66,4 +83,26 @@ func applyHostsBlock(path, block string) error {
 		return nil
 	}
 	return fmt.Errorf("写入 hosts 失败（需要管理员权限）: %w", lastErr)
+}
+
+func checkGameHostsConflicts(hosts string) error {
+	for line := range strings.SplitSeq(hosts, "\n") {
+		entry, _, _ := strings.Cut(line, "#")
+		fields := strings.Fields(entry)
+		if len(fields) < 2 {
+			continue
+		}
+		ip, err := netip.ParseAddr(fields[0])
+		if err != nil || ip.Unmap().String() == proxyLoopbackIP {
+			continue
+		}
+		for _, name := range fields[1:] {
+			for _, domain := range loginDomains {
+				if strings.EqualFold(strings.TrimSuffix(name, "."), domain) {
+					return fmt.Errorf("hosts 中已有其他程序的游戏域名映射：%s → %s，请先停用其域名映射", domain, ip)
+				}
+			}
+		}
+	}
+	return nil
 }
