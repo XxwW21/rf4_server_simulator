@@ -1,6 +1,7 @@
 package gameserver
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -94,8 +95,7 @@ func TestBaitDepthGateUsesObservedClientDepth(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &FishState{
 				RigType:       tc.rig,
-				DepthCM:       3000, // 目标钓深不能代替当前饵深。
-				BaitDepthM:    float64(tc.limit-1) / 100,
+				BaitDepthM:    float64(tc.limit)/100 - 0.001,
 				BaitDepthSeen: true,
 			}
 			if srv.baitDepthGateReachedLocked(st, now, tc.limit) {
@@ -119,12 +119,12 @@ func TestBaitDepthGateMarineUnknownDepthFailsOpen(t *testing.T) {
 	}
 }
 
-func TestBaitDepthGateFloatCannotExceedSetDepth(t *testing.T) {
+func TestBaitDepthGateFloatFallsBackToSetDepth(t *testing.T) {
 	srv := &Server{}
 	fall := time.Now()
-	st := &FishState{RigType: 1, DepthCM: 18, FallTs: fall, BaitDepthM: 4.391288, BaitDepthSeen: true}
+	st := &FishState{RigType: 1, DepthCM: 18, FallTs: fall}
 	if srv.baitDepthGateReachedLocked(st, fall.Add(10*time.Second), floatBaitMinDepthCM) {
-		t.Fatal("a float set to 18cm cannot pass the 40cm gate despite the 4.39m report")
+		t.Fatal("without a report, a float set to 18cm cannot pass the 40cm gate")
 	}
 	st.DepthCM = 40
 	if srv.baitDepthGateReachedLocked(st, fall.Add(time.Second), floatBaitMinDepthCM) {
@@ -135,12 +135,12 @@ func TestBaitDepthGateFloatCannotExceedSetDepth(t *testing.T) {
 	}
 }
 
-func TestBaitDepthGateBottomCannotSkipDescent(t *testing.T) {
+func TestBaitDepthGateBottomFallsBackToDescent(t *testing.T) {
 	srv := &Server{}
 	fall := time.Now()
-	st := &FishState{RigType: 12, DepthCM: 300, FallTs: fall, BaitDepthM: 3.6488, BaitDepthSeen: true}
+	st := &FishState{RigType: 12, DepthCM: 300, FallTs: fall}
 	if srv.baitDepthGateReachedLocked(st, fall.Add(2*time.Second), bottomBaitMinDepthCM) {
-		t.Fatal("a 3.65m report must not pass the 1m gate after two seconds of descent")
+		t.Fatal("without a report, a bottom rig cannot pass the 1m gate after two seconds")
 	}
 	if !srv.baitDepthGateReachedLocked(st, fall.Add(4*time.Second), bottomBaitMinDepthCM) {
 		t.Fatal("a bottom rig should pass its descent gate at exactly 1m")
@@ -170,7 +170,7 @@ func TestFishingStepRecordsClientBaitDepth(t *testing.T) {
 	sess := newProbeSess(srv)
 	st := srv.stateFor(sess.Userid)
 	st.mu.Lock()
-	st.CastActive, st.InWater = true, true
+	st.CastActive = true
 	st.Resolved = true
 	st.mu.Unlock()
 
@@ -178,16 +178,34 @@ func TestFishingStepRecordsClientBaitDepth(t *testing.T) {
 	for i := range fields {
 		fields[i] = proto.Field{Op: "U32", Num: ptrU64(0)}
 	}
-	fields[5] = proto.Field{Op: "U32", Num: ptrU64(0x80000)}
-	fields[9] = proto.Field{Op: "U32", Num: ptrU64(uint64(proto.F32Bits(20.25)))}
-	tree := proto.Args524(proto.Obj("lobemkloehp", 0, fields...))
-	if _, ok := hFishingStep(&Ctx{Sess: sess, Main: 14, Sub: 7, Tree: tree, DecodeOK: true, Log: logging.Discard()}); !ok {
-		t.Fatal("14/7 未处理")
-	}
-
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if !st.BaitDepthSeen || st.BaitDepthM != 20.25 {
-		t.Fatalf("bait depth seen=%v depth=%.2fm, want 20.25m", st.BaitDepthSeen, st.BaitDepthM)
+	// A distant cast can report more than 20m in f9 while f1 is still shallow.
+	fields[9].Num = ptrU64(uint64(proto.F32Bits(24.25)))
+	for _, sample := range []struct {
+		height  float32
+		inWater bool
+		seen    bool
+		depth   float64
+	}{
+		{-20.25, false, false, 0},
+		{-8.25, true, true, 8.25},
+		{-20.25, true, true, 20.25},
+		{float32(math.NaN()), true, true, 20.25},
+		{2, true, true, 0},
+	} {
+		st.mu.Lock()
+		st.InWater = sample.inWater
+		st.mu.Unlock()
+		fields[1].Num = ptrU64(uint64(math.Float32bits(sample.height)))
+		tree := proto.Args524(proto.Obj("lobemkloehp", 0, fields...))
+		if _, ok := hFishingStep(&Ctx{Sess: sess, Main: 14, Sub: 7, Tree: tree, DecodeOK: true, Log: logging.Discard()}); !ok {
+			t.Fatal("14/7 未处理")
+		}
+		st.mu.Lock()
+		gotSeen, gotDepth := st.BaitDepthSeen, st.BaitDepthM
+		st.mu.Unlock()
+		if gotSeen != sample.seen || gotDepth != sample.depth {
+			t.Fatalf("f1=%v inWater=%v: depth seen=%v depth=%.2fm, want %v and %.2fm",
+				sample.height, sample.inWater, gotSeen, gotDepth, sample.seen, sample.depth)
+		}
 	}
 }

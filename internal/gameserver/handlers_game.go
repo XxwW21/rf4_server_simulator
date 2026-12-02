@@ -1272,14 +1272,6 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
 			st.LureMotionMask = anim
 			isLure := rigTypeLureFamily[st.RigType]
 			now := time.Now()
-			if o.FieldCount() > 9 && o.Field(9).Num != nil {
-				depthM := float64(math.Float32frombits(u32Of(o.Field(9).Num)))
-				if depthM >= 0 && depthM <= 2000 && !math.IsNaN(depthM) && !math.IsInf(depthM, 0) {
-					st.BaitDepthM = depthM
-					st.BaitDepthAt = now
-					st.BaitDepthSeen = true
-				}
-			}
 			if marineRigType(st.RigType) {
 				ctx.Sess.Srv.updateMarineLayerLocked(st, anim, now)
 			}
@@ -1300,6 +1292,14 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
 				if st.NeedBite {
 					st.NeedBite = false
 					needBite = true
+				}
+			}
+			if st.CastActive && st.InWater && o.Field(1).Num != nil {
+				heightM := float64(math.Float32frombits(u32Of(o.Field(1).Num)))
+				if math.Abs(heightM) <= 2000 {
+					st.BaitDepthM = max(0, -heightM)
+					st.BaitDepthAt = now
+					st.BaitDepthSeen = true
 				}
 			}
 			st.mu.Unlock()

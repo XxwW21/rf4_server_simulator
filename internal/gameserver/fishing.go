@@ -69,8 +69,7 @@ type FishState struct {
 	LurePulseCount  int
 	LureToggleAt    time.Time
 	LureToggleCount int
-	// BaitDepthM / BaitDepthSeen 来自 14/7 f9 的客户端实时饵深（米）。
-	// 这是“水面以下的当前位置”，不是 17/12 的目标钓深；每次抛竿重置。
+	// BaitDepthM 取自本竿入水后 14/7 f1 的水下垂直深度（米）。
 	BaitDepthM    float64
 	BaitDepthAt   time.Time
 	BaitDepthSeen bool
@@ -275,9 +274,7 @@ func (s *Server) baitDepthForBiteCMLocked(st *FishState, now time.Time) int64 {
 	return int64(math.Round(float64(target) * clampFloat(progress, 0, 1)))
 }
 
-// baitDepthGateReachedLocked decides whether the pre-spawn depth gate is
-// satisfied. The client's 14/7 f9 can be too high during freshwater descent,
-// so float and bottom rigs bound it by their estimated descent.
+// baitDepthGateReachedLocked prefers the current cast's 14/7 f1 observation.
 // Missing observations fall back to the local estimate. Marine rigs fail open
 // only when neither source is available, avoiding a fabricated 60-second sink.
 func (s *Server) baitDepthGateReachedLocked(st *FishState, now time.Time, minDepthCM int64) bool {
@@ -285,11 +282,8 @@ func (s *Server) baitDepthGateReachedLocked(st *FishState, now time.Time, minDep
 		return true
 	}
 	if st.BaitDepthSeen {
-		observedCM := int64(math.Round(st.BaitDepthM * 100))
-		if floatRigTypes[st.RigType] || (bottomRigTypes[st.RigType] && !marineRigType(st.RigType)) {
-			observedCM = min(observedCM, st.effectiveBaitDepthCMLocked(now))
-		}
-		return observedCM >= minDepthCM
+		// Match the precision of the client's float32 depth at the threshold.
+		return float32(st.BaitDepthM) >= float32(float64(minDepthCM)/100)
 	}
 	if !marineRigType(st.RigType) {
 		return st.effectiveBaitDepthCMLocked(now) >= minDepthCM
@@ -3367,7 +3361,7 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 	}
 	if minDepth := s.minBaitDepthCMForRig(st.RigType); minDepth > 0 {
 		if !s.baitDepthGateReachedLocked(st, now, minDepth) ||
-			(bottomRigTypes[st.RigType] && !marineRigType(st.RigType) && st.HasCastPos &&
+			(!st.BaitDepthSeen && bottomRigTypes[st.RigType] && !marineRigType(st.RigType) && st.HasCastPos &&
 				castWaterTooShallow(s.currentLevel(uid), st.CastPosX, st.CastPosZ, minDepth)) {
 			// 饵还没达到派鱼门槛：继续按短轮询检查，不生成鱼。
 			wait := 500 * time.Millisecond
