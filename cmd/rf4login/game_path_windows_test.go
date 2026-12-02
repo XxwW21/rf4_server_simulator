@@ -8,8 +8,7 @@ import (
 
 func TestFindGameExecutable(t *testing.T) {
 	dir := t.TempDir()
-	saved := filepath.Join(t.TempDir(), "rf4_x64.exe")
-	if got := findGameExecutable(dir, saved); got != "" {
+	if got := findGameExecutable(dir); got != "" {
 		t.Fatalf("found nonexistent game: %s", got)
 	}
 	gameDir := filepath.Join(dir, "Game")
@@ -20,13 +19,14 @@ func TestFindGameExecutable(t *testing.T) {
 	if err := os.WriteFile(nearby, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := findGameExecutable(dir, saved); got != nearby {
-		t.Fatalf("fallback path = %q, want %q", got, nearby)
+	if got := findGameExecutable(dir); got != "" {
+		t.Fatalf("found game in a subdirectory: %s", got)
 	}
-	if err := os.WriteFile(saved, nil, 0o600); err != nil {
+	sibling := filepath.Join(dir, "rf4_x64.exe")
+	if err := os.WriteFile(sibling, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := findGameExecutable(dir, saved); got != saved {
-		t.Fatalf("preferred path = %q, want %q", got, saved)
+	if got := findGameExecutable(dir); got != sibling {
+		t.Fatalf("game path = %q, want %q", got, sibling)
 	}
 }

@@ -94,7 +94,7 @@ func main() {
 	var mw *walk.MainWindow
 	var userEd, passEd *walk.LineEdit
 	var remember *walk.CheckBox
-	var loginBtn *walk.PushButton
+	var loginBtn, passwordView *walk.PushButton
 	var status *walk.TextLabel
 	navy := walk.RGB(22, 42, 64)
 	muted := walk.RGB(75, 92, 110)
@@ -114,7 +114,16 @@ func main() {
 			}},
 			ui.Composite{Layout: ui.VBox{MarginsZero: true, Spacing: 4}, Children: []ui.Widget{
 				ui.TextLabel{Text: "密码", TextColor: navy},
-				ui.LineEdit{AssignTo: &passEd, Text: rememberedPassword, PasswordMode: true, MinSize: ui.Size{Height: 30}},
+				ui.Composite{Layout: ui.HBox{MarginsZero: true, Spacing: 6}, Children: []ui.Widget{
+					ui.LineEdit{AssignTo: &passEd, Text: rememberedPassword, PasswordMode: true, MinSize: ui.Size{Height: 30}},
+					ui.PushButton{
+						AssignTo: &passwordView, Text: "👁", ToolTipText: "显示密码",
+						Accessibility: ui.Accessibility{Name: "显示或隐藏密码"},
+						Font:          ui.Font{Family: "Segoe UI Symbol", PointSize: 13},
+						MinSize:       ui.Size{Width: 38, Height: 30},
+						MaxSize:       ui.Size{Width: 38},
+					},
+				}},
 			}},
 			ui.CheckBox{AssignTo: &remember, Text: "记住密码", Checked: cfg.RememberPassword},
 			ui.PushButton{AssignTo: &loginBtn, Text: "登录", MinSize: ui.Size{Height: 36}},
@@ -133,6 +142,17 @@ func main() {
 		status.SetTextColor(color)
 		status.SetText(message)
 	}
+	passwordVisible := false
+	showPassword := func(visible bool) {
+		passwordVisible = visible
+		passEd.SetPasswordMode(!visible)
+		hint := "显示密码"
+		if visible {
+			hint = "隐藏密码"
+		}
+		_ = passwordView.SetToolTipText(hint)
+	}
+	passwordView.Clicked().Attach(func() { showPassword(!passwordVisible) })
 	report := func(message string, failed bool) {
 		logFilef("%s", message)
 		if lifetime.Err() == nil {
@@ -141,7 +161,7 @@ func main() {
 	}
 
 	var gameSessionDone chan struct{}
-	runGame := func(snapshot Config, username, password string, keepPassword bool) {
+	runGame := func(snapshot Config, gamePath, username, password string, keepPassword bool) {
 		pool, err := LoadCAPool(caPath)
 		if err != nil {
 			logFilef("%v", err)
@@ -158,32 +178,7 @@ func main() {
 		logFilef("认证成功（uid=%d）", uid)
 		report("登录成功，正在准备游戏…", false)
 
-		gamePath := findGameExecutable(exeDir, snapshot.GamePath)
-		if gamePath == "" {
-			result := make(chan string, 1)
-			mw.Synchronize(func() {
-				dialog := walk.FileDialog{Title: "首次启动：选择游戏程序", Filter: "RF4 游戏程序 (rf4_x64.exe)|rf4_x64.exe"}
-				ok, err := dialog.ShowOpen(mw)
-				if err != nil {
-					logFilef("打开游戏选择对话框失败: %v", err)
-				}
-				if ok && isGameExecutable(dialog.FilePath) {
-					result <- dialog.FilePath
-				} else {
-					result <- ""
-				}
-			})
-			select {
-			case gamePath = <-result:
-			case <-lifetime.Done():
-				return
-			}
-			if gamePath == "" {
-				report("请选择有效的 rf4_x64.exe 后重试。", true)
-				return
-			}
-		}
-		snapshot.GamePath = gamePath
+		snapshot.GamePath = ""
 		snapshot.Server = upstreamServer
 		snapshot.Username, snapshot.PasswordCipher, snapshot.RememberPassword = "", "", false
 		var preferenceWarning string
@@ -266,6 +261,7 @@ func main() {
 	setBusy := func(busy bool) {
 		userEd.SetEnabled(!busy)
 		passEd.SetEnabled(!busy)
+		passwordView.SetEnabled(!busy)
 		remember.SetEnabled(!busy)
 		loginBtn.SetEnabled(!busy)
 	}
@@ -284,6 +280,11 @@ func main() {
 		if gameSessionDone != nil {
 			return
 		}
+		gamePath := findGameExecutable(exeDir)
+		if gamePath == "" {
+			setStatus(gameDirectoryHint, true)
+			return
+		}
 		username, password := strings.TrimSpace(userEd.Text()), passEd.Text()
 		if username == "" || password == "" {
 			setStatus("请输入账号和密码。", true)
@@ -291,10 +292,11 @@ func main() {
 		}
 		done := make(chan struct{})
 		gameSessionDone = done
+		showPassword(false)
 		setBusy(true)
 		setStatus("正在验证账号密码…", false)
 		go func(snapshot Config, keepPassword bool) {
-			runGame(snapshot, username, password, keepPassword)
+			runGame(snapshot, gamePath, username, password, keepPassword)
 			close(done)
 			if lifetime.Err() == nil {
 				mw.Synchronize(func() {
@@ -315,6 +317,9 @@ func main() {
 			}
 		})
 	}
+	if findGameExecutable(exeDir) == "" {
+		setStatus(gameDirectoryHint, true)
+	}
 	mw.Show()
 	mw.Run()
 	cancelLauncher()
@@ -323,23 +328,13 @@ func main() {
 	}
 }
 
-func findGameExecutable(dir, saved string) string {
-	for _, path := range []string{
-		saved,
-		filepath.Join(dir, "rf4_x64.exe"),
-		filepath.Join(dir, "Game", "rf4_x64.exe"),
-	} {
-		if isGameExecutable(path) {
-			return path
-		}
-	}
-	return ""
-}
+const gameDirectoryHint = "请将登录器放在 rf4_x64.exe 同级目录下运行。"
 
-func isGameExecutable(path string) bool {
-	if !filepath.IsAbs(path) || !strings.EqualFold(filepath.Base(path), "rf4_x64.exe") {
-		return false
-	}
+func findGameExecutable(dir string) string {
+	path := filepath.Join(dir, "rf4_x64.exe")
 	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular()
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return path
 }
