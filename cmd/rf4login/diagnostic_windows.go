@@ -13,6 +13,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -23,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/sys/windows"
 
 	"rf4server/internal/config"
@@ -89,13 +91,38 @@ func runDiagnostic() error {
 	if err := db.Migrate(); err != nil {
 		return err
 	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(diagnosticFixturePassword), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	if _, err := db.CreateAccount(context.Background(), diagnosticFixtureUser, string(hash)); err != nil {
+		return err
+	}
+	realtime, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	defer realtime.Close()
+	go func() {
+		for {
+			conn, err := realtime.Accept()
+			if err != nil {
+				return
+			}
+			report.Print("realtime=client_connected (仅观察 TCP，不读取游戏数据)")
+			_ = conn.Close()
+		}
+	}()
 	cfg := config.Gateway{
 		LoginDomain: loginDomains[0], RequireAccount: true,
 		CertFile:      filepath.Join(temporary, "gateway.crt"),
 		KeyFile:       filepath.Join(temporary, "gateway.key"),
 		UseridMapFile: filepath.Join(temporary, "ip-uids.json"),
 		AdvertiseHost: "127.0.0.1",
-		AdvertisePort: 9341,
+		AdvertisePort: realtime.Addr().(*net.TCPAddr).Port,
+		Region:        "CN",
+		ServerName:    "RF4 Login Probe",
+		TokenTTL:      1,
 	}
 	if err := gateway.EnsureCert(cfg.CertFile, cfg.KeyFile, cfg.LoginDomain, nil); err != nil {
 		return err
@@ -114,7 +141,7 @@ func runDiagnostic() error {
 		return err
 	}
 	defer listener.Close()
-	observe := observeDiagnosticRequests(login.DiagnosticHandler(), report)
+	observe := observeDiagnosticRequests(adaptDiagnosticLogin(login.DiagnosticHandler(), report), report)
 	newProbe := func() *http.Server {
 		return &http.Server{
 			ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 12 * time.Second,
@@ -168,11 +195,60 @@ func runDiagnostic() error {
 	if err := applyHostsBlock(hostsPath, renderHostsBlock(proxyLoopbackIP, loginDomains)); err != nil {
 		return err
 	}
-	report.Print("测试网关已就绪。没有预先登录或绑定账号。请在游戏内用测试数据尝试登录。")
+	report.Print("测试网关已就绪。测试账号未预绑定，游戏内登录将执行账号校验。")
 	fmt.Println("测试网关已就绪。请在游戏内用测试数据尝试登录。详情见 rf4-login-probe.log。")
 	cmd := exec.CommandContext(ctx, gamePath, "-region", "CN")
 	cmd.Dir = dir
 	return cmd.Run()
+}
+
+const (
+	diagnosticFixtureUser     = "rf4probe2026"
+	diagnosticFixturePassword = "RF4Probe-Example-72"
+)
+
+// Adapt only the diagnostic game login. Require Portal verification every time,
+// including after a prior success has established a binding.
+func adaptDiagnosticLogin(next http.Handler, logger *log.Logger) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || (r.URL.Path != "/login.php" && !strings.HasSuffix(r.URL.Path, "/https://"+loginDomains[0]+"/login.php") && !strings.HasSuffix(r.URL.Path, "/https://"+loginDomains[1]+"/login.php")) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		query := r.URL.Query()
+		user, password := query.Get("login"), query.Get("password")
+		if user != diagnosticFixtureUser || len(query["login"]) != 1 || password == "" || len(query["password"]) != 1 {
+			logger.Printf("game_auth=rejected fixture_user_matched=%t password_present=%t", user == diagnosticFixtureUser, password != "")
+			http.Error(w, "account required", http.StatusUnauthorized)
+			return
+		}
+		body, err := json.Marshal(map[string]string{"username": user, "password": password})
+		if err != nil {
+			http.Error(w, "authentication unavailable", http.StatusInternalServerError)
+			return
+		}
+		verify, err := http.NewRequestWithContext(r.Context(), http.MethodPost, "https://localhost/portal/api/account/session", bytes.NewReader(body))
+		if err != nil {
+			http.Error(w, "authentication unavailable", http.StatusInternalServerError)
+			return
+		}
+		verify.RemoteAddr = r.RemoteAddr
+		verify.Header.Set("Content-Type", "application/json")
+		result := httptest.NewRecorder()
+		next.ServeHTTP(result, verify)
+		logger.Printf("game_auth=portal_check status=%d", result.Code)
+		if result.Code != http.StatusOK {
+			http.Error(w, "account authentication failed", result.Code)
+			return
+		}
+
+		clean := r.Clone(r.Context())
+		query.Del("login")
+		query.Del("password")
+		clean.URL.RawQuery = query.Encode()
+		clean.RequestURI = clean.URL.RequestURI()
+		next.ServeHTTP(w, clean)
+	})
 }
 
 // The gateway sees a documentation-only, unbound address, so the normal account

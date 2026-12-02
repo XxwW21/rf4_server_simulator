@@ -4,13 +4,53 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
+
+func TestDiagnosticGameLoginRequiresSuccessfulPortalCheck(t *testing.T) {
+	var logs bytes.Buffer
+	issued := 0
+	handler := adaptDiagnosticLogin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/portal/api/account/session" {
+			var body map[string]string
+			if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&body) != nil ||
+				body["username"] != diagnosticFixtureUser || r.RemoteAddr != "203.0.113.20:5000" {
+				t.Fatal("game credentials were not presented to Portal")
+			}
+			if body["password"] != diagnosticFixturePassword {
+				w.WriteHeader(http.StatusUnauthorized)
+			}
+			return
+		}
+		if r.URL.Query().Has("login") || r.URL.Query().Has("password") || r.URL.Query().Get("region") != "CN" {
+			t.Fatal("gateway must receive the original game route without credentials")
+		}
+		issued++
+	}), log.New(&logs, "", 0))
+	for _, tc := range []struct {
+		password string
+		status   int
+	}{{"fixture-wrong", 401}, {diagnosticFixturePassword, 200}, {"fixture-wrong", 401}} {
+		query := url.Values{"login": {diagnosticFixtureUser}, "password": {tc.password}, "region": {"CN"}}
+		req := httptest.NewRequest(http.MethodGet, "/login.php?"+query.Encode(), nil)
+		req.RemoteAddr = "203.0.113.20:5000"
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != tc.status {
+			t.Fatalf("status = %d, want %d", res.Code, tc.status)
+		}
+	}
+	if issued != 1 || strings.Contains(logs.String(), diagnosticFixturePassword) || strings.Contains(logs.String(), "fixture-wrong") {
+		t.Fatal("unexpected token issuance or credential value in logs")
+	}
+}
 
 func TestDiagnosticLogsMetadataAndPreservesRequest(t *testing.T) {
 	const body = `{"username":"fixture-user","password":"fixture-secret"}`
