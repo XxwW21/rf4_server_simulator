@@ -28,10 +28,6 @@ func (s *Server) notifyFishHooked(sess *Session, fish RolledFish, rod string) bo
 	if rod == "" {
 		return false
 	}
-	if fish.GiftBagID != "" {
-		bagText := fmt.Sprintf("[上钩] %s：福袋", s.hookedRodLabel(sess.Userid, rod))
-		return sess.Push(24, 27, buildChatEchoPush("", bagText, uint64(sess.Userid), 1)) != 0
-	}
 	text := fmt.Sprintf("[上钩] %s：%s %d.%03dkg", s.hookedRodLabel(sess.Userid, rod),
 		s.speciesZhName(s.dbCtx(), fish.Species), fish.WeightG/1000, fish.WeightG%1000)
 	return sess.Push(24, 27, buildChatEchoPush("", text, uint64(sess.Userid), 1)) != 0

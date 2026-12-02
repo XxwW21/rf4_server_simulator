@@ -4,8 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/x509"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -170,7 +168,7 @@ func main() {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		token, uid, err := PostAccountSession(ctx, cfg.Server, cfg.Username, password, pool)
+		_, uid, err := PostAccountSession(ctx, cfg.Server, cfg.Username, password, pool)
 		if err != nil {
 			logf("登录失败: %v", err)
 			return
@@ -203,34 +201,6 @@ func main() {
 			return
 		}
 
-		enabled, err := pondStatus(ctx, upstreamServer, pool)
-		if err != nil {
-			logf("读取福袋池塘状态失败: %v", err)
-			return
-		}
-		if err := ensureGameStopped(); err != nil {
-			logf("%v", err)
-			return
-		}
-		if enabled && !cfg.GiftPondConsent {
-			accepted := awaitPondConsent(mw.Synchronize, func() bool {
-				return walk.MsgBox(mw, "福袋池塘", "为当前游戏安装福袋池塘补丁？登录器会备份原文件，活动关闭时在下次启动前还原。", walk.MsgBoxYesNo|walk.MsgBoxIconQuestion) == walk.DlgCmdYes
-			})
-			if !accepted {
-				logf("已取消启动游戏")
-				return
-			}
-			cfg.GiftPondConsent = true
-			if err := cfg.Save(cfgPath, protector); err != nil {
-				cfg.GiftPondConsent = false
-				logf("保存补丁安装授权失败: %v", err)
-				return
-			}
-		}
-		if err := syncPondFiles(filepath.Dir(cfg.GamePath), filepath.Join(exeDir, "gift-pond"), pondFiles, enabled); err != nil {
-			logf("处理福袋池塘补丁失败: %v", err)
-			return
-		}
 		cmd := exec.Command(cfg.GamePath, "-region", "CN")
 		cmd.Dir = filepath.Dir(cfg.GamePath)
 		if err := cmd.Start(); err != nil {
@@ -238,29 +208,6 @@ func main() {
 			return
 		}
 		logf("游戏已启动")
-		var nativeUI *giftPondNativeUI
-		if enabled {
-			var uiErr error
-			nativeUI, uiErr = startGiftPondNativeUI(cmd.Process.Pid, filepath.Dir(cfg.GamePath), exeDir)
-			if uiErr != nil {
-				logf("游戏内福袋 UI 注入不可用，将回退到登录器弹窗: %v", uiErr)
-			}
-		}
-		watchCtx, stopWatcher := context.WithCancel(context.Background())
-		if enabled {
-			go func() {
-				err := watchGiftPondPurchases(watchCtx, mw, cfg.Server, cfg.Username, password, token, pool, nativeUI, logf)
-				if err != nil && watchCtx.Err() == nil {
-					logf("福袋机票确认监听失败: %v", err)
-				}
-			}()
-		}
-		go func() {
-			_ = cmd.Wait()
-			stopWatcher()
-			nativeUI.Close()
-			logf("游戏已退出")
-		}()
 	}
 
 	saveBtn.Clicked().Attach(func() {
@@ -287,124 +234,4 @@ func main() {
 	// 否则窗口以隐藏状态进消息循环，表现为"双击没反应"。
 	mw.Show()
 	mw.Run()
-}
-
-func giftPondDialogCurrency(result int) string {
-	switch result {
-	case walk.DlgCmdYes:
-		return "silver"
-	case walk.DlgCmdNo:
-		return "gold"
-	default:
-		return "cancel"
-	}
-}
-
-func watchGiftPondPurchases(
-	ctx context.Context,
-	owner *walk.MainWindow,
-	server string,
-	username string,
-	password string,
-	token string,
-	pool *x509.CertPool,
-	nativeUI *giftPondNativeUI,
-	logf func(string, ...any),
-) error {
-	ticker := time.NewTicker(400 * time.Millisecond)
-	defer ticker.Stop()
-	lastRequestID := ""
-	lastNotificationID := ""
-	refreshAt := time.Now().Add(50 * time.Minute)
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-		}
-		if time.Now().After(refreshAt) {
-			loginCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			refreshed, _, err := PostAccountSession(loginCtx, server, username, password, pool)
-			cancel()
-			if err != nil {
-				logf("刷新福袋机票登录会话失败: %v", err)
-				refreshAt = time.Now().Add(30 * time.Second)
-			} else {
-				token = refreshed
-				refreshAt = time.Now().Add(50 * time.Minute)
-			}
-		}
-		requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		state, err := GetGiftPondPending(requestCtx, server, token, pool)
-		cancel()
-		if err != nil {
-			refreshAt = time.Now()
-			continue
-		}
-		if notification := state.Notification; notification != nil &&
-			notification.ID != "" &&
-			notification.ID != lastNotificationID {
-			lastNotificationID = notification.ID
-			if nativeUI != nil {
-				if err := nativeUI.notify(notification.Text); err != nil {
-					logf("游戏内福袋通知发送失败: %v", err)
-				}
-			} else {
-				logf("游戏内福袋通知不可用: %s", notification.Text)
-			}
-		}
-		requestID := state.RequestID
-		if requestID == "" || requestID == lastRequestID {
-			continue
-		}
-		lastRequestID = requestID
-		currency := "cancel"
-		nativePrompted := false
-		if nativeUI != nil {
-			promptCtx, cancelPrompt := context.WithTimeout(ctx, 40*time.Second)
-			selected, promptErr := nativeUI.prompt(promptCtx, requestID, 100_000, 5)
-			cancelPrompt()
-			switch {
-			case promptErr == nil:
-				currency = selected
-				nativePrompted = true
-			case errors.Is(promptErr, errGiftPondUIUnavailable):
-				logf("游戏内福袋 UI 尚未就绪，回退到登录器弹窗: %v", promptErr)
-			default:
-				logf("游戏内福袋 UI 选择超时或失败: %v", promptErr)
-				nativePrompted = true
-			}
-		}
-		if !nativePrompted {
-			choice := awaitPondChoice(owner.Synchronize, func() int {
-				_ = owner.Activate()
-				return walk.MsgBox(owner, "福袋池塘机票",
-					"进入福袋池塘需要购买飞机票。\n\n"+
-						"点击“是”：支付 100000 银币\n"+
-						"点击“否”：支付 5 金币\n"+
-						"点击“取消”：暂不进入\n\n"+
-						"机票有效期为 30 分钟。",
-					walk.MsgBoxYesNoCancel|walk.MsgBoxIconQuestion)
-			})
-			currency = giftPondDialogCurrency(choice)
-		}
-		requestCtx, cancel = context.WithTimeout(ctx, 10*time.Second)
-		err = ResolveGiftPondPurchase(requestCtx, server, token, requestID, currency, pool)
-		cancel()
-		if err != nil {
-			logf("福袋机票购买失败: %v", err)
-			owner.Synchronize(func() {
-				_ = walk.MsgBox(owner, "福袋机票购买失败", err.Error(), walk.MsgBoxOK|walk.MsgBoxIconError)
-			})
-			requestCtx, cancel = context.WithTimeout(ctx, 5*time.Second)
-			_ = ResolveGiftPondPurchase(requestCtx, server, token, requestID, "cancel", pool)
-			cancel()
-			continue
-		}
-		if currency == "cancel" {
-			logf("已取消购买福袋池塘机票")
-		} else {
-			logf("福袋池塘机票购买成功，正在继续进入")
-		}
-	}
 }

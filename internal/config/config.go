@@ -63,15 +63,15 @@ type Gateway struct {
 
 	ObsAddr string `yaml:"obs_addr"` // 观测端口 /healthz /readyz /metrics /debug/pprof
 
-	TokenTTL          int      `yaml:"token_ttl_days"`         // 登录 token 有效期（天）
-	RequireAccount    bool     `yaml:"require_account"`        // 公网账号模式：非本机来源须先经 Portal 账号认证绑定 IP（默认关，局域网行为不变）
+	TokenTTL          int     `yaml:"token_ttl_days"`         // 登录 token 有效期（天）
+	RequireAccount    bool    `yaml:"require_account"`        // 公网账号模式：非本机来源须先经 Portal 账号认证绑定 IP（默认关，局域网行为不变）
 	TLSExtraSANs      []string `yaml:"tls_extra_sans"`         // 自签证书的额外 SAN（公网部署时填 api.rf4game.com 与自有域名）
-	UseridStart       int64    `yaml:"userid_start"`           // 自增 userid 起点
-	UseridMapFile     string   `yaml:"userid_map_file"`        // 局域网 IP→userid 映射表路径；空则用工作目录下的 gateway_ip_uids.json
-	BiteProbability   float64  `yaml:"bite_probability"`       // 起竿判出鱼概率（1.0=每杆必出）
-	BiteDelayScale    float64  `yaml:"bite_delay_scale"`       // 咬钩延迟倍率
-	BiteDelayFixed    float64  `yaml:"bite_delay_fixed"`       // 固定咬钩延迟秒（>0 时忽略分布）
-	KeepaliveInterval float64  `yaml:"keepalive_interval_sec"` // 2/2 世界时钟推送间隔（秒）
+	UseridStart       int64   `yaml:"userid_start"`           // 自增 userid 起点
+	UseridMapFile     string  `yaml:"userid_map_file"`        // 局域网 IP→userid 映射表路径；空则用工作目录下的 gateway_ip_uids.json
+	BiteProbability   float64 `yaml:"bite_probability"`       // 起竿判出鱼概率（1.0=每杆必出）
+	BiteDelayScale    float64 `yaml:"bite_delay_scale"`       // 咬钩延迟倍率
+	BiteDelayFixed    float64 `yaml:"bite_delay_fixed"`       // 固定咬钩延迟秒（>0 时忽略分布）
+	KeepaliveInterval float64 `yaml:"keepalive_interval_sec"` // 2/2 世界时钟推送间隔（秒）
 }
 
 type Game struct {
@@ -81,10 +81,6 @@ type Game struct {
 	Weather       Weather `yaml:"weather"`
 
 	KeepaliveIntervalSec float64 `yaml:"keepalive_interval_sec"` // 2/2 世界时钟推送间隔（秒）
-
-	// LocalAPIAddr 是福袋池塘等本机调试 HTTP 接口的监听地址；空串默认 127.0.0.1:9345，
-	// "off" 关闭。只应绑回环；公网部署不要暴露该端口。
-	LocalAPIAddr string `yaml:"localapi_addr"`
 }
 
 // Weather 控制进程启动时生成的逐日天气 kind 序列。
@@ -100,17 +96,6 @@ func (g *Game) KeepaliveInterval() time.Duration {
 		return 5 * time.Second
 	}
 	return time.Duration(g.KeepaliveIntervalSec * float64(time.Second))
-}
-
-// LocalAPIListen 返回本机调试接口的监听地址；off/none/- 关闭，空串用默认回环地址。
-func (g *Game) LocalAPIListen() string {
-	switch strings.ToLower(strings.TrimSpace(g.LocalAPIAddr)) {
-	case "off", "none", "-":
-		return ""
-	case "":
-		return "127.0.0.1:9345"
-	}
-	return g.LocalAPIAddr
 }
 
 type Admin struct {

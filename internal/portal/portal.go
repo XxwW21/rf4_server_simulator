@@ -2,7 +2,6 @@
 package portal
 
 import (
-	"context"
 	"crypto/rand"
 	"database/sql"
 	"embed"
@@ -19,7 +18,6 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
-	"rf4server/internal/giftpond"
 	"rf4server/internal/store"
 )
 
@@ -83,8 +81,6 @@ func New(db *store.DB, resolve func(string) int64) *Server {
 	s.mux.HandleFunc("GET /portal/api/profile", s.profile)
 	s.mux.HandleFunc("GET /portal/api/membership", s.membership)
 	s.mux.HandleFunc("POST /portal/api/membership/purchase", s.purchase)
-	s.mux.HandleFunc("GET /portal/api/giftpond/pending", s.giftPondPending)
-	s.mux.HandleFunc("POST /portal/api/giftpond/purchase", s.giftPondPurchase)
 	s.mux.HandleFunc("/portal/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "接口不存在") })
 	files, _ := fs.Sub(assets, "web")
 	s.mux.Handle("/portal/", http.StripPrefix("/portal/", http.FileServer(http.FS(files))))
@@ -152,7 +148,7 @@ func (s *Server) issueSession(uid int64, host string) (string, *portalError) {
 			continue
 		}
 		// 同一账号在同一出口 IP 上只保留一个 Portal 会话。登录器启动、
-		// 重试和机票监听刷新都会重复调用账号登录；若每次都新增 token，
+		// 重试时会重复调用账号登录；若每次都新增 token，
 		// 长时间运行后会堆满内存会话表并让所有登录返回 503。
 		if value.uid == uid && value.host == host {
 			value.expires = now.Add(time.Hour)
@@ -362,200 +358,4 @@ func (s *Server) purchase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	write(w, map[string]any{"membership": state.Membership, "balance": state.Balance, "plans": state.Plans, "purchase": purchase})
-}
-
-func (s *Server) giftPondPending(w http.ResponseWriter, r *http.Request) {
-	uid, ok := s.identity(w, r)
-	if !ok {
-		return
-	}
-	raw, found, err := s.db.KVGet(r.Context(), giftpond.PendingKey(uid))
-	if errors.Is(err, sql.ErrNoRows) {
-		found = false
-	} else if err != nil {
-		fail(w, 500, "福袋机票确认状态读取失败")
-		return
-	}
-	response := map[string]any{"pending": false}
-	if notification := s.takeGiftPondNotification(r.Context(), uid); notification != nil {
-		response["notification"] = notification
-	}
-	if !found {
-		write(w, response)
-		return
-	}
-	var pending giftpond.Pending
-	if json.Unmarshal([]byte(raw), &pending) != nil ||
-		pending.Status != giftpond.PendingStatusPending ||
-		time.Now().Unix()-pending.CreatedAt > giftpond.PendingSeconds {
-		write(w, response)
-		return
-	}
-	response["pending"] = true
-	response["requestID"] = pending.ID
-	response["silver"] = 100_000
-	response["gold"] = 5
-	response["durationSeconds"] = giftpond.DurationSeconds
-	write(w, response)
-}
-
-func (s *Server) takeGiftPondNotification(ctx context.Context, uid int64) *giftpond.Notification {
-	key := giftpond.NotificationKey(uid)
-	raw, found, err := s.db.KVGet(ctx, key)
-	if err != nil || !found {
-		return nil
-	}
-	// Notifications are one-shot. Delete even malformed/stale rows so a bad
-	// record cannot be replayed by every launcher poll.
-	_, _ = s.db.SQL.ExecContext(ctx, `DELETE FROM kv WHERE k=?`, key)
-	var notification giftpond.Notification
-	if json.Unmarshal([]byte(raw), &notification) != nil ||
-		notification.ID == "" ||
-		notification.Text == "" ||
-		time.Now().Unix()-notification.CreatedAt > giftpond.NotifySeconds {
-		return nil
-	}
-	return &notification
-}
-
-func (s *Server) giftPondPurchase(w http.ResponseWriter, r *http.Request) {
-	uid, ok := s.identity(w, r)
-	if !ok {
-		return
-	}
-	var req struct {
-		RequestID string `json:"requestID"`
-		Currency  string `json:"currency"`
-	}
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&req); err != nil || req.RequestID == "" {
-		fail(w, 400, "福袋机票参数无效")
-		return
-	}
-	if req.Currency != "silver" && req.Currency != "gold" && req.Currency != "cancel" {
-		fail(w, 400, "请选择银币、金币或取消")
-		return
-	}
-	if req.Currency != "cancel" {
-		enabled, _, err := s.db.TunableGet(r.Context(), "giftpond_enabled")
-		if err != nil || enabled != "1" {
-			fail(w, 409, "福袋池塘活动未开放")
-			return
-		}
-	}
-	if _, err := s.db.EnsureProfile(r.Context(), uid); err != nil {
-		fail(w, 500, "角色资料读取失败")
-		return
-	}
-	tx, err := s.db.SQL.BeginTx(r.Context(), nil)
-	if err != nil {
-		fail(w, 500, "购买事务开启失败")
-		return
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(r.Context(), `UPDATE profile SET uid=uid WHERE uid=?`, uid); err != nil {
-		fail(w, 500, "购买事务锁定失败")
-		return
-	}
-	var raw string
-	if err := tx.QueryRowContext(r.Context(),
-		`SELECT v FROM kv WHERE k=?`, giftpond.PendingKey(uid)).Scan(&raw); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			fail(w, 409, "购票确认已过期，请重新点击前往")
-		} else {
-			fail(w, 500, "购票确认读取失败")
-		}
-		return
-	}
-	var pending giftpond.Pending
-	if err := json.Unmarshal([]byte(raw), &pending); err != nil ||
-		pending.ID != req.RequestID ||
-		time.Now().Unix()-pending.CreatedAt > giftpond.PendingSeconds {
-		fail(w, 409, "购票确认已过期，请重新点击前往")
-		return
-	}
-	if pending.Status == giftpond.PendingStatusPurchased {
-		write(w, map[string]any{"ok": true, "replayed": true})
-		return
-	}
-	if pending.Status != giftpond.PendingStatusPending {
-		fail(w, 409, "本次购票已取消")
-		return
-	}
-	if req.Currency == "cancel" {
-		pending.Status = giftpond.PendingStatusCancelled
-		next, _ := json.Marshal(pending)
-		if _, err := tx.ExecContext(r.Context(), `UPDATE kv SET v=? WHERE k=?`, string(next), giftpond.PendingKey(uid)); err != nil {
-			fail(w, 500, "取消购票失败")
-			return
-		}
-		if err := tx.Commit(); err != nil {
-			fail(w, 500, "取消购票失败")
-			return
-		}
-		write(w, map[string]any{"ok": true, "cancelled": true})
-		return
-	}
-
-	silverDelta, goldDelta := int64(0), int64(0)
-	if req.Currency == "silver" {
-		silverDelta = -giftpond.SilverCostCents
-	} else {
-		goldDelta = -giftpond.GoldCostCents
-	}
-	res, err := tx.ExecContext(r.Context(), `
-		UPDATE profile SET silver=silver+?, gold=gold+?, updated_ts=?
-		WHERE uid=? AND silver+?>=0 AND gold+?>=0`,
-		silverDelta, goldDelta, float64(time.Now().Unix()), uid, silverDelta, goldDelta)
-	if err != nil {
-		fail(w, 500, "余额扣除失败")
-		return
-	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		if req.Currency == "silver" {
-			fail(w, 400, "银币不足 100000，无法购买福袋机票")
-		} else {
-			fail(w, 400, "金币不足 5，无法购买福袋机票")
-		}
-		return
-	}
-	if _, err := tx.ExecContext(r.Context(), `
-		INSERT INTO txn(uid,ts,kind,item_id,silver_delta,gold_delta,note)
-		VALUES(?,?,'buy',?,?,?,'place_trip')`,
-		uid, float64(time.Now().Unix()), giftpond.MapKey, silverDelta, goldDelta); err != nil {
-		fail(w, 500, "机票流水写入失败")
-		return
-	}
-	now := float64(time.Now().Unix())
-	if _, err := tx.ExecContext(r.Context(), `
-		INSERT INTO trip_state(uid,place,remaining_sec,last_consume_ts,purchases,updated_ts)
-		VALUES(?,?,?,?,1,?)
-		ON CONFLICT(uid,place) DO UPDATE SET
-			remaining_sec=remaining_sec+excluded.remaining_sec,
-			last_consume_ts=excluded.last_consume_ts,
-			purchases=purchases+1,
-			updated_ts=excluded.updated_ts`,
-		uid, giftpond.MapKey, float64(giftpond.DurationSeconds), now, now); err != nil {
-		fail(w, 500, "机票状态写入失败")
-		return
-	}
-	if _, err := tx.ExecContext(r.Context(), `
-		INSERT INTO place_access(uid,place,kind,ts) VALUES(?,?, 'trip', ?)
-		ON CONFLICT(uid,place,kind) DO NOTHING`,
-		uid, giftpond.MapKey, now); err != nil {
-		fail(w, 500, "机票访问资格写入失败")
-		return
-	}
-	pending.Status = giftpond.PendingStatusPurchased
-	next, _ := json.Marshal(pending)
-	if _, err := tx.ExecContext(r.Context(), `UPDATE kv SET v=? WHERE k=?`, string(next), giftpond.PendingKey(uid)); err != nil {
-		fail(w, 500, "机票确认状态写入失败")
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		fail(w, 500, "机票购买提交失败")
-		return
-	}
-	write(w, map[string]any{"ok": true, "currency": req.Currency})
 }

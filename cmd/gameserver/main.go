@@ -55,9 +55,6 @@ func main() {
 		os.Exit(1)
 	}
 	srv.SetDB(db)
-	if err := srv.StartLocalAPI(cfg.Game.LocalAPIListen()); err != nil {
-		log.Error("localapi 启动失败", "err", err)
-	}
 	log.Info("SQLite 已连接", "path", cfg.SQLite.Path, "static", cfg.SQLite.StaticPath)
 	if n, err := srv.SyncHookBiteProfiles(ctx); err != nil {
 		log.Warn("鱼钩型号咬口档案初始化失败", "profiles", n, "err", err)

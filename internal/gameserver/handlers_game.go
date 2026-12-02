@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"rf4server/internal/giftpond"
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
 	"rf4server/internal/wiregen"
@@ -522,7 +521,7 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
 			key = v
 		}
 	}
-	key = ctx.Sess.Srv.entryLevelKey(key)
+	key = travelLevelKey(key)
 	nowUnix := time.Now().Unix()
 	body, err := ctx.Sess.Srv.buildMapDobBody(ctx.Sess.Userid, key, nowUnix)
 	if err != nil {
@@ -629,25 +628,8 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
 			key = v
 		}
 	}
-	key = ctx.Sess.Srv.entryLevelKey(key)
+	key = travelLevelKey(key)
 	sess := ctx.Sess
-	if key == giftPondMapKey && !sess.Srv.giftPondEntryAllowed(sess.pushCtx(), sess.Userid) {
-		waitCtx, cancel := context.WithTimeout(
-			context.Background(),
-			time.Duration(giftpond.PendingSeconds)*time.Second,
-		)
-		defer cancel()
-		if _, err := sess.Srv.beginGiftPondPurchase(waitCtx, sess.Userid); err != nil {
-			ctx.Log.Warn("创建福袋机票确认失败", "uid", sess.Userid, "err", err)
-			ctx.ReplyFailure("System.InvalidOperationException", "福袋机票确认创建失败，请重试")
-			return nil, true
-		}
-		if err := sess.Srv.waitGiftPondPurchase(waitCtx, sess.Userid); err != nil {
-			ctx.Log.Info("福袋机票确认未完成", "uid", sess.Userid, "err", err)
-			ctx.ReplyFailure("System.InvalidOperationException", err.Error())
-			return nil, true
-		}
-	}
 	// 凭证地图不再在入口一律拒绝：settleTravel 在同一事务内判断有效
 	// trip/buyout/house 是否免票；无有效凭证时按普通切图费收费，余额不足
 	// 则整体回滚。这样票到期后可以重新付费进入，也不会无扣款绕过切图结算。
@@ -717,12 +699,10 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
 	// 只写回位置、不收旅费。
 	charge := requested != ""
 	if charge {
-		level = srv.entryLevelKey(requested)
+		level = travelLevelKey(requested)
 		scene = sceneForLevel(level)
 	}
-	if target := srv.entryLevelKey(level); target != level {
-		level, scene, spot = target, sceneForLevel(target), 0
-	}
+	level = travelLevelKey(level)
 	if scene == "" {
 		scene = sceneForLevel(level)
 	}
@@ -732,14 +712,6 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
 	// 买断/有效钓鱼游/房屋免票，否则扣银币门票。
 	if !charge && srv.loginRestoreTripExpired(sess.pushCtx(), uid, level) {
 		ctx.Log.Info("1/13 上次地图钓鱼游已到期，回出生地图", "level", level)
-		level, scene, spot = spawnLevelKey, sceneForLevel(spawnLevelKey), 0
-	}
-	if level == giftPondMapKey && !srv.giftPondEntryAllowed(sess.pushCtx(), uid) {
-		if charge {
-			ctx.ReplyFailure("System.InvalidOperationException", "请先购买福袋池塘飞机票")
-			return nil, true
-		}
-		ctx.Log.Info("1/13 无有效福袋机票，回出生地图", "level", level)
 		level, scene, spot = spawnLevelKey, sceneForLevel(spawnLevelKey), 0
 	}
 

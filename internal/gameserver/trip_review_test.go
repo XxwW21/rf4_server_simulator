@@ -9,12 +9,9 @@ package gameserver
 
 import (
 	"context"
-	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 
-	"rf4server/internal/giftpond"
 	"rf4server/internal/logging"
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
@@ -25,123 +22,6 @@ func tripReviewCtx(srv *Server, uid int64, tree *proto.Value) *Ctx {
 	sess.startedAt = time.Now().Add(-time.Minute)
 	sess.closed.Store(true)
 	return &Ctx{Sess: sess, Main: 1, Sub: 14, Tree: tree, DecodeOK: true, Log: logging.Discard()}
-}
-
-func TestGiftPondTravelRequiresActivePlaneTicket(t *testing.T) {
-	srv, db := newEconomyTxTestServer(t)
-	ctx := context.Background()
-	const uid = int64(1000090)
-	if _, err := db.EnsureProfile(ctx, uid); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.TunableSet(ctx, giftPondEnabledKey, "1", "test"); err != nil {
-		t.Fatal(err)
-	}
-	expireTunables(srv)
-
-	travel := func() (bool, []byte) {
-		c := tripReviewCtx(srv, uid, proto.Args524(proto.StrVal(giftPondMapKey)))
-		body, handled := hTravel(c)
-		return handled, body
-	}
-	type travelResult struct {
-		handled bool
-		body    []byte
-	}
-	result := make(chan travelResult, 1)
-	go func() {
-		handled, body := travel()
-		result <- travelResult{handled: handled, body: body}
-	}()
-	select {
-	case got := <-result:
-		raw, found, kvErr := db.KVGet(ctx, giftpond.PendingKey(uid))
-		t.Fatalf("无飞机票时 1/14 应等待启动器确认，实际立即返回: handled=%v body=%v pending=%q found=%v err=%v",
-			got.handled, got.body != nil, raw, found, kvErr)
-	case <-time.After(100 * time.Millisecond):
-	}
-	raw, ok, err := db.KVGet(ctx, giftpond.PendingKey(uid))
-	if err != nil || !ok {
-		t.Fatalf("缺少待购票确认: ok=%v err=%v", ok, err)
-	}
-	var pending giftpond.Pending
-	if err := json.Unmarshal([]byte(raw), &pending); err != nil || pending.ID == "" {
-		t.Fatalf("待购票确认格式错误: %q err=%v", raw, err)
-	}
-	if loc, err := db.GetPlayerLocation(ctx, uid); err == nil && loc != nil && loc.LevelKey == giftPondMapKey {
-		t.Fatal("购票确认前不得写入福袋地图位置")
-	}
-
-	if _, err := db.SQL.Exec(`UPDATE profile SET silver=99999999, gold=1000 WHERE uid=?`, uid); err != nil {
-		t.Fatal(err)
-	}
-	now := float64(time.Now().Unix())
-	if _, err := db.SQL.Exec(`
-		INSERT INTO trip_state(uid,place,remaining_sec,last_consume_ts,purchases,updated_ts)
-		VALUES(?,?,?,?,1,?)`,
-		uid, giftPondMapKey, float64(giftpond.DurationSeconds), now, now); err != nil {
-		t.Fatal(err)
-	}
-	pending.Status = giftpond.PendingStatusPurchased
-	next, _ := json.Marshal(pending)
-	if err := db.KVSet(ctx, giftpond.PendingKey(uid), string(next)); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case got := <-result:
-		if !got.handled || got.body == nil {
-			t.Fatalf("购票确认后进入失败: handled=%v body=%v", got.handled, got.body != nil)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("购票确认后 1/14 未继续")
-	}
-	loc, err := db.GetPlayerLocation(ctx, uid)
-	if err != nil || loc == nil || loc.LevelKey != giftPondMapKey {
-		t.Fatalf("持票进入未落库: loc=%+v err=%v", loc, err)
-	}
-}
-
-func TestGiftPondLoginRestoreWithoutTicketFallsBackToSpawn(t *testing.T) {
-	srv, db := newEconomyTxTestServer(t)
-	ctx := context.Background()
-	const uid = int64(1000092)
-	if _, err := db.EnsureProfile(ctx, uid); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.TunableSet(ctx, giftPondEnabledKey, "1", "test"); err != nil {
-		t.Fatal(err)
-	}
-	expireTunables(srv)
-	if err := db.SetPlayerLocation(ctx, uid, giftPondMapKey, "", 0); err != nil {
-		t.Fatal(err)
-	}
-	c := tripReviewCtx(srv, uid, proto.Args524())
-	c.Main, c.Sub = 1, 13
-	body, handled := hEnterMap(c)
-	if !handled || body == nil {
-		t.Fatalf("无票登录恢复应回一图: handled=%v body=%v", handled, body != nil)
-	}
-	level, _ := decodeLocator(t, srv, body)
-	if level != spawnLevelKey {
-		t.Fatalf("无票登录恢复回 %q，期望 %q", level, spawnLevelKey)
-	}
-}
-
-func TestGiftPondBeginPurchasePersists(t *testing.T) {
-	srv, db := newEconomyTxTestServer(t)
-	ctx := context.Background()
-	const uid = int64(1000093)
-	if _, err := db.EnsureProfile(ctx, uid); err != nil {
-		t.Fatal(err)
-	}
-	pending, err := srv.beginGiftPondPurchase(ctx, uid)
-	if err != nil || pending.ID == "" {
-		t.Fatalf("begin purchase: %+v err=%v", pending, err)
-	}
-	raw, ok, err := db.KVGet(ctx, giftpond.PendingKey(uid))
-	if err != nil || !ok || !strings.Contains(raw, pending.ID) {
-		t.Fatalf("pending not persisted: raw=%q ok=%v err=%v", raw, ok, err)
-	}
 }
 
 // TestTravelLockedVoucherMapRejected 审查 P1 回归：无有效 trip/buyout/house

@@ -125,22 +125,6 @@ func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metr
 	if storage, ok := store.(*SQLiteStore); ok {
 		accountPortal := portal.New(storage.DB, s.useridForRemote)
 		s.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/api/launcher/gift-pond" {
-				if r.Method != http.MethodGet {
-					w.Header().Set("Allow", http.MethodGet)
-					http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-					return
-				}
-				value, _, err := storage.DB.TunableGet(r.Context(), "giftpond_enabled")
-				if err != nil {
-					http.Error(w, "activity status unavailable", http.StatusServiceUnavailable)
-					return
-				}
-				w.Header().Set("Cache-Control", "no-store")
-				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(map[string]bool{"enabled": value == "1"})
-				return
-			}
 			if strings.HasPrefix(r.URL.Path, "/portal/") {
 				accountPortal.ServeHTTP(w, r)
 				return

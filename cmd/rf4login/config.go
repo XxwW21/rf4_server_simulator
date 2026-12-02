@@ -11,11 +11,10 @@ import (
 
 // Config 登陆器本地配置，与 exe 同目录的 config.json。
 type Config struct {
-	Server          string `json:"server"` // 保留字段仅为兼容旧配置文件；运行时被硬编码值覆盖
-	Username        string `json:"username"`
-	PasswordCipher  string `json:"password_cipher"` // DPAPI 密文的 base64，绝不落明文
-	GamePath        string `json:"game_path"`
-	GiftPondConsent bool   `json:"gift_pond_consent,omitempty"`
+	Server         string `json:"server"`          // 保留字段仅为兼容旧配置文件；运行时被硬编码值覆盖
+	Username       string `json:"username"`
+	PasswordCipher string `json:"password_cipher"` // DPAPI 密文的 base64，绝不落明文
+	GamePath       string `json:"game_path"`
 }
 
 // SecretProtector 本机密钥保护抽象；Windows 上是 DPAPI，测试用假实现。

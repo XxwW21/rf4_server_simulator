@@ -10,6 +10,12 @@ import (
 	"rf4server/internal/store"
 )
 
+func (s *Server) invalidateTunables() {
+	s.tunMu.Lock()
+	s.tunAt = time.Time{}
+	s.tunMu.Unlock()
+}
+
 func sendGearAssistantForTest(t *testing.T, s *Server, sess *Session, text string) {
 	t.Helper()
 	if s.DB != nil {

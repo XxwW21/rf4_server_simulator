@@ -22,10 +22,6 @@
 | 载荷与断损 | `gear_damage.go`、`gear_physics.go`、`reel_fight_wear.go` | 无单一入口：断件 `breakLineOrRodWithLineOut`、`resolveGearBreak`／扣线 `lineLossTx`／承力上限 `gearWeightCapKg`、`gearWeightCapForRig`／搏鱼轮耗 `fightReelCache → settleFightReelWear` | `gear_damage_test.go`、`line_break_loss_test.go`、`reel_fight_wear_test.go` |
 | 搏鱼与结算 | `handlers_game.go`、`catch_settlement.go`、`progress_ops.go` | 结算唯一入口 `settleCatchOnceWithQualification`（回执 `catchReceipt`）；入护 `fishingKeep`、放生 `fishingRelease`、收竿 `fishingEndSettle` 都收敛到它 | `catch_settlement_test.go`、`fishing_contract_test.go`、`fishing_atomic_test.go` |
 | 持久化与恢复 | `fishing_persist.go`、`catch_recovery.go`、`../store/repos_fishing_state.go` | 恢复唯一入口 `resumeFishingState`；未结算鱼 `recoverCompletedCatchOnLogin` | `fishing_persist_test.go`、`catch_recovery_test.go`、`fish_bite_race_test.go` |
-| 福袋池塘（开关/派袋/上限） | `native_giftpond.go`、`gift_pond_daily.go`、`dev_giftpond.go` | 门控 `giftPondActive`；标记 `maybeMarkGiftBagCatch`（固定 `gift_bag_4`）；计数 `giftPondDailyBumpTx`（kv 键 `gift_pond_daily:<uid>:<yyyymmdd>`）；本机接口 `StartLocalAPI` | `native_giftpond_test.go`、`gift_pond_daily_test.go`、`dev_giftpond_test.go` |
-| 福袋到手结算 | `native_giftpond_result.go`、`progress_ops.go` | 唯一入口 `settleNativeGiftCatch`（回执 `giftBagReceipt`，复用 catch-settlement kv 键空间）；801.f4 来源码 2 礼物行 | `native_giftpond_result_test.go` |
-| 福袋开启 | `gift_bag_open.go`、`world.go` | 4/8 拦截 `useGiftBag`；奖励池 `giftBagRewardPool`（tunable `gift_bag_rewards`） | `gift_bag_open_test.go` |
-| 福袋机票游戏内弹窗 | `cmd/rf4login/giftpond_ui_windows.go`、`cmd/rf4login/giftpond_ui_agent.js` | 启动器 `startGiftPondNativeUI`；脚本调用 `RUIMessageBox.abnpfjldhld`；控制文件 `rf4_giftpond_ui/control.json` 双向回传 | `giftpond_ui_windows_test.go` |
 
 ## 系统层
 

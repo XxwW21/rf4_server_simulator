@@ -232,9 +232,6 @@ func hItemUse(ctx *Ctx) ([]byte, bool) {
 	if body, handled := srv.useGiftBox(ctx); handled {
 		return body, true
 	}
-	if body, handled := srv.useGiftBag(ctx); handled {
-		return body, true
-	}
 	if body, handled := srv.useMembershipItem(ctx); handled {
 		return body, true
 	}
@@ -510,26 +507,8 @@ type placeTripPrice struct {
 // 不含票价），服务端按实抓价整段校验；Silver/Gold 为 0 表示该币种价格未
 // 实抓，该币种购票一律拒绝（不回落客户端报价，审查 P1），实抓后补录。
 var placeTripPrices = map[string]placeTripPrice{
-	"level_018_moskitnoe": {Silver: 29800, Gold: 45},       // 铜湖 298 银（2026-11-05 实抓）/ 0.45 金（面板价读数，金币报文未实抓，待实抓校准）
-	"level_012_north_sea": {Silver: 139500, Gold: 95},      // 挪威海 1395 银（2026-11-05）/ 0.95 金（2026-11-11 23:52 实抓 gold=true price=95）
-	giftPondMapKey:        {Silver: 10_000_000, Gold: 500}, // 福袋池塘 100000 银 / 5 金
-}
-
-// tripDurationSecForPlace 返回指定钓鱼游的单次时长。福袋池塘固定 30 分钟，
-// 其他钓鱼游继续使用全局 trip_duration_sec 配置。
-func (s *Server) tripDurationSecForPlace(ctx context.Context, place string) int64 {
-	if place == giftPondMapKey {
-		return 30 * 60
-	}
-	return s.currentTripDurationSec(ctx)
-}
-
-// tripPurchaseLimit 返回单地点可购买的次数。0 表示不限购。
-func tripPurchaseLimit(place string) int {
-	if place == giftPondMapKey {
-		return 0
-	}
-	return tripMaxPurchases
+	"level_018_moskitnoe": {Silver: 29800, Gold: 45},  // 铜湖 298 银（2026-11-05 实抓）/ 0.45 金（面板价读数，金币报文未实抓，待实抓校准）
+	"level_012_north_sea": {Silver: 139500, Gold: 95}, // 挪威海 1395 银（2026-11-05）/ 0.95 金（2026-11-11 23:52 实抓 gold=true price=95）
 }
 
 // parsePlaceTripArgs 解析 3/38 请求 [地图 key, bool, 价格]。
@@ -576,14 +555,10 @@ func hPlaceTripTx(ctx *Ctx) ([]byte, bool) {
 	}
 	uid := ctx.Sess.Userid
 	place, gold, price := parsePlaceTripArgs(ctx.Tree)
-	durSec := srv.tripDurationSecForPlace(ctx.Sess.pushCtx(), place)
+	durSec := srv.currentTripDurationSec(ctx.Sess.pushCtx())
 	if !validLevelKey(place) || price <= 0 {
 		ctx.Log.Warn("3/38 参数无效", "place", place, "gold", gold, "price", price)
 		ctx.ReplyFailure("System.InvalidOperationException", "钓鱼游购买参数无效")
-		return nil, true
-	}
-	if place == giftPondMapKey && !srv.giftPondEnabled() {
-		ctx.ReplyFailure("System.InvalidOperationException", "福袋池塘活动未开放")
 		return nil, true
 	}
 	// 票价必须整段走固定票价表，不能回落客户端报价：购票面板价格由客户端
@@ -630,7 +605,7 @@ func hPlaceTripTx(ctx *Ctx) ([]byte, bool) {
 		ctx.Log.Warn("3/38 读取钓鱼游状态失败", "place", place, "err", err)
 		return nil, false
 	}
-	if limit := tripPurchaseLimit(place); limit > 0 && purchases >= int64(limit) {
+	if purchases >= tripMaxPurchases {
 		ctx.Log.Info("3/38 购买次数已达上限", "place", place, "purchases", purchases)
 		ctx.ReplyFailure("System.InvalidOperationException", "该钓鱼游购买次数已达上限")
 		return nil, true
