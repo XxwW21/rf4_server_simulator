@@ -1,0 +1,268 @@
+//go:build windows && rf4logindiag
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/windows"
+
+	"rf4server/internal/config"
+	"rf4server/internal/gateway"
+	"rf4server/internal/logging"
+	"rf4server/internal/store"
+)
+
+func main() {
+	if err := runDiagnostic(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, "按回车关闭")
+		_, _ = fmt.Scanln()
+		os.Exit(1)
+	}
+}
+
+func runDiagnostic() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(exe)
+	gamePath := findGameExecutable(dir)
+	if gamePath == "" {
+		return errors.New(gameDirectoryHint)
+	}
+	lockName, err := windows.UTF16PtrFromString(`Global\RF4LoginHostsSession`)
+	if err != nil {
+		return err
+	}
+	lock, err := windows.CreateMutex(nil, false, lockName)
+	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		_ = windows.CloseHandle(lock)
+		return errors.New("请先关闭正在运行的 RF4 登录器")
+	}
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(lock)
+
+	logFile, err := os.Create(filepath.Join(dir, "rf4-login-probe.log"))
+	if err != nil {
+		return err
+	}
+	defer logFile.Close()
+	report := log.New(io.MultiWriter(os.Stdout, logFile), "", log.Ltime|log.Lmicroseconds)
+	temporary, err := os.MkdirTemp("", "rf4-login-probe-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(temporary)
+	db, err := store.Open(filepath.Join(temporary, "probe.db"))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := db.Migrate(); err != nil {
+		return err
+	}
+	cfg := config.Gateway{
+		LoginDomain: loginDomains[0], RequireAccount: true,
+		CertFile:      filepath.Join(temporary, "gateway.crt"),
+		KeyFile:       filepath.Join(temporary, "gateway.key"),
+		UseridMapFile: filepath.Join(temporary, "ip-uids.json"),
+		AdvertiseHost: "127.0.0.1",
+		AdvertisePort: 9341,
+	}
+	if err := gateway.EnsureCert(cfg.CertFile, cfg.KeyFile, cfg.LoginDomain, nil); err != nil {
+		return err
+	}
+	pool, err := LoadCAPool(cfg.CertFile)
+	if err != nil {
+		return err
+	}
+	logger := logging.Discard()
+	login, err := gateway.NewLoginServer(cfg, gateway.NewSQLiteStore(db, logger), logger, nil)
+	if err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	observe := observeDiagnosticRequests(login.DiagnosticHandler(), report)
+	newProbe := func() *http.Server {
+		return &http.Server{
+			ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 12 * time.Second,
+			Handler: observe, ErrorLog: log.New(io.Discard, "", 0),
+		}
+	}
+	probe := newProbe()
+	defer probe.Close()
+	go func() {
+		if err := probe.ServeTLS(listener, cfg.CertFile, cfg.KeyFile); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			report.Printf("测试网关停止: %v", err)
+		}
+	}()
+
+	proxyCertPath := filepath.Join(dir, "proxy.crt")
+	proxyCert, err := ensureProxyCert(proxyCertPath, filepath.Join(dir, "proxy.key"))
+	if err != nil {
+		return err
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	certCtx, cancelCert := context.WithTimeout(ctx, 15*time.Second)
+	err = ensureCAInstalled(certCtx, proxyCertPath)
+	cancelCert()
+	if err != nil {
+		return err
+	}
+	proxy, err := startProxy(ctx, proxyListenAddr, listener.Addr().String(), proxyCert, pool, report.Printf)
+	if err != nil {
+		return err
+	}
+	defer proxy.Close()
+	httpListener, err := net.Listen("tcp", net.JoinHostPort(proxyLoopbackIP, "80"))
+	if err != nil {
+		return fmt.Errorf("监听游戏 HTTP 端口失败: %w", err)
+	}
+	defer httpListener.Close()
+	plainProbe := newProbe()
+	defer plainProbe.Close()
+	go func() {
+		if err := plainProbe.Serve(httpListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			report.Printf("测试 HTTP 监听停止: %v", err)
+		}
+	}()
+	hostsPath := filepath.Join(os.Getenv("SystemRoot"), "System32", "drivers", "etc", "hosts")
+	defer func() {
+		if err := applyHostsBlock(hostsPath, ""); err != nil {
+			report.Printf("清理游戏域名映射失败: %v", err)
+		}
+	}()
+	if err := applyHostsBlock(hostsPath, renderHostsBlock(proxyLoopbackIP, loginDomains)); err != nil {
+		return err
+	}
+	report.Print("测试网关已就绪。没有预先登录或绑定账号。请在游戏内用测试数据尝试登录。")
+	cmd := exec.CommandContext(ctx, gamePath, "-region", "CN")
+	cmd.Dir = dir
+	return cmd.Run()
+}
+
+// The gateway sees a documentation-only, unbound address, so the normal account
+// gate applies even though the diagnostic listener itself is loopback-only.
+func observeDiagnosticRequests(next http.Handler, logger *log.Logger) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = "203.0.113.20:5000"
+		mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		kind := "other"
+		var fields []string
+		if mediaType == "application/json" || mediaType == "application/x-www-form-urlencoded" {
+			kind = mediaType
+			const limit = 4096
+			original := r.Body
+			prefix, err := io.ReadAll(io.LimitReader(original, limit+1))
+			r.Body = diagnosticBody{Reader: io.MultiReader(bytes.NewReader(prefix), original), Closer: original}
+			if err == nil && len(prefix) <= limit {
+				fields = diagnosticFields(kind, prefix)
+			}
+		} else if r.ContentLength == 0 {
+			kind = "none"
+		}
+		response := &diagnosticResponse{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(response, r)
+		logger.Printf("HTTP method=%s route=%s type=%s length=%d fields=%v status=%d",
+			diagnosticMethod(r.Method), diagnosticRoute(r.URL), kind, r.ContentLength, fields, response.status)
+	})
+}
+
+type diagnosticBody struct {
+	io.Reader
+	io.Closer
+}
+
+type diagnosticResponse struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *diagnosticResponse) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func diagnosticMethod(method string) string {
+	switch method {
+	case "GET", "POST", "PUT", "PATCH", "HEAD", "OPTIONS", "DELETE":
+		return method
+	default:
+		return "other"
+	}
+}
+
+var diagnosticRoutePart = regexp.MustCompile(`^(?:lv[0-9]{1,4}|v[0-9]{1,4}|login(?:\.php|-link)?|logon|portal|api|account|session|auth|oauth|token|profile|authorize|signin|authenticate|game|rf4|client|healthz)$`)
+
+func diagnosticRoute(u *url.URL) string {
+	path := u.Path
+	for _, host := range loginDomains {
+		path = strings.ReplaceAll(path, "https://"+host+"/", "")
+		path = strings.ReplaceAll(path, "http://"+host+"/", "")
+	}
+	parts := strings.Split(path, "/")
+	for i, part := range parts {
+		if part != "" && !diagnosticRoutePart.MatchString(part) {
+			parts[i] = "{redacted}"
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
+var diagnosticFieldName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,29}$`)
+
+func diagnosticFields(mediaType string, body []byte) []string {
+	var keys []string
+	if mediaType == "application/json" {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(body, &fields) != nil {
+			return nil
+		}
+		for field := range fields {
+			keys = append(keys, field)
+		}
+	} else {
+		fields, err := url.ParseQuery(string(body))
+		if err != nil {
+			return nil
+		}
+		for field := range fields {
+			keys = append(keys, field)
+		}
+	}
+	visible := keys[:0]
+	for _, key := range keys {
+		if diagnosticFieldName.MatchString(key) {
+			visible = append(visible, key)
+		}
+	}
+	sort.Strings(visible)
+	return visible
+}
