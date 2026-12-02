@@ -32,6 +32,12 @@ import (
 )
 
 func main() {
+	// Console selection can pause writes and stall a request handled by this process.
+	input := windows.Handle(os.Stdin.Fd())
+	var mode uint32
+	if windows.GetConsoleMode(input, &mode) == nil {
+		_ = windows.SetConsoleMode(input, (mode|windows.ENABLE_EXTENDED_FLAGS)&^windows.ENABLE_QUICK_EDIT_MODE)
+	}
 	if err := runDiagnostic(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		fmt.Fprintln(os.Stderr, "按回车关闭")
@@ -69,7 +75,7 @@ func runDiagnostic() error {
 		return err
 	}
 	defer logFile.Close()
-	report := log.New(io.MultiWriter(os.Stdout, logFile), "", log.Ltime|log.Lmicroseconds)
+	report := log.New(logFile, "", log.Ltime|log.Lmicroseconds)
 	temporary, err := os.MkdirTemp("", "rf4-login-probe-")
 	if err != nil {
 		return err
@@ -163,6 +169,7 @@ func runDiagnostic() error {
 		return err
 	}
 	report.Print("测试网关已就绪。没有预先登录或绑定账号。请在游戏内用测试数据尝试登录。")
+	fmt.Println("测试网关已就绪。请在游戏内用测试数据尝试登录。详情见 rf4-login-probe.log。")
 	cmd := exec.CommandContext(ctx, gamePath, "-region", "CN")
 	cmd.Dir = dir
 	return cmd.Run()
