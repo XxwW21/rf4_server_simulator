@@ -77,3 +77,8 @@ func localCastWaterDepthM(levelKey string, x, z float64) (float64, bool) {
 	}
 	return loadCastWaterDepth().lookup(levelKey, x, z)
 }
+
+func castWaterTooShallow(levelKey string, x, z float64, minDepthCM int64) bool {
+	depthM, known := localCastWaterDepthM(levelKey, x, z)
+	return known && depthM*100 < float64(minDepthCM)
+}

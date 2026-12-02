@@ -135,6 +135,18 @@ func TestBaitDepthGateFloatCannotExceedSetDepth(t *testing.T) {
 	}
 }
 
+func TestBaitDepthGateBottomCannotSkipDescent(t *testing.T) {
+	srv := &Server{}
+	fall := time.Now()
+	st := &FishState{RigType: 12, DepthCM: 300, FallTs: fall, BaitDepthM: 3.6488, BaitDepthSeen: true}
+	if srv.baitDepthGateReachedLocked(st, fall.Add(2*time.Second), bottomBaitMinDepthCM) {
+		t.Fatal("a 3.65m report must not pass the 1m gate after two seconds of descent")
+	}
+	if !srv.baitDepthGateReachedLocked(st, fall.Add(4*time.Second), bottomBaitMinDepthCM) {
+		t.Fatal("a bottom rig should pass its descent gate at exactly 1m")
+	}
+}
+
 func TestBaitDepthGateFloatStillTracksDescent(t *testing.T) {
 	srv := &Server{}
 	now := time.Now()

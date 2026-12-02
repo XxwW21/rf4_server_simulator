@@ -55,7 +55,7 @@ func TestLocalCastWaterDepthGeneratedLake(t *testing.T) {
 	if g == nil {
 		t.Fatal("could not read generated lake grid")
 	}
-	for _, p := range [][3]float64{{369, 435, .241}, {378, 435, 1.010}, {360, 411, 4.000}} {
+	for _, p := range [][3]float64{{369, 435, .241}, {378, 435, 1.010}, {360, 411, 4.000}, {263, 435, .197}, {264, 436, .405}} {
 		if got, ok := g.lookup("level_001_lake", p[0], p[1]); !ok || math.Abs(got-p[2]) > .002 {
 			t.Errorf("world (%v,%v) got %.6fm %v, want %.3fm", p[0], p[1], got, ok, p[2])
 		} else {

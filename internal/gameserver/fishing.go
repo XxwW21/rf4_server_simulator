@@ -276,8 +276,8 @@ func (s *Server) baitDepthForBiteCMLocked(st *FishState, now time.Time) int64 {
 }
 
 // baitDepthGateReachedLocked decides whether the pre-spawn depth gate is
-// satisfied. In float fishing the client's 14/7 f9 can exceed the set depth
-// by metres, so the float's estimated descent bounds that observation.
+// satisfied. The client's 14/7 f9 can be too high during freshwater descent,
+// so float and bottom rigs bound it by their estimated descent.
 // Missing observations fall back to the local estimate. Marine rigs fail open
 // only when neither source is available, avoiding a fabricated 60-second sink.
 func (s *Server) baitDepthGateReachedLocked(st *FishState, now time.Time, minDepthCM int64) bool {
@@ -286,7 +286,7 @@ func (s *Server) baitDepthGateReachedLocked(st *FishState, now time.Time, minDep
 	}
 	if st.BaitDepthSeen {
 		observedCM := int64(math.Round(st.BaitDepthM * 100))
-		if floatRigTypes[st.RigType] {
+		if floatRigTypes[st.RigType] || (bottomRigTypes[st.RigType] && !marineRigType(st.RigType)) {
 			observedCM = min(observedCM, st.effectiveBaitDepthCMLocked(now))
 		}
 		return observedCM >= minDepthCM
@@ -3366,7 +3366,9 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 		return
 	}
 	if minDepth := s.minBaitDepthCMForRig(st.RigType); minDepth > 0 {
-		if !s.baitDepthGateReachedLocked(st, now, minDepth) {
+		if !s.baitDepthGateReachedLocked(st, now, minDepth) ||
+			(bottomRigTypes[st.RigType] && !marineRigType(st.RigType) && st.HasCastPos &&
+				castWaterTooShallow(s.currentLevel(uid), st.CastPosX, st.CastPosZ, minDepth)) {
 			// 饵还没达到派鱼门槛：继续按短轮询检查，不生成鱼。
 			wait := 500 * time.Millisecond
 			if marineRigType(st.RigType) {
