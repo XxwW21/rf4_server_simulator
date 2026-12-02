@@ -5,6 +5,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -222,6 +227,7 @@ func adaptDiagnosticLogin(next http.Handler, logger *log.Logger) http.Handler {
 			http.Error(w, "account required", http.StatusUnauthorized)
 			return
 		}
+		logger.Printf("game_auth=password_format %s", diagnosticPasswordFormat(password))
 		body, err := json.Marshal(map[string]string{"username": user, "password": password})
 		if err != nil {
 			http.Error(w, "authentication unavailable", http.StatusInternalServerError)
@@ -249,6 +255,43 @@ func adaptDiagnosticLogin(next http.Handler, logger *log.Logger) http.Handler {
 		clean.RequestURI = clean.URL.RequestURI()
 		next.ServeHTTP(w, clean)
 	})
+}
+
+// Compare only against the public test fixture. Never log the supplied value
+// or any digest, and never treat an encoding match as successful authentication.
+func diagnosticPasswordFormat(received string) string {
+	password := []byte(diagnosticFixturePassword)
+	if received == diagnosticFixturePassword {
+		return "fixture=plaintext"
+	}
+	md5Sum := md5.Sum(password)
+	sha1Sum := sha1.Sum(password)
+	sha256Sum := sha256.Sum256(password)
+	for _, candidate := range []struct {
+		name string
+		sum  []byte
+	}{{"md5", md5Sum[:]}, {"sha1", sha1Sum[:]}, {"sha256", sha256Sum[:]}} {
+		if strings.EqualFold(received, hex.EncodeToString(candidate.sum)) {
+			return "fixture=" + candidate.name + "_hex"
+		}
+		for _, encoding := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+			if received == encoding.EncodeToString(candidate.sum) {
+				return "fixture=" + candidate.name + "_base64"
+			}
+		}
+	}
+	for _, encoding := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if received == encoding.EncodeToString(password) {
+			return "fixture=base64"
+		}
+	}
+	kind := "other"
+	if _, err := hex.DecodeString(received); err == nil {
+		kind = "hex"
+	} else if _, err := base64.StdEncoding.DecodeString(received); err == nil {
+		kind = "base64-shaped"
+	}
+	return fmt.Sprintf("fixture=no_match shape=%s length=%d", kind, len(received))
 }
 
 // The gateway sees a documentation-only, unbound address, so the normal account
