@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,25 +19,12 @@ const fishQueryContactName = "查鱼助手"
 func hSocialMembers(ctx *Ctx) ([]byte, bool) {
 	s := ctx.Sess.Srv
 	ids := []uint32{uint32(fishQueryContactUID)}
-	seen := map[int64]bool{fishQueryContactUID: true}
-	virtualCount := 1
 	if s.gearAssistantEnabled() {
 		ids = append(ids, uint32(gearAssistantUID))
-		seen[gearAssistantUID] = true
-		virtualCount = 2
 	}
-	s.mu.Lock()
-	for _, peer := range s.sessions {
-		if peer != nil && !peer.Closed() && peer.Userid > 0 && !seen[peer.Userid] {
-			ids = append(ids, uint32(peer.Userid))
-			seen[peer.Userid] = true
-		}
-	}
-	s.mu.Unlock()
-	sort.Slice(ids[virtualCount:], func(i, j int) bool {
-		return ids[virtualCount+i] < ids[virtualCount+j]
-	})
-	return encodeSocialTree(ctx, proto.U32Arr(ids))
+	_, members := s.publicChatAudience(sessChannel(ctx.Sess))
+	slices.Sort(members)
+	return encodeSocialTree(ctx, proto.U32Arr(append(ids, members...)))
 }
 
 const fishQueryHelp = "发送：鱼名 [地图]\n例如：河鲈；河鲈 下通古斯卡河。\n鱼名支持拼音前缀，如“圆腹”或“yuanfu”；多种匹配直接取第一种。\n默认当前地图，按路亚、手杆、底钓分组推荐，每组最多三条方案（区域、鱼饵和钓法）。仅支持已核对坐标的地图；按当前条件估算理论条/小时，不含客户端等待、非实际鱼获。\n查询一般很快；复杂地图请预留约3秒，结果通过个人消息返回。\n\n" +

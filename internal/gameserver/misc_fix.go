@@ -312,6 +312,31 @@ func sessChannel(sess *Session) chatChannel {
 	return def
 }
 
+// publicChatAudience returns the sessions that receive messages and the unique
+// player IDs used for the roster and count of the same channel.
+func (s *Server) publicChatAudience(room chatChannel) ([]*Session, []uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var peers []*Session
+	var members []uint32
+	seen := make(map[int64]bool)
+	for _, sess := range s.sessions {
+		if sess == nil || sess.Closed() || sess.Userid <= 0 || isVirtualContact(sess.Userid) {
+			continue
+		}
+		ch := sessChannel(sess)
+		if ch.Name != room.Name || ch.Region != room.Region || ch.Private {
+			continue
+		}
+		peers = append(peers, sess)
+		if !seen[sess.Userid] {
+			members = append(members, uint32(sess.Userid))
+			seen[sess.Userid] = true
+		}
+	}
+	return peers, members
+}
+
 // buildChatEchoPush 构造 24/27 公聊回显推送，合同形状为 [obj:401, str, u32]：
 //
 //	args[0] = 401 lfbdbaffeai{f0 消息类型(0=玩家发言 CHAT_KIND_SAY), f1 文本,
@@ -713,23 +738,12 @@ func fishKVElem(key byte, weight uint32, typed bool) []byte {
 // 返回当前公共聊天频道。客户端没有频道时聊天输入框不会发送 24/10。
 func hSocialCurrent(ctx *Ctx) ([]byte, bool) {
 	ch := sessChannel(ctx.Sess)
-	srv := ctx.Sess.Srv
-	srv.mu.Lock()
-	users := int64(0)
-	for _, sess := range srv.sessions {
-		if sess != nil && !sess.Closed() {
-			users++
-		}
-	}
-	srv.mu.Unlock()
-	if users < 1 {
-		users = 1
-	}
+	_, members := ctx.Sess.Srv.publicChatAudience(ch)
 	obj := wiregen.MustMakeObj("godhiicbgng", map[int]*proto.Value{
 		0: proto.StrVal(ch.Name),
 		1: proto.StrVal("公共频道"),
 		2: proto.StrVal(ch.Region),
-		3: proto.U32(uint32(users)),
+		3: proto.U32(uint32(len(members))),
 		4: proto.U32(0), // 0=Public
 		5: proto.Bool(false),
 		6: proto.Null(), // 成员列表懒加载
@@ -765,7 +779,7 @@ func hSocialMove(ctx *Ctx) ([]byte, bool) {
 // hSocialPublic 处理 24/10 公聊，命令本身不返回响应。
 //
 // 普通发言通过 24/27 回显，客户端只接受 27..31 的聊天推送，不能直接推送 24/10。
-// 推送由 buildChatEpochPush 构造并经过形状合同校验。空消息不广播；
+// 推送由 buildChatEchoPush 构造并经过形状合同校验。空消息不广播；
 // GM 指令不回显原文也不广播。
 func hSocialPublic(ctx *Ctx) ([]byte, bool) {
 	msg := argFirstStr(ctx.Tree)
@@ -776,30 +790,12 @@ func hSocialPublic(ctx *Ctx) ([]byte, bool) {
 		ctx.Log.Info("24/10 GM 指令（Go 未实现，不回显）", "text", msg)
 		return nil, true
 	}
-	ch := sessChannel(ctx.Sess)
 	// 外层 locationId 发空串：客户端 peilhchjenn 对频道名做严格相等校验，
 	// 带 [CN] 或 sessChannel 默认名都不匹配当前标签页而被静默丢弃；空串
 	// 无条件放行（与 pushChatProbe 同一结论，2026-11-04 反编译+对照实证）。
-	loc := ""
-	users := ch.Users
-	if users < 1 {
-		users = 1
-	}
-	// 公聊广播给所有在线会话；只回显发送者会导致多人频道互相看不到。
-	srv := ctx.Sess.Srv
-	srv.mu.Lock()
-	peers := make([]*Session, 0, len(srv.sessions))
-	for _, sess := range srv.sessions {
-		if sess != nil && !sess.Closed() {
-			peers = append(peers, sess)
-		}
-	}
-	srv.mu.Unlock()
-	if int64(len(peers)) > users {
-		users = int64(len(peers))
-	}
+	peers, members := ctx.Sess.Srv.publicChatAudience(sessChannel(ctx.Sess))
 	for _, sess := range peers {
-		sess.Push(24, 27, buildChatEchoPush(loc, msg, uint64(ctx.Sess.Userid), uint32(users)))
+		sess.Push(24, 27, buildChatEchoPush("", msg, uint64(ctx.Sess.Userid), uint32(len(members))))
 	}
 	return nil, true // fire-and-forget，不返回响应
 }

@@ -91,9 +91,10 @@ func hSocialUserCard(ctx *Ctx) ([]byte, bool) {
 	role := int64(0)
 	region := int64(0)
 	trophies := int64(0)
-	if ctx.Sess.Srv != nil && ctx.Sess.Srv.DB != nil {
+	srv := ctx.Sess.Srv
+	if srv != nil && srv.DB != nil {
 		var err error
-		p, err = ctx.Sess.Srv.DB.GetProfile(ctx.Sess.Srv.dbCtx(), uid)
+		p, err = srv.DB.GetProfile(srv.dbCtx(), uid)
 		if err != nil && err != sql.ErrNoRows {
 			ctx.Log.Error("24/19 档案查询失败", "uid", uid, "err", err)
 		}
@@ -104,7 +105,7 @@ func hSocialUserCard(ctx *Ctx) ([]byte, bool) {
 			region = socialRegionCode(p.Region)
 			// f5 与 profile f16 同落客户端 ifbfdldbana.gebeadddmlp（等级旁
 			// 星号同一字段），官服按鱼种去重计，不按稀有渔获条数。
-			if n, err := ctx.Sess.Srv.DB.RareSpeciesCount(ctx.Sess.Srv.dbCtx(), uid, 3); err == nil {
+			if n, err := srv.DB.RareSpeciesCount(srv.dbCtx(), uid, 3); err == nil {
 				trophies = n
 			}
 		}
@@ -116,7 +117,7 @@ func hSocialUserCard(ctx *Ctx) ([]byte, bool) {
 		3: proto.U32(uint32(role)),
 		4: proto.U32(uint32(level)),
 		5: proto.U32(uint32(trophies)),
-		6: proto.U32(0),
+		6: proto.U32(boolU32(uid > 0 && srv != nil && srv.liveSessionByUID(uid) != nil)),
 		7: proto.U32(uint32(region)),
 		8: proto.U32(0),
 	})

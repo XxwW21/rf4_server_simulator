@@ -3981,7 +3981,7 @@ func (s *Server) liveSessionByUID(uid int64) *Session {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, sess := range s.sessions {
-		if sess.Userid == uid && !sess.Closed() {
+		if sess != nil && sess.Userid == uid && !sess.Closed() {
 			return sess
 		}
 	}
