@@ -73,6 +73,9 @@ type Gateway struct {
 	BiteDelayScale    float64  `yaml:"bite_delay_scale"`       // 咬钩延迟倍率
 	BiteDelayFixed    float64  `yaml:"bite_delay_fixed"`       // 固定咬钩延迟秒（>0 时忽略分布）
 	KeepaliveInterval float64  `yaml:"keepalive_interval_sec"` // 2/2 世界时钟推送间隔（秒）
+
+	PlayerPresence     bool     `yaml:"player_presence_enabled"` // 同场景角色同步，须开启 native_game_login。
+	PlayerPresenceMaps []string `yaml:"player_presence_maps"`    // 可限制到指定公共水域，省略时启用全部公共水域。
 }
 
 type Game struct {
@@ -291,6 +294,7 @@ func (c *Config) applyEnvOverrides() {
 	envFloat("RF4_KEEPALIVE_INTERVAL_SEC", &c.Gateway.KeepaliveInterval)
 	envFloat("RF4_BITE_PROBABILITY", &c.Gateway.BiteProbability)
 	envInt("RF4_GATEWAY_MAX_CONNS", &c.Gateway.MaxConns)
+	envBool("RF4_GATEWAY_PLAYER_PRESENCE_ENABLED", &c.Gateway.PlayerPresence)
 	envBool("RF4_WEATHER_RANDOMIZE", &c.Game.Weather.Randomize)
 	envInt("RF4_WEATHER_CYCLE_DAYS", &c.Game.Weather.CycleDays)
 }
@@ -316,6 +320,9 @@ func (c *Config) validate() error {
 	}
 	if c.Gateway.NativeGameLogin && !c.Gateway.RequireAccount {
 		return fmt.Errorf("gateway.native_game_login 需要 gateway.require_account")
+	}
+	if c.Gateway.PlayerPresence && !c.Gateway.NativeGameLogin {
+		return fmt.Errorf("gateway.player_presence_enabled 需要 gateway.native_game_login")
 	}
 	if err := CheckMaxConns(c.Gateway.MaxConns); err != nil {
 		return err

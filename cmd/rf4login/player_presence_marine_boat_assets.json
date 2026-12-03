@@ -1,0 +1,365 @@
+{
+  "wood_boat_rent": {
+    "levels": [
+      "level_001_lake"
+    ],
+    "controller": "legacy",
+    "branches": [
+      [
+        "p_wood_boat/wood_boat_separated",
+        "p_wood_boat/wood_boat"
+      ],
+      [
+        "motor_place/dtk_omotor_ob/dtk_omotor_ob_rig"
+      ],
+      [
+        "p_wood_boat/group1/rail_b1"
+      ],
+      [
+        "p_wood_boat/group1/spinholder_b_aluboat/spinholder_b_handle"
+      ],
+      [
+        "p_wood_boat/group2/rail_b"
+      ],
+      [
+        "p_wood_boat/group2/spinholder_b_aluboat 1/spinholder_b_handle 1"
+      ]
+    ]
+  },
+  "p_boat_vam_rb1": {
+    "levels": [
+      "level_003_viiveri_lake",
+      "level_005_volhov",
+      "level_006_ladoga",
+      "level_008_sura_river",
+      "level_009_ahtuba",
+      "level_013_sev_don"
+    ],
+    "controller": "legacy",
+    "branches": [
+      [
+        "boat_vam_rb1/boat_vam_rb1/boat_vam_1_root/boat_vam_rb1 1_LodGrp"
+      ],
+      [
+        "motor_place/outboard_motor_fix"
+      ],
+      [
+        "boat_vam_rb1/boat_vam_rb1/boat_vam_1_root/veslo_l/veslo_l2"
+      ],
+      [
+        "boat_vam_rb1/boat_vam_rb1/boat_vam_1_root/veslo_r/veslo_r1"
+      ],
+      [
+        "boat_vam_rb1/group1/rail_rb"
+      ],
+      [
+        "boat_vam_rb1/group2/rail_rb 1"
+      ],
+      [
+        "f_tank_1"
+      ]
+    ]
+  },
+  "vamos_rb_250_grey_ticket": {
+    "levels": [
+      "level_003_viiveri_lake"
+    ],
+    "controller": "legacy",
+    "branches": [
+      [
+        "vamos_rb_250_grey/vamos_rb_250_LOD0"
+      ],
+      [
+        "motor_place/outboard_motor_fix"
+      ],
+      [
+        "vamos_rb_250_grey/group2/rail_rb 1"
+      ],
+      [
+        "vamos_rb_250_grey/group1/rail_rb"
+      ]
+    ]
+  },
+  "kostroma_rb_400_red_rent": {
+    "levels": [
+      "level_005_volhov",
+      "level_006_ladoga",
+      "level_008_sura_river",
+      "level_009_ahtuba",
+      "level_011_ladoga_02"
+    ],
+    "controller": "legacy",
+    "branches": [
+      [
+        "kostroma_rb_400_red_rig/kostroma_rb_400_root/kostroma_rb_400_lodka"
+      ],
+      [
+        "kostroma_rb_400_red_rig/kostroma_rb_400_root/kostroma_rb_400_omotor_connector"
+      ],
+      [
+        "kostroma_rb_400_red_rig/kostroma_rb_400_root/kostroma_rb_400_skl_1"
+      ],
+      [
+        "kostroma_rb_400_red_rig/kostroma_rb_400_root/kostroma_rb_400_skl_2"
+      ],
+      [
+        "kostroma_rb_400_red_rig/kostroma_rb_400_root/kostroma_rb_400_veslo_left_01/kostroma_rb_400_serga_left"
+      ],
+      [
+        "kostroma_rb_400_red_rig/kostroma_rb_400_root/kostroma_rb_400_veslo_left_01/kostroma_rb_400_veslo_left_02"
+      ],
+      [
+        "kostroma_rb_400_red_rig/kostroma_rb_400_root/kostroma_rb_400_veslo_right_01/kostroma_rb_400_serga_right"
+      ],
+      [
+        "kostroma_rb_400_red_rig/kostroma_rb_400_root/kostroma_rb_400_veslo_right_01/kostroma_rb_400_veslo_right_02"
+      ],
+      [
+        "kostroma_rb_400_red_rig/group1/rail_rb"
+      ],
+      [
+        "kostroma_rb_400_red_rig/group2/rail_rb 1"
+      ],
+      [
+        "f_tank_1"
+      ]
+    ]
+  },
+  "aluboat_01": {
+    "levels": [
+      "level_005_volhov",
+      "level_006_ladoga",
+      "level_008_sura_river",
+      "level_009_ahtuba",
+      "level_013_sev_don",
+      "level_015_tunguska"
+    ],
+    "controller": "legacy",
+    "branches": [
+      [
+        "aluboat_01_trol/aluboat_01_b"
+      ],
+      [
+        "motor_place/old_outboard_motor_fix"
+      ],
+      [
+        "aluboat_01_trol/group1/rail_b1"
+      ],
+      [
+        "aluboat_01_trol/group1/spinholder_b_aluboat/spinholder_b_handle"
+      ],
+      [
+        "aluboat_01_trol/group2/rail_b"
+      ],
+      [
+        "aluboat_01_trol/group2/spinholder_b_aluboat 1/spinholder_b_handle 1"
+      ]
+    ]
+  },
+  "kostroma_rb_400_red": {
+    "levels": [
+      "level_015_tunguska"
+    ],
+    "controller": "legacy",
+    "branches": [
+      [
+        "kostroma_rb_400_red_rig/kostroma_rb_400_root/kostroma_rb_400_lodka"
+      ],
+      [
+        "kostroma_rb_400_red_rig/kostroma_rb_400_root/kostroma_rb_400_omotor_connector"
+      ],
+      [
+        "kostroma_rb_400_red_rig/kostroma_rb_400_root/kostroma_rb_400_skl_2"
+      ],
+      [
+        "kostroma_rb_400_red_rig/kostroma_rb_400_root/kostroma_rb_400_veslo_left_01/kostroma_rb_400_serga_left"
+      ],
+      [
+        "kostroma_rb_400_red_rig/kostroma_rb_400_root/kostroma_rb_400_veslo_left_01/kostroma_rb_400_veslo_left_02"
+      ],
+      [
+        "kostroma_rb_400_red_rig/kostroma_rb_400_root/kostroma_rb_400_veslo_right_01/kostroma_rb_400_serga_right"
+      ],
+      [
+        "kostroma_rb_400_red_rig/kostroma_rb_400_root/kostroma_rb_400_veslo_right_01/kostroma_rb_400_veslo_right_02"
+      ],
+      [
+        "kostroma_rb_400_red_rig/group1/rail_rb"
+      ],
+      [
+        "kostroma_rb_400_red_rig/group2/rail_rb 1"
+      ],
+      [
+        "f_tank_1"
+      ]
+    ]
+  },
+  "altea_ab_520_ticket": {
+    "levels": [
+      "level_011_ladoga_02"
+    ],
+    "controller": "modern",
+    "branches": [
+      [
+        "altea_ab_520_new/altea_ab_520_root/altea_ab_520_LOD0"
+      ],
+      [
+        "ekholot_base/ekholot_base"
+      ],
+      [
+        "altea_ab_520_new/altea_ab_520_root/altea_ab_520_f_LOD0"
+      ],
+      [
+        "altea_ab_520_new/altea_ab_520_root/altea_ab_520_glass"
+      ],
+      [
+        "altea_ab_520_new/altea_ab_520_root/altea_ab_520_revers_LOD0"
+      ],
+      [
+        "altea_ab_520_new/altea_ab_520_root/altea_ab_520_shturval_comp"
+      ],
+      [
+        "altea_ab_520_new/altea_ab_520_root/boat_levelfuel_root"
+      ],
+      [
+        "altea_ab_520_new/altea_ab_520_root/boat_spidometr_root"
+      ],
+      [
+        "altea_ab_520_new/altea_ab_520_root/boat_tahometer_root"
+      ],
+      [
+        "altea_ab_520_new/altea_ab_520_root/handle_gaz_comp"
+      ],
+      [
+        "altea_ab_520_new/altea_ab_520_root/boat_indicators_root"
+      ],
+      [
+        "ecl_omotor_40hp/ecl_omotor_40hp/motor_root/ecl_omotor_40hp_str_LOD0"
+      ],
+      [
+        "ecl_omotor_40hp/ecl_omotor_40hp/motor_root/tranets_sharnir/shtanga_sharnir/ecl_omotor_40hp_korp_LOD0"
+      ],
+      [
+        "ecl_omotor_40hp/ecl_omotor_40hp/motor_root/tranets_sharnir/shtanga_sharnir/rukoyat_root/ecl_omotor_40hp_ruk_LOD0"
+      ],
+      [
+        "ecl_omotor_40hp/ecl_omotor_40hp/motor_root/tranets_sharnir/shtanga_sharnir/rukoyat_root/rukoyat"
+      ],
+      [
+        "ecl_omotor_40hp/ecl_omotor_40hp/motor_root/tranets_sharnir/shtanga_sharnir/vint_sharnir"
+      ],
+      [
+        "group1/rail_rb"
+      ],
+      [
+        "group2/rail_rb 1"
+      ]
+    ]
+  },
+  "sb_tour25_ticket": {
+    "levels": [
+      "level_012_north_sea"
+    ],
+    "controller": "modern",
+    "branches": [
+      [
+        "sb_tour25/sb_tour25_body"
+      ],
+      [
+        "relativelyBlock/motor_place/ecl_omotor_150hp/ecl_omotor_150hp/motor_root/ecl_omotor_150hp_skr_LOD0"
+      ],
+      [
+        "relativelyBlock/motor_place/ecl_omotor_150hp/ecl_omotor_150hp/motor_root/tranets_sharnir/shtanga_sharnir/ecl_omotor_150hp_korp_LOD0"
+      ],
+      [
+        "relativelyBlock/motor_place/ecl_omotor_150hp/ecl_omotor_150hp/motor_root/tranets_sharnir/shtanga_sharnir/vint_sharnir"
+      ],
+      [
+        "relativelyBlock/motor_place/ecl_omotor_150hp (1)/ecl_omotor_150hp/motor_root/ecl_omotor_150hp_skr_LOD0"
+      ],
+      [
+        "relativelyBlock/motor_place/ecl_omotor_150hp (1)/ecl_omotor_150hp/motor_root/tranets_sharnir/shtanga_sharnir/ecl_omotor_150hp_korp_LOD0"
+      ],
+      [
+        "relativelyBlock/motor_place/ecl_omotor_150hp (1)/ecl_omotor_150hp/motor_root/tranets_sharnir/shtanga_sharnir/vint_sharnir"
+      ],
+      [
+        "sb_tour25/sb_tour25_door_back"
+      ],
+      [
+        "sb_tour25/sb_tour25_door_left"
+      ],
+      [
+        "sb_tour25/sb_tour25_door_right"
+      ],
+      [
+        "sb_tour25/sb_tour25_plashki"
+      ],
+      [
+        "sb_tour25/sb_tour25_interior_cabin_Group"
+      ],
+      [
+        "sb_tour25/sb_tour_gate_closed"
+      ],
+      [
+        "sf_rca/sf_rca_body_mesh"
+      ],
+      [
+        "sf_sw"
+      ],
+      [
+        "boat_levelfuel_root"
+      ],
+      [
+        "boat_spidometr_root"
+      ],
+      [
+        "boat_tahometer_root"
+      ],
+      [
+        "sb_tour25_echo/sb_tour25_echo_mesh/screen_off"
+      ],
+      [
+        "lights_root/ll_02/rl_02"
+      ],
+      [
+        "lights_root/rl_02/rl_02"
+      ],
+      [
+        "lights_root/sl_01_back/sl_01"
+      ],
+      [
+        "lights_root/sl_01_front/sl_01"
+      ]
+    ],
+    "surfaces": [
+      "sb_tour25/sb_tour25_glass"
+    ]
+  },
+  "us_boat_01": {
+    "levels": [
+      "level_019_american_pond"
+    ],
+    "controller": "legacy",
+    "branches": [
+      [
+        "p_wood_boat/group1/rail_b1"
+      ],
+      [
+        "p_wood_boat/group1/spinholder_b_aluboat/spinholder_b_handle"
+      ],
+      [
+        "p_wood_boat/group2/rail_b"
+      ],
+      [
+        "p_wood_boat/group2/spinholder_b_aluboat 1/spinholder_b_handle 1"
+      ],
+      [
+        "motor_place/dtk_omotor_riv_ob/dtk_omotor_ob_rig"
+      ]
+    ],
+    "surfaces": [
+      "us_boat_01"
+    ]
+  }
+}

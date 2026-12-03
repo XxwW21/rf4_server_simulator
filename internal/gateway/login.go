@@ -69,6 +69,7 @@ type LoginServer struct {
 	// IP→账号绑定）才签发 token；boundUID 为 nil 表示装配失败，宁拒不放。
 	requireAccount bool
 	nativeAccount  *portal.Server
+	playerPresence *playerPresence
 	boundUID       func(ctx context.Context, ip string, now time.Time) (int64, bool, error)
 	// 登录限流：单来源 IP 每分钟请求上限（抗公网扫描），回环来源不参与。
 	loginMu   sync.Mutex
@@ -112,6 +113,9 @@ func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metr
 	if cfg.NativeGameLogin && !cfg.RequireAccount {
 		return nil, errors.New("native_game_login 需要 require_account")
 	}
+	if cfg.PlayerPresence && !cfg.NativeGameLogin {
+		return nil, errors.New("player_presence_enabled 需要 native_game_login")
+	}
 	var deviceIdentity func(string) int64
 	if !cfg.NativeGameLogin {
 		s.ipUID = newIPUIDTable(cfg)
@@ -139,6 +143,14 @@ func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metr
 			s.nativeAccount = accountPortal
 		}
 		s.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == playerPresencePath {
+				if s.playerPresence == nil {
+					http.NotFound(w, r)
+					return
+				}
+				s.playerPresence.serve(w, r)
+				return
+			}
 			if strings.HasPrefix(r.URL.Path, "/game-store/") {
 				s.serveGameStore(storage.DB, w, r)
 				return

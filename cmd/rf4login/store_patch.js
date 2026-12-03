@@ -174,4 +174,9 @@ function installStorePatch(settings) {
   void connect({ ready: true }).then(conn => conn.close()).catch(console.error);
 }
 
-rpc.exports = { init(_stage, settings) { installStorePatch(settings); } };
+rpc.exports = {
+  init(_stage, settings) {
+    installStorePatch(settings);
+    if (settings.playerPresence) installPlayerPresence(settings);
+  },
+};

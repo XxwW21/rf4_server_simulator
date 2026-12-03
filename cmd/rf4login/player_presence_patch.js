@@ -1,0 +1,736 @@
+/* global Process, Interceptor, NativeFunction, Socket, Memory, ptr, initializePresenceAnimation, initializePresenceRods, initializePresenceVisuals, initializePresenceObjects, initializePresencePlacedRods, initializePresenceNameplates, initializePresenceMarineBoats, initializePresenceLandVehicles, initializePresenceFishing, initializePresenceTools, initializePresenceReels, initializePresenceBobbers, updatePresenceMotion, presenceMotionPose, presenceYaw, presenceBoatLocalPose, presenceBoatWorldPose, presenceRentalBoatStance, presenceMapPose */
+
+// GameAssembly 4.0.25034, checked by the launcher before enabling this module.
+function installPlayerPresence(settings) {
+  const game = Process.getModuleByName('GameAssembly.dll');
+  const user32 = Process.getModuleByName('user32.dll');
+  const bind = (name, ret, args) => new NativeFunction(game.getExportByName('il2cpp_' + name), ret, args);
+  const domain = bind('domain_get', 'pointer', []);
+  const assemblies = bind('domain_get_assemblies', 'pointer', ['pointer', 'pointer']);
+  const assemblyImage = bind('assembly_get_image', 'pointer', ['pointer']);
+  const imageName = bind('image_get_name', 'pointer', ['pointer']);
+  const findClass = bind('class_from_name', 'pointer', ['pointer', 'pointer', 'pointer']);
+  const findMethod = bind('class_get_method_from_name', 'pointer', ['pointer', 'pointer', 'int']);
+  const invoke = bind('runtime_invoke', 'pointer', ['pointer', 'pointer', 'pointer', 'pointer']);
+  const newObject = bind('object_new', 'pointer', ['pointer']);
+  const newHandle = bind('gchandle_new', 'uint', ['pointer', 'bool']);
+  // Frida's native bool uses an integer at the JavaScript boundary.
+  const retain = object => newHandle(object, 0);
+  const release = bind('gchandle_free', 'void', ['uint']);
+
+  let unity, local, lastFetch = 0, mainThread, pending, polling = false, disabled = false, rendering = false;
+  let animationAllowed = false, nativeAnimationAllowed = false, animationInitialized = false, animationSamplingFailed = false;
+  let rodAllowed = false, rodInitialized = false, rodSamplingFailed = false, heldModel;
+  let toolsAllowed = false, toolsInitialized = false, toolSamplingFailed = false;
+  let tackleAllowed = false, tackleInitialized = false;
+  let gearDetails = false, placedRodsInitialized = false, placedRodsFailed = false;
+  let vehicleAllowed = false, vehiclesInitialized = false;
+  let nameplatesInitialized = false;
+  let objectsAllowed = false, objectsInitialized = false, objectSamplingFailed = false, objectRenderingFailed = false;
+  let fishingAllowed = false, fishingInitialized = false, fishingSamplingFailed = false, activeFight = false;
+  let aboard = false;
+  let nextSampleAt = 0, nextRenderAt = 0, lastSent, retryAt = 0, neighbors = false, remoteScene, sceneGeneration = 0;
+  let nextTimingLog = 0;
+  const actors = new Map();
+  const tackleParts = [
+    ['reels', 'reel', '渔轮', initializePresenceReels],
+    ['bobbers', 'bobber', '浮子', initializePresenceBobbers],
+  ];
+  const position = Memory.alloc(12);
+  const rotation = Memory.alloc(16);
+  const responseBytes = new Uint8Array(128 * 1024);
+  const utf8Decoder = typeof TextDecoder === 'function' ? new TextDecoder() : null;
+  const escapedBytes = utf8Decoder ? null : Array.from({ length: 256 }, (_, n) => '%' + n.toString(16).padStart(2, '0'));
+
+  function initialize() {
+    const count = Memory.alloc(8);
+    const list = assemblies(domain(), count);
+    let assembly = ptr(0), core = ptr(0), animationImage = ptr(0);
+    for (let i = 0; i < count.readU64().toNumber(); i++) {
+      const image = assemblyImage(list.add(i * Process.pointerSize).readPointer());
+      const name = imageName(image).readCString();
+      if (name === 'Assembly-CSharp.dll') assembly = image;
+      if (name === 'UnityEngine.CoreModule.dll') core = image;
+      if (name === 'UnityEngine.AnimationModule.dll') animationImage = image;
+    }
+    if (assembly.isNull() || core.isNull()) throw Error('角色程序集未加载');
+    const klass = (image, ns, name) => {
+      const result = findClass(image, Memory.allocUtf8String(ns), Memory.allocUtf8String(name));
+      if (result.isNull()) throw Error('缺少角色类 ' + name);
+      return result;
+    };
+    const methodInfo = (type, name, argc) => {
+      const info = findMethod(type, Memory.allocUtf8String(name), argc);
+      if (info.isNull() || info.readPointer().isNull()) throw Error('缺少角色方法 ' + name);
+      return info;
+    };
+    const method = (type, name, argc, ret, args) => {
+      const info = methodInfo(type, name, argc);
+      const fn = new NativeFunction(info.readPointer(), ret, [...args, 'pointer']);
+      return (...values) => fn(...values, info);
+    };
+    const teammate = klass(assembly, 'RF4.Client.FishingScene', 'TeamMate');
+    const fisherClass = klass(assembly, 'RF4.Client.FishingScene', 'Fisher');
+    const getField = bind('class_get_field_from_name', 'pointer', ['pointer', 'pointer']);
+    const fieldOffset = bind('field_get_offset', 'uint64', ['pointer']);
+    const bodyHeading = getField(fisherClass, Memory.allocUtf8String('hhhbigefpno'));
+    if (bodyHeading.isNull() || fieldOffset(bodyHeading).toNumber() !== 0x98) {
+      throw Error('角色朝向字段与客户端基线不匹配');
+    }
+    const poseClass = klass(assembly, '', 'iakjglgpndm');
+    const component = klass(core, 'UnityEngine', 'Component');
+    const transform = klass(core, 'UnityEngine', 'Transform');
+    const object = klass(core, 'UnityEngine', 'Object');
+    const renderer = klass(core, 'UnityEngine', 'SkinnedMeshRenderer');
+    const classType = bind('class_get_type', 'pointer', ['pointer']);
+    const typeObject = bind('type_get_object', 'pointer', ['pointer']);
+    const resolveICall = bind('resolve_icall', 'pointer', ['pointer']);
+    const rendererType = typeObject(classType(renderer));
+    const engine = (name, ret, args) => {
+      const address = resolveICall(Memory.allocUtf8String('UnityEngine.' + name));
+      if (address.isNull()) throw Error('缺少场景方法 ' + name);
+      return new NativeFunction(address, ret, args);
+    };
+    const components = engine('GameObject::GetComponentsInternal', 'pointer', ['pointer', 'pointer', 'bool', 'bool', 'bool', 'bool', 'pointer']);
+    const isActive = engine('GameObject::get_activeInHierarchy', 'bool', ['pointer']);
+    const showRenderer = engine('Renderer::set_enabled', 'void', ['pointer', 'bool']);
+    const enableMovement = engine('Behaviour::set_enabled', 'void', ['pointer', 'bool']);
+    const enableCollision = engine('Collider::set_enabled', 'void', ['pointer', 'bool']);
+    // TeamMate.Update in the pinned build uses this native Animator speed setter.
+    const setMoveSpeed = new NativeFunction(game.base.add(0xb79d70), 'void', ['pointer', 'float', 'pointer']);
+    const createInfo = methodInfo(teammate, 'dcekhfpjehi', 0);
+    const exception = Memory.alloc(Process.pointerSize);
+    const objectScene = engine('GameObject::get_scene_Injected', 'void', ['pointer', 'pointer']);
+    const activeScene = engine('SceneManagement.SceneManager::GetActiveScene_Injected', 'void', ['pointer']);
+    const sceneCount = engine('SceneManagement.SceneManager::get_sceneCount', 'int', []);
+    const sceneAt = engine('SceneManagement.SceneManager::GetSceneAt_Injected', 'void', ['int', 'pointer']);
+    const sceneName = engine('SceneManagement.Scene::GetNameInternal', 'pointer', ['int']);
+    const sceneHandle = Memory.alloc(4);
+    const sceneNames = new Map();
+    function readScene() {
+      const handle = sceneHandle.readS32();
+      if (!sceneNames.has(handle)) {
+        const name = handle ? sceneName(handle) : ptr(0);
+        const level = name.isNull() ? '' : name.add(20).readUtf16String(name.add(16).readS32());
+        if (sceneNames.size >= 4) sceneNames.delete(sceneNames.keys().next().value);
+        sceneNames.set(handle, { level, handle });
+      }
+      return sceneNames.get(handle);
+    }
+    const isPersistent = level => level === 'DontDestroyOnLoad' || level === 'root_scene' || !level;
+    const isWaterway = level => /^level_\d{3}_[a-z0-9_]+$/.test(level) && !level.startsWith('level_000_') && !level.endsWith('_house');
+    const api = {
+      ...initializePresenceWorld(bind, klass, assembly),
+      sceneOf(fisher) {
+        const go = api.gameObject(fisher);
+        if (go.isNull()) return null;
+        objectScene(go, sceneHandle);
+        let scene = readScene();
+        if (isPersistent(scene.level)) {
+          activeScene(sceneHandle);
+          scene = readScene();
+        }
+        if (isWaterway(scene.level)) return scene;
+        if (!isPersistent(scene.level)) return null;
+        // Some maps can be loaded additively under the persistent root. Wait
+        // during transitions if the loaded waterway is ambiguous.
+        let waterway = null;
+        const count = sceneCount();
+        for (let i = 0; i < count; i++) {
+          sceneAt(i, sceneHandle);
+          const loaded = readScene();
+          if (!isWaterway(loaded.level)) continue;
+          if (waterway) return null;
+          waterway = loaded;
+        }
+        return waterway;
+      },
+      create() {
+        exception.writePointer(ptr(0));
+        const actor = invoke(createInfo, ptr(0), ptr(0), exception);
+        if (!exception.readPointer().isNull()) throw Error('原生队友组件创建失败');
+        return actor;
+      },
+      show(actor) {
+        // TeamMate creates the stock meshes with rendering disabled. Keep
+        // inactive outfit variants hidden while enabling the selected outfit.
+        const meshes = components(api.gameObject(actor), rendererType, 0, 1, 1, 0, ptr(0));
+        const count = meshes.isNull() ? 0 : meshes.add(24).readU64().toNumber();
+        for (let i = 0; i < Math.min(count, 128); i++) {
+          const mesh = meshes.add(32 + i * 8).readPointer();
+          if (!mesh.isNull() && isActive(api.gameObject(mesh))) showRenderer(mesh, 1);
+        }
+      },
+      setDisplayOnly(actor) {
+        // The stock Update applies gravity and CharacterController.Move even
+        // while each network sample sets the transform directly. Give replica
+        // transforms one owner and keep their Animator running independently.
+        enableMovement(actor, 0);
+        const controller = actor.add(0x38).readPointer();
+        if (!controller.isNull()) enableCollision(controller, 0);
+      },
+      moveSpeed(actor, speed) {
+        const locomotion = actor.add(0x30).readPointer();
+        if (!locomotion.isNull()) setMoveSpeed(locomotion, speed, ptr(0));
+      },
+      apply: method(teammate, 'fcbakigmfec', 1, 'void', ['pointer', 'pointer']),
+      transform: method(component, 'get_transform', 0, 'pointer', ['pointer']),
+      heading(fisher, fallback) {
+        // Fisher's native pose getter reads the body-facing transform, which
+        // can rotate independently of the first-person component.
+        const body = fisher.add(0x98).readPointer();
+        return body.isNull() || !api.alive(body) ? fallback : body;
+      },
+      gameObject: method(component, 'get_gameObject', 0, 'pointer', ['pointer']),
+      alive: method(object, 'op_Implicit', 1, 'bool', ['pointer']),
+      destroy: method(object, 'Destroy', 1, 'void', ['pointer']),
+      getPosition: method(transform, 'get_position_Injected', 1, 'void', ['pointer', 'pointer']),
+      getRotation: method(transform, 'get_rotation_Injected', 1, 'void', ['pointer', 'pointer']),
+      retain,
+      release,
+    };
+    api.pose = newObject(poseClass);
+    if (api.pose.isNull()) throw Error('无法创建角色姿态对象');
+    method(poseClass, '.ctor', 0, 'void', ['pointer'])(api.pose);
+    api.poseHandle = retain(api.pose);
+    if (!animationImage.isNull()) {
+      api.initializeAnimation = () => initializePresenceAnimation(bind, klass, assembly, animationImage, api);
+    }
+    if (settings.gameData) {
+      const visuals = () => {
+        if (!api.visuals) api.visuals = initializePresenceVisuals(bind, klass, core, api, settings.gameData);
+        return api.visuals;
+      };
+      api.initializeRods = () => initializePresenceRods(klass, assembly, core, api, visuals());
+      api.initializeTools = () => initializePresenceTools(bind, klass, assembly, api, visuals());
+      api.initializeTacklePart = initializePart => initializePart(bind, klass, assembly, core, api, visuals());
+      api.initializeObjects = () => initializePresenceObjects(bind, klass, assembly, api, visuals());
+      api.initializeVehicles = initializer => initializer(bind, klass, assembly, core, api, visuals());
+      api.initializePlacedRods = () => initializePresencePlacedRods(bind, klass, assembly, api, visuals());
+      if (!animationImage.isNull()) {
+        api.initializeFishing = () => initializePresenceFishing(bind, klass, assembly, core, animationImage, api, visuals());
+      }
+      api.initializeNameplates = () => initializePresenceNameplates(bind, klass, assembly, core, api, visuals());
+    }
+    unity = api;
+  }
+
+  function dispose(actor) {
+    unity.nameplates?.dispose(actor);
+    if (unity.fishing) unity.fishing.dispose(actor);
+    if (unity.reels) unity.reels.dispose(actor);
+    if (unity.bobbers) unity.bobbers.dispose(actor);
+    if (unity.rods) unity.rods.dispose(actor);
+    if (unity.tools) unity.tools.dispose(actor);
+    if (unity.alive(actor.object)) unity.destroy(unity.gameObject(actor.object));
+    if (unity.animation) unity.animation.retire(actor);
+    release(actor.handle);
+  }
+
+  function draw(peers, now, objects = []) {
+    if (peers.length && !nameplatesInitialized && unity.initializeNameplates) {
+      nameplatesInitialized = true;
+      try {
+        unity.nameplates = unity.initializeNameplates();
+      } catch (error) {
+        console.error('同图昵称不可用: ' + error.message);
+      }
+    }
+    const seen = new Set();
+    const boats = new Map(objects.filter(object => object.kind === 'boat' || object.kind === 'vehicle').map(object => [object.ownerUid, object]));
+    let createdActor = false;
+    for (const peer of peers) {
+      if (!Number.isInteger(peer.uid) || ![peer.x, peer.y, peer.z, peer.yaw].every(Number.isFinite)) continue;
+      seen.add(peer.uid);
+      let actor = actors.get(peer.uid);
+      if (actor && !unity.alive(actor.object)) {
+        dispose(actor);
+        actors.delete(peer.uid);
+        actor = null;
+      }
+      if (!actor) {
+        if (createdActor) continue;
+        createdActor = true;
+        const object = unity.create();
+        if (object.isNull()) continue;
+        actor = { object, handle: retain(object), at: now };
+        actors.set(peer.uid, actor);
+        unity.setDisplayOnly(object);
+        unity.show(object);
+      }
+
+      const boat = boats.get(peer.uid);
+      if (boat?.id !== actor.boat?.id) actor.motion = null;
+      actor.boat = boat;
+      actor.owner = peer.uid;
+      actor.nickname = peer.name;
+      const pose = boat ? presenceBoatLocalPose(peer, boat) : peer;
+      actor.boatStance = peer.vehicleStance || (boat?.kind === 'boat' ? presenceRentalBoatStance(pose, boat.model) : null);
+      updatePresenceMotion(actor, pose, now);
+      actor.aboard = peer.aboard === true || !!boat;
+      actor.nativeMotion = false;
+      if (unity.animation && !actor.animationFailed) {
+        try {
+          actor.nativeMotion = unity.animation.apply(actor, peer.animation, peer.nativeAnimation, actor.aboard, now);
+        } catch (error) {
+          actor.animationFailed = true;
+          console.error('同图角色动作显示失败: ' + error.message);
+        }
+      }
+      if (unity.rods && !actor.rodFailed) {
+        try {
+          unity.rods.apply(actor, peer.rod, peer.animation, now);
+        } catch (error) {
+          actor.rodFailed = true;
+          unity.rods.dispose(actor);
+          console.error('同图鱼竿显示失败: ' + error.message);
+        }
+      }
+      if (unity.fishing && !actor.fishingFailed) unity.fishing.apply(actor, peer.fishing, now);
+      for (const [module, part, label] of tackleParts) {
+        if (!unity[module] || actor[module + 'Failed']) continue;
+        try {
+          unity[module].apply(actor, peer.tackle?.[part], now);
+        } catch (error) {
+          actor[module + 'Failed'] = true;
+          unity[module].dispose(actor);
+          console.error('同图' + label + '显示失败: ' + error.message);
+        }
+      }
+      if (unity.tools && !actor.toolFailed) {
+        try {
+          unity.tools.apply(actor, peer.tool, now);
+        } catch (error) {
+          actor.toolFailed = true;
+          unity.tools.dispose(actor);
+          console.error('同图手持工具显示失败: ' + error.message);
+        }
+      }
+      actor.at = now;
+    }
+    for (const [uid, actor] of actors) {
+      if (seen.has(uid)) continue;
+      dispose(actor);
+      actors.delete(uid);
+    }
+  }
+
+  function displayMotion(now) {
+    for (const actor of actors.values()) {
+      let next = presenceMotionPose(actor.motion, now);
+      if (actor.boat) {
+        const boat = unity.objects?.boatPose(actor.owner, actor.boat.id) || actor.boat;
+        next = presenceBoatWorldPose(next, boat);
+      }
+      const canonical = next;
+      const [x, y, z] = unity.localPosition([canonical.x, canonical.y, canonical.z]);
+      next = { x, y, z, yaw: canonical.yaw };
+      const previous = actor.shown;
+      if (!previous || previous.x !== next.x || previous.y !== next.y || previous.z !== next.z || previous.yaw !== next.yaw) {
+        if (!unity.alive(actor.object)) continue;
+        const pose = unity.pose;
+        pose.add(0x10).writeFloat(next.x);
+        pose.add(0x30).writeFloat(next.y);
+        pose.add(0x3c).writeFloat(next.z);
+        pose.add(0x14).writeFloat(next.yaw);
+        unity.apply(actor.object, pose);
+        actor.shown = next;
+      }
+      if (unity.nameplates && local && !actor.nameplateFailed) {
+        const origin = local.pose;
+        const distance = Math.hypot(canonical.x - origin.x, canonical.y - origin.y, canonical.z - origin.z);
+        try {
+          unity.nameplates.render(actor, actor.nickname, distance, now);
+        } catch (error) {
+          actor.nameplateFailed = true;
+          unity.nameplates.dispose(actor);
+          console.error('同图昵称显示失败: ' + error.message);
+        }
+      }
+      if (actor.nativeMotion) {
+        actor.speed = undefined;
+        continue;
+      }
+      const speed = !actor.aboard && now - actor.at < 250 ? actor.motion.speed : 0;
+      if (actor.speed !== speed && unity.alive(actor.object)) {
+        unity.moveSpeed(actor.object, speed);
+        actor.speed = speed;
+      }
+    }
+  }
+
+  function clearScene(now) {
+    sceneGeneration++;
+    local = pending = lastSent = null;
+    retryAt = lastFetch = 0;
+    remoteScene = heldModel = undefined;
+    aboard = neighbors = activeFight = false;
+    animationAllowed = nativeAnimationAllowed = rodAllowed = toolsAllowed = objectsAllowed = fishingAllowed = false;
+    tackleAllowed = false;
+    gearDetails = false;
+    vehicleAllowed = false;
+    unity.marineBoats?.clearSources();
+    unity.landVehicles?.clear?.();
+    if (unity.fishing) unity.fishing.clearSource();
+    if (unity.rods) unity.rods.clearSource();
+    if (unity.tools) unity.tools.clearSource();
+    unity.reels?.clearSource?.();
+    unity.bobbers?.clearSource?.();
+    unity.placedRods?.clear();
+    if (unity.objects) {
+      unity.objects.receive([], now);
+      unity.objects.clearSources();
+    }
+    unity.updateWorld();
+    draw([], now);
+  }
+
+  function reportSlowWork(phase, start) {
+    const elapsed = Date.now() - start;
+    if (elapsed <= 4 || start < nextTimingLog) return;
+    nextTimingLog = start + 10000;
+    console.log('同图同步主线程 ' + phase + ' ' + elapsed + ' ms');
+  }
+
+  // Fisher.Update runs on the Unity thread and provides the live local player.
+  Interceptor.attach(game.base.add(0x756350), {
+    onEnter(args) { this.fisher = args[0]; },
+    onLeave() {
+      if (disabled) return;
+      mainThread = this.threadId;
+      const now = Date.now();
+      if (now < nextSampleAt && (!local || local.fisher.equals(this.fisher))) return;
+      nextSampleAt = now + 100;
+      try {
+        if (!unity) initialize();
+        const scene = unity.sceneOf(this.fisher);
+        if (local && (!local.fisher.equals(this.fisher) || local.sceneHandle !== scene?.handle)) clearScene(now);
+        if (!scene) return;
+        const { level } = scene;
+        unity.updateWorld(level);
+        if (animationAllowed && !animationInitialized) {
+          animationInitialized = true;
+          try {
+            if (unity.initializeAnimation) unity.animation = unity.initializeAnimation();
+          } catch (error) {
+            console.error('同图角色动作不可用: ' + error.message);
+          }
+        }
+        if (rodAllowed && !rodInitialized) {
+          rodInitialized = true;
+          try {
+            if (unity.initializeRods) unity.rods = unity.initializeRods();
+          } catch (error) {
+            console.error('同图鱼竿同步不可用: ' + error.message);
+          }
+        }
+        if (toolsAllowed && !toolsInitialized) {
+          toolsInitialized = true;
+          try {
+            if (unity.initializeTools) unity.tools = unity.initializeTools();
+          } catch (error) {
+            console.error('同图手持工具同步不可用: ' + error.message);
+          }
+        }
+        if (tackleAllowed && !tackleInitialized && unity.initializeTacklePart) {
+          tackleInitialized = true;
+          for (const [module, , label, initializePart] of tackleParts) {
+            try {
+              unity[module] = unity.initializeTacklePart(initializePart);
+            } catch (error) {
+              console.error('同图' + label + '同步不可用: ' + error.message);
+            }
+          }
+        }
+        if (objectsAllowed && !objectsInitialized) {
+          objectsInitialized = true;
+          try {
+            if (unity.initializeObjects) unity.objects = unity.initializeObjects();
+          } catch (error) {
+            console.error('同图场景物件不可用: ' + error.message);
+          }
+        }
+        if (gearDetails && unity.objects && !placedRodsInitialized) {
+          placedRodsInitialized = true;
+          try {
+            unity.placedRods = unity.initializePlacedRods();
+          } catch (error) {
+            console.error('同图摆放钓竿不可用: ' + error.message);
+          }
+        }
+        if (vehicleAllowed && unity.initializeVehicles && !vehiclesInitialized) {
+          vehiclesInitialized = true;
+          for (const [name, initializer] of [['marineBoats', initializePresenceMarineBoats], ['landVehicles', initializePresenceLandVehicles]]) {
+            try {
+              unity[name] = unity.initializeVehicles(initializer);
+            } catch (error) {
+              console.error('同图载具同步不可用: ' + error.message);
+            }
+          }
+        }
+        if (fishingAllowed && !fishingInitialized) {
+          fishingInitialized = true;
+          try {
+            if (unity.initializeFishing) unity.fishing = unity.initializeFishing();
+          } catch (error) {
+            console.error('同图搏鱼同步不可用: ' + error.message);
+          }
+        }
+        const transform = unity.transform(this.fisher);
+        if (transform.isNull()) return;
+        unity.getPosition(transform, position);
+        unity.getRotation(unity.heading(this.fisher, transform), rotation);
+        let x = position.readFloat(), y = position.add(4).readFloat(), z = position.add(8).readFloat();
+        const yaw = presenceYaw([0, 4, 8, 12].map(offset => rotation.add(offset).readFloat()));
+        let animation, nativeAnimation;
+        if (animationAllowed && unity.animation && !animationSamplingFailed) {
+          try {
+            const sample = unity.animation.sample(this.fisher, nativeAnimationAllowed);
+            animation = sample?.animation;
+            nativeAnimation = sample?.nativeAnimation;
+          } catch (error) {
+            animationSamplingFailed = true;
+            console.error('同图角色动作采集失败: ' + error.message);
+          }
+        }
+        let rod;
+        if (rodAllowed && unity.rods && !rodSamplingFailed) {
+          try {
+            rod = unity.rods.sample(this.fisher, heldModel, animation, now, neighbors);
+          } catch (error) {
+            rodSamplingFailed = true;
+            unity.rods.clearSource();
+            console.error('同图鱼竿采集失败: ' + error.message);
+          }
+        }
+        let objects;
+        if (objectsAllowed && unity.objects && !objectSamplingFailed) {
+          try {
+            const sample = unity.objects.sample(aboard, this.fisher, now, vehicleAllowed);
+            objects = sample.objects;
+            if (sample.boatAnchor) [x, y, z] = sample.boatAnchor;
+          } catch (error) {
+            objectSamplingFailed = true;
+            unity.objects.clearSources();
+            console.error('同图场景物件采集失败: ' + error.message);
+          }
+        }
+        if (gearDetails && objects && unity.placedRods && !placedRodsFailed) {
+          try {
+            objects.push(...unity.placedRods.sample(this.fisher));
+          } catch (error) {
+            placedRodsFailed = true;
+            unity.placedRods.clear();
+            console.error('同图摆放钓竿采集失败: ' + error.message);
+          }
+        }
+        let fishing;
+        if (fishingAllowed && neighbors && unity.fishing && !fishingSamplingFailed && (animation?.parameters?.flags & 1)) {
+          try {
+            fishing = unity.fishing.sample(this.fisher, { x, y, z }, now, activeFight, gearDetails);
+          } catch (error) {
+            fishingSamplingFailed = true;
+            unity.fishing.clearSource();
+            console.error('同图搏鱼采集失败: ' + error.message);
+          }
+        }
+        let tool;
+        if (toolsAllowed && unity.tools && !toolSamplingFailed) {
+          try {
+            tool = unity.tools.sample(this.fisher);
+          } catch (error) {
+            toolSamplingFailed = true;
+            console.error('同图手持工具采集失败: ' + error.message);
+          }
+        }
+        const tackle = {};
+        if (tackleAllowed) {
+          for (const [module, part, label] of tackleParts) {
+            const visual = unity[module];
+            if (!visual || visual.samplingFailed) continue;
+            try {
+              if (!neighbors || !(animation?.parameters?.flags & 1)) {
+                visual.clearSource?.();
+                continue;
+              }
+              const sample = part === 'reel' ? visual.sample(this.fisher, rod, heldModel, now) : visual.sample(this.fisher, gearDetails);
+              if (sample && (part !== 'bobber' ||
+                  Math.hypot(sample.position[0] - x, sample.position[1] - y, sample.position[2] - z) <= 500)) tackle[part] = sample;
+            } catch (error) {
+              visual.samplingFailed = true;
+              visual.clearSource?.();
+              console.error('同图' + label + '采集失败: ' + error.message);
+            }
+          }
+        }
+        const pose = {
+          scene: level === 'level_001_lake' ? 'loc1_01' : level, x, y, z, yaw,
+          animation, nativeAnimation, rod, tool, objects, fishing,
+          tackle: tackle.reel || tackle.bobber ? tackle : undefined,
+        };
+        local = { fisher: this.fisher, level, sceneHandle: scene.handle, at: now,
+          pose: level === presenceNorthSea ? presenceMapPose(pose, unity.canonicalPosition) : pose };
+      } catch (error) {
+        disabled = true;
+        console.error('同图角色同步初始化失败: ' + error.message);
+      } finally {
+        reportSlowWork('采集', now);
+      }
+    },
+  });
+
+  // The window pump keeps running during scene transitions. Render and clear
+  // only on the Unity thread, after networking has returned a snapshot.
+  Interceptor.attach(user32.getExportByName('PeekMessageW'), {
+    onLeave() {
+      if (!unity || rendering || this.threadId !== mainThread) return;
+      const now = Date.now();
+      if (now < nextRenderAt) return;
+      nextRenderAt = now + 16;
+      rendering = true;
+      try {
+        unity.updateWorld(local?.level);
+        if (unity.animation) unity.animation.reap();
+        if (unity.visuals) unity.visuals.advanceAssets(now);
+        if (local && (disabled || now - local.at > 500)) {
+          clearScene(now);
+        } else if (now - lastFetch > 1250) {
+          if (actors.size) draw([], now);
+          if (unity.objects) unity.objects.receive([], now);
+          pending = null;
+        } else if (pending) {
+          const snapshot = pending;
+          pending = null;
+          if (snapshot.scene !== remoteScene) {
+            remoteScene = snapshot.scene;
+            if (actors.size) draw([], now);
+            if (unity.objects) unity.objects.receive([], now);
+          }
+          draw(snapshot.peers, now, snapshot.objects);
+          if (unity.objects && !objectRenderingFailed) {
+            try {
+              unity.objects.receive(snapshot.objects, now);
+            } catch (error) {
+              objectRenderingFailed = true;
+              unity.objects.receive([], now);
+              console.error('同图场景物件显示失败: ' + error.message);
+            }
+          }
+        }
+        if (unity.objects && !objectRenderingFailed) {
+          try {
+            unity.objects.frame(now);
+          } catch (error) {
+            objectRenderingFailed = true;
+            unity.objects.receive([], now);
+            console.error('同图场景物件更新失败: ' + error.message);
+          }
+        }
+        if (actors.size) displayMotion(now);
+        if (unity.bobbers) {
+          for (const actor of actors.values()) {
+            if (actor.bobbersFailed) continue;
+            try {
+              unity.bobbers.frame(actor, now);
+            } catch (error) {
+              actor.bobbersFailed = true;
+              unity.bobbers.dispose(actor);
+              console.error('同图浮子更新失败: ' + error.message);
+            }
+          }
+        }
+        if (unity.fishing) {
+          for (const actor of actors.values()) {
+            if (actor.fishingFailed) continue;
+            try {
+              unity.fishing.frame(actor, now);
+            } catch (error) {
+              actor.fishingFailed = true;
+              unity.fishing.dispose(actor);
+              console.error('同图搏鱼显示失败: ' + error.message);
+            }
+          }
+        }
+      } catch (error) {
+        disabled = true;
+        pending = null;
+        lastFetch = 0;
+        console.error('同图角色显示失败: ' + error.message);
+      } finally {
+        rendering = false;
+        reportSlowWork('显示', now);
+      }
+    },
+  });
+
+  async function poll() {
+    const now = Date.now();
+    if (disabled || polling || !local || now < retryAt || now - local.at > 400) return;
+    const { level, pose } = local;
+    const generation = sceneGeneration;
+    if (!neighbors && lastSent && now - lastSent.at < 500) {
+      const previous = lastSent.pose;
+      const turn = Math.abs((pose.yaw - previous.yaw + 540) % 360 - 180);
+      if (Math.hypot(pose.x - previous.x, pose.y - previous.y, pose.z - previous.z) < 0.15 && turn < 2) return;
+    }
+    lastSent = { at: now, pose };
+    const presence = { ...pose, nativeAnimation: nativeAnimationAllowed ? pose.nativeAnimation : undefined,
+      toolDisplay: toolsAllowed && unity.tools ? true : undefined, tool: toolsAllowed ? pose.tool : undefined,
+      gearDetails: gearDetails ? true : undefined,
+      vehicleDisplay: vehicleAllowed && (unity.marineBoats || unity.landVehicles) ? true : undefined,
+      tackleDisplay: tackleAllowed && (unity.reels || unity.bobbers) ? true : undefined, tackle: tackleAllowed ? pose.tackle : undefined,
+      fishingVisuals: fishingAllowed && unity.fishing ? true : undefined, fishing: fishingAllowed ? pose.fishing : undefined };
+    const request = JSON.stringify({ key: settings.key, presenceLevel: level, presenceWorld: level === presenceNorthSea, presence }) + '\n';
+    polling = true;
+    let conn;
+    try {
+      conn = await Socket.connect({ host: '127.0.0.1', port: settings.port });
+      await conn.output.writeAll(Uint8Array.from(request, char => char.charCodeAt(0)).buffer);
+      let size = 0;
+      while (size < responseBytes.length) {
+        const chunk = new Uint8Array(await conn.input.read(4096));
+        if (chunk.length === 0) break;
+        const end = chunk.indexOf(10);
+        const data = end === -1 ? chunk : chunk.subarray(0, end);
+        if (size + data.length > responseBytes.length) break;
+        responseBytes.set(data, size);
+        size += data.length;
+        if (end === -1) continue;
+        const bytes = responseBytes.subarray(0, size);
+        const text = utf8Decoder ? utf8Decoder.decode(bytes) : decodeURIComponent(Array.from(bytes, byte => escapedBytes[byte]).join(''));
+        const snapshot = JSON.parse(text);
+        if (local && sceneGeneration === generation) {
+          if (snapshot.fishingAnimation === true) animationAllowed = true;
+          nativeAnimationAllowed = snapshot.nativeAnimation === true;
+          if (snapshot.rodDisplay === true) rodAllowed = true;
+          toolsAllowed = snapshot.toolDisplay === true;
+          tackleAllowed = snapshot.tackleDisplay === true;
+          gearDetails = snapshot.gearDetails === true;
+          vehicleAllowed = snapshot.vehicleDisplay === true;
+          if (snapshot.sceneObjects === true) objectsAllowed = true;
+          fishingAllowed = snapshot.fishingVisuals === true;
+          activeFight = snapshot.activeFight === true;
+          aboard = snapshot.aboard === true;
+          heldModel = typeof snapshot.heldRod === 'string' ? snapshot.heldRod : undefined;
+          pending = {
+            peers: Array.isArray(snapshot.peers) ? snapshot.peers.slice(0, 24) : [],
+            objects: Array.isArray(snapshot.objects) ? snapshot.objects.slice(0, 24) : [],
+            scene: snapshot.scene,
+          };
+          neighbors = pending.peers.length > 0 || pending.objects.length > 0;
+          if (snapshot.unavailable) retryAt = Date.now() + 1000;
+          lastFetch = Date.now();
+        }
+        if (snapshot.disabled) disabled = true;
+        break;
+      }
+    } catch (_) {
+      // A missed response is cleared by the render timeout.
+    } finally {
+      if (conn) await conn.close().catch(() => {});
+      polling = false;
+    }
+  }
+
+  setInterval(poll, 125);
+}

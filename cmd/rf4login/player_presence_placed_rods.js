@@ -1,0 +1,96 @@
+/* global Memory, ptr, presenceRodEntries */
+
+function initializePresencePlacedRods(bind, klass, assembly, unity, visual) {
+  const scene = name => klass(assembly, 'RF4.Client.FishingScene', name);
+  const fields = bind('class_get_field_from_name', 'pointer', ['pointer', 'pointer']);
+  const fieldOffset = bind('field_get_offset', 'uint64', ['pointer']);
+  const classOf = bind('object_get_class', 'pointer', ['pointer']);
+  const assignable = bind('class_is_assignable_from', 'bool', ['pointer', 'pointer']);
+  const methods = bind('class_get_method_from_name', 'pointer', ['pointer', 'pointer', 'int']);
+  const invoke = bind('runtime_invoke', 'pointer', ['pointer', 'pointer', 'pointer', 'pointer']);
+  const unbox = bind('object_unbox', 'pointer', ['pointer']);
+  const setClass = scene('FishingSet');
+  const rodClass = scene('Rod');
+  const restClass = scene('RodRestController');
+  const objectIDs = new Map();
+
+  function field(type, name, expected) {
+    const info = fields(type, Memory.allocUtf8String(name));
+    if (info.isNull() || fieldOffset(info).toNumber() !== expected) throw Error('摆放钓竿字段变更: ' + name);
+    return expected;
+  }
+
+  const setsOffset = field(scene('Fisher'), 'ncjnbngjkmg', 320);
+  const restOffset = field(setClass, 'phjkbmcbmim', 48);
+  const rodOffset = field(setClass, 'okncibgkfdd', 56);
+  const mountedOffset = field(restClass, 'manndckkhde', 32);
+  const assetOffset = field(rodClass, 'ojpccnjbebl', 40);
+  const guidMethod = methods(setClass, Memory.allocUtf8String('pchlpdepaai'), 0);
+  if (guidMethod.isNull()) throw Error('摆放钓竿物品编号接口变更');
+  const exception = Memory.alloc(8);
+  let listClass;
+
+  function guidOf(set) {
+    exception.writePointer(ptr(0));
+    const value = invoke(guidMethod, set, ptr(0), exception);
+    if (value.isNull() || !exception.readPointer().isNull()) return null;
+    const bytes = unbox(value);
+    if (bytes.isNull()) return null;
+    const guid = Array.from(new Uint8Array(bytes.readByteArray(16)), n => n.toString(16).padStart(2, '0')).join('');
+    return /^0{32}$/.test(guid) ? null : guid;
+  }
+
+  const isType = (object, type) => !object.isNull() && assignable(type, classOf(object)) && unity.alive(object);
+
+  function sample(fisher) {
+    const result = [];
+    const seen = new Set();
+    const list = fisher.add(setsOffset).readPointer();
+    if (!list.isNull()) {
+      const type = classOf(list);
+      if (!listClass?.equals(type)) {
+        field(type, '_items', 16);
+        field(type, '_size', 24);
+        listClass = type;
+      }
+      const items = list.add(16).readPointer();
+      const size = list.add(24).readS32();
+      if (!items.isNull() && size > 0 && size <= items.add(24).readU64().toNumber()) {
+        for (let i = 0; i < Math.min(size, 16) && result.length < 3; i++) {
+          const set = items.add(32 + i * 8).readPointer();
+          if (!isType(set, setClass)) continue;
+          const rest = set.add(restOffset).readPointer();
+          if (!isType(rest, restClass) || !rest.add(mountedOffset).readPointer().equals(set)) continue;
+          const rod = set.add(rodOffset).readPointer();
+          if (!isType(rod, rodClass)) continue;
+          const asset = rod.add(assetOffset).readPointer();
+          if (asset.isNull() || !unity.alive(asset)) continue;
+          const object = unity.gameObject(asset);
+          if (object.isNull() || !visual.active(object)) continue;
+          const model = [object, unity.gameObject(rod)].filter(candidate => !candidate.isNull())
+            .map(candidate => visual.nameOf(candidate).replace(/(?:\s*\(Clone\))+$/i, '').toLowerCase())
+            .find(candidate => presenceRodEntries().has(candidate));
+          if (!model) continue;
+          const pose = unity.objects.worldPose(visual.goTransform(object));
+          if (!pose) continue;
+          const key = set.toString();
+          let published = objectIDs.get(key);
+          if (!published || published.model !== model) {
+            const guid = guidOf(set);
+            if (!guid) continue;
+            published = { id: unity.objects.nextObjectID(), kind: 'setRod', model, guid };
+            objectIDs.set(key, published);
+          }
+          seen.add(key);
+          result.push({ ...published, ...pose });
+        }
+      }
+    }
+    for (const key of objectIDs.keys()) {
+      if (!seen.has(key)) objectIDs.delete(key);
+    }
+    return result;
+  }
+
+  return { sample, clear: () => objectIDs.clear() };
+}

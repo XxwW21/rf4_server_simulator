@@ -32,13 +32,15 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-//go:embed store_patch.js patchpayload
+//go:embed store_patch.js player_presence_*.js player_presence_*_assets.json patchpayload
 var storePatchAssets embed.FS
 
 const storePatchFolder = "RF4补丁包"
 
 type storePatch struct {
 	helper, script string
+	playerPresence bool
+	gameData       string
 }
 
 func prepareStorePatch(gamePath string) (*storePatch, error) {
@@ -87,10 +89,45 @@ func prepareStorePatch(gamePath string) (*storePatch, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, name := range []string{
+		"player_presence_patch.js", "player_presence_motion.js", "player_presence_animation.js",
+		"player_presence_visuals.js", "player_presence_rods.js", "player_presence_objects.js",
+		"player_presence_nameplates.js",
+		"player_presence_marine_boats.js", "player_presence_land_vehicles.js",
+		"player_presence_placed_rods.js",
+		"player_presence_fishing.js", "player_presence_fishing_source.js",
+		"player_presence_tools.js", "player_presence_reels.js", "player_presence_bobbers.js",
+	} {
+		source, err := storePatchAssets.ReadFile(name)
+		if err != nil {
+			return nil, err
+		}
+		script = bytes.Join([][]byte{script, source}, []byte{'\n'})
+	}
+	for _, entry := range []struct{ name, variable string }{
+		{"player_presence_rod_assets.json", "presenceRodAssets"},
+		{"player_presence_fish_assets.json", "presenceFishAssets"},
+		{"player_presence_reel_assets.json", "presenceReelAssets"},
+		{"player_presence_marine_boat_assets.json", "presenceMarineBoatAssets"},
+	} {
+		catalog, err := storePatchAssets.ReadFile(entry.name)
+		if err != nil {
+			return nil, err
+		}
+		if !json.Valid(catalog) {
+			return nil, fmt.Errorf("资源目录格式不正确: %s", entry.name)
+		}
+		script = bytes.Join([][]byte{script, append([]byte("const "+entry.variable+" = "), catalog...)}, []byte{'\n'})
+	}
 	if err := installStorePatchFile(dir, "store_patch.js", script); err != nil {
 		return nil, err
 	}
-	return &storePatch{filepath.Join(dir, "frida-inject.exe"), filepath.Join(dir, "store_patch.js")}, nil
+	assemblyHash, _ := fileSHA256(filepath.Join(gameDir, "GameAssembly.dll"))
+	return &storePatch{
+		helper: filepath.Join(dir, "frida-inject.exe"), script: filepath.Join(dir, "store_patch.js"),
+		playerPresence: assemblyHash == "8a6d9e6c1375d03cbd215881bb2f1e92be3b4a8a34a990eb7c9f4a7379344971",
+		gameData:       filepath.Join(gameDir, "rf4_x64_Data", "Data"),
+	}, nil
 }
 
 func fileSHA256(path string) (string, error) {
@@ -183,7 +220,10 @@ func (b *storeBridge) serve(ctx context.Context, pid int) {
 }
 
 func (p *storePatch) attach(ctx context.Context, gamePID int, b *storeBridge, logf func(string, ...any)) error {
-	settings, err := json.Marshal(map[string]any{"port": b.listener.Addr().(*net.TCPAddr).Port, "key": b.key})
+	settings, err := json.Marshal(map[string]any{
+		"port": b.listener.Addr().(*net.TCPAddr).Port, "key": b.key, "playerPresence": p.playerPresence,
+		"gameData": p.gameData,
+	})
 	if err != nil {
 		return err
 	}
@@ -225,23 +265,30 @@ func (b *storeBridge) handle(ctx context.Context, conn net.Conn) {
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	reader := bufio.NewReaderSize(conn, 1024)
+	reader := bufio.NewReaderSize(conn, 8192)
 	line, err := reader.ReadSlice('\n')
 	if err != nil {
 		return
 	}
 	var event struct {
-		Key      string
-		Ready    bool
-		SKU      string
-		Quantity int64
-		Window   string
+		Key           string
+		Ready         bool
+		SKU           string
+		Quantity      int64
+		Window        string
+		Presence      json.RawMessage
+		PresenceLevel string
+		PresenceWorld bool
 	}
 	if json.Unmarshal(line, &event) != nil || subtle.ConstantTimeCompare([]byte(event.Key), []byte(b.key)) != 1 {
 		return
 	}
 	if event.Ready {
 		b.initOnce.Do(func() { close(b.ready) })
+		return
+	}
+	if len(event.Presence) != 0 {
+		b.syncPlayerPresence(ctx, conn, event.Presence, event.PresenceLevel, event.PresenceWorld)
 		return
 	}
 	handle, err := strconv.ParseUint(event.Window, 0, 64)

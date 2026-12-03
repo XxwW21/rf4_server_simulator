@@ -72,8 +72,9 @@ type RealtimeServer struct {
 	// 旧会话，但网关侧旧 TCP 还没被读循环发现断开，旧写者仍在跑、仍会周期性
 	// 保存快照。没有这张表的话，旧写者会用落后的 wire_id 把新会话刚保存的
 	// 状态覆盖回去，客户端下次重连就从更早的位置续流，于是又解不开。
-	ownerMu sync.Mutex
-	owners  map[string]uint64
+	ownerMu        sync.Mutex
+	owners         map[string]uint64
+	presenceOwners map[string]uint64 // SHA-256 of each active realtime login token, guarded by ownerMu.
 
 	// tokenSlots 把「所有权校验 + 快照导出 + 落库」和「所有权夺取」串行化到
 	// 同一个 token 上。只做一次布尔校验挡不住 TOCTOU：旧写者通过校验之后可能
@@ -229,6 +230,9 @@ type clientSession struct {
 	rc4Mu          sync.Mutex   // 保护 Export（读/写协程之外的周期性快照）
 	framesSent     atomic.Int64 // 已发 S→C 数据帧数（防污染守卫）
 	framesParsedOK atomic.Int64 // 已成功解析的 C→S 信封数
+	presenceRod    presenceRodSelection
+	presenceBoat   presenceBoatUse
+	presenceFish   presenceFishState
 }
 
 func (s *RealtimeServer) handleConn(nc net.Conn) {
@@ -517,6 +521,11 @@ func (s *clientSession) handleFrame(f *proto.Frame) bool {
 			rtAcksSent.Inc()
 		}
 		plain := s.rc4In.Crypt(f.Payload)
+		if s.srv.cfg.PlayerPresence {
+			s.presenceRod.request(plain)
+			s.presenceBoat.request(plain)
+			s.presenceFish.request(plain)
+		}
 		if err := s.srv.tm.sendData(s.id, plain); err != nil {
 			s.log.Warn("隧道转发失败，断开", "err", err)
 			return true
@@ -617,6 +626,12 @@ func (s *RealtimeServer) claimOwnership(token string, sid uint64) {
 	defer unlock()
 	s.ownerMu.Lock()
 	s.owners[token] = sid
+	if s.cfg.PlayerPresence {
+		if s.presenceOwners == nil {
+			s.presenceOwners = make(map[string]uint64)
+		}
+		s.presenceOwners[presenceHash(token)] = sid
+	}
 	s.ownerMu.Unlock()
 }
 
@@ -653,6 +668,9 @@ func (s *RealtimeServer) releaseOwnership(token string, sid uint64) {
 	defer s.ownerMu.Unlock()
 	if cur, ok := s.owners[token]; ok && cur == sid {
 		delete(s.owners, token)
+		if s.cfg.PlayerPresence {
+			delete(s.presenceOwners, presenceHash(token))
+		}
 	}
 }
 
@@ -706,6 +724,11 @@ func (s *clientSession) saveHandoff(nextWireID uint64) {
 // 因此生命周期只认 done，发送一律非阻塞，且 outCh 从不关闭——不存在
 // 「判定未关闭之后、发送之前被关闭」的窗口。
 func (s *clientSession) EnqueueData(payload []byte) bool {
+	if s.srv != nil && s.srv.cfg.PlayerPresence {
+		s.presenceRod.response(payload)
+		s.presenceBoat.response(payload)
+		s.presenceFish.response(payload)
+	}
 	return s.enqueue(outbound{kind: outData, payload: payload})
 }
 
