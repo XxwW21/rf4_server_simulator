@@ -145,13 +145,6 @@ type FishState struct {
 	PaceRearmAt time.Time
 
 	hookedChatFishGUID string // 仅进程内：同一尾鱼的确认与拒收重推共用播报标记。
-	// 仅进程内：耐力播报的节流时间与鱼标识，不进持久化快照。
-	lastStaminaReportAt time.Time
-	lastStaminaFishGUID string
-	// 仅进程内：耐力播报开关的缓存。14/8 搏鱼期约 2 秒一帧，开关落 kv，
-	// 不缓存就等于每个搏鱼玩家每 2 秒一次单行查询；菜单改设置时清掉重读。
-	staminaFlagCached bool
-	staminaFlagOn     bool
 	// 仅进程内：咬断线组的冲刺窗口状态。biteOffLastStamina 是上一条 14/8 的
 	// 鱼剩余体力，降幅 > 0 说明这尾鱼在挣扎（见 bite_off.go 顶部说明）；
 	// biteOffRollAt 是上次掷骰的时刻，用来限制冲刺判定频率。

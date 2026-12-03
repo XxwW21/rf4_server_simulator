@@ -3,6 +3,7 @@ package gameserver
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -14,7 +15,7 @@ const gearAssistantEnabledKey = "gear_assistant_enabled"
 
 // gearAssistantEnabled is the server-wide kill switch for the virtual gear
 // assistant. It hides the contact and also disables existing per-player
-// overload/stamina/drink settings when turned off.
+// overload protection and drink reports when turned off.
 func (s *Server) gearAssistantEnabled() bool {
 	return s != nil && s.tunableF(gearAssistantEnabledKey, 0) == 1
 }
@@ -31,9 +32,29 @@ func readOverloadProtection(ctx context.Context, db overloadProtectionReader, ui
 	return readKVFlag(ctx, db, overloadProtectionKey(uid))
 }
 
+// readKVFlag 读取钓具助手保存在 kv 里的个人开关，缺省关闭。
+func readKVFlag(ctx context.Context, db overloadProtectionReader, key string) (bool, error) {
+	var raw string
+	err := db.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`, key).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	switch raw {
+	case "1":
+		return true, nil
+	case "0":
+		return false, nil
+	default:
+		return false, fmt.Errorf("开关设置无效")
+	}
+}
+
 // 钓具助手采用两级菜单交互：
 //
-//	一级：1 【满红不爆】 / 2 【耐力播报】 / 3 【酒兴播报】
+//	一级：1 【满红不爆】 / 3 【酒兴播报】（保留已有编号）
 //	二级（发功能序号后进入）：只响应 开(y) 关(n) 说明(h) 返回(b)；
 //	                        未知输入重复二级菜单；b 退回一级。
 type gearFeature struct {
@@ -48,14 +69,13 @@ const gearSep = "─────────────────────
 
 var gearFeatures = map[string]gearFeature{
 	"overload": {"【满红不爆】", "已开启，对你的所有鱼竿生效。", "已关闭，恢复正常装备损坏规则。", "【满红不爆】：防止断件与锁轮过载烧毁；普通磨损、自然脱钩及主动剪线不变，不修复已有损伤。"},
-	"stamina":  {"【耐力播报】", "已开启：搏鱼期间每 5 秒在聊天框显示当前鱼的耐力与超载。", "已关闭。", "【耐力播报】：搏鱼期间每 5 秒在聊天框显示当前鱼的耐力与超载。耐力是这尾鱼还剩多少体力，会一路掉到 0；超载是这尾鱼此刻的拉力超出整根钓组最大拉力的百分比，0% 表示拉得动（小鱼恒为 0%），数字越大越拉不动，鱼乏了它会自己降下来。仅在当前手持竿进入搏鱼时播报。"},
 	"drink":    {"【酒兴播报】", "已开启：喝酒当刻与每 30 秒在聊天框显示已喝瓶数与酒兴剩余（现实分秒）。", "已关闭。", "【酒兴播报】：喝酒当刻立即在聊天框显示当前已喝几瓶、酒兴还剩多久，之后每 30 秒刷新一次剩余时间，直到酒兴结束。剩余时间按现实时间显示（分:秒），不看游戏内时钟。多瓶叠加时显示总数与最长的一瓶。默认关闭。"},
 }
 
 // gearCommand 是一级解析结果：mode 为 help/unknown/cmd。
 type gearCommand struct {
 	mode    string // "help" | "unknown" | "cmd"
-	feature string // "overload" | "stamina" | "drink"
+	feature string // "overload" | "drink"
 	action  string // ""=进入二级看状态 | "on" | "off" | "desc" | "back"
 }
 
@@ -70,8 +90,6 @@ func parseGearCommand(text string) gearCommand {
 		return gearCommand{mode: "help"}
 	case "1", "过载", "满红", "满红不爆", "overload", "Overload", "OVERLOAD":
 		head = "overload"
-	case "2", "耐力", "stamina", "Stamina", "STAMINA":
-		head = "stamina"
 	case "3", "酒兴", "喝酒", "饮酒", "drink", "Drink", "DRINK":
 		head = "drink"
 	case "开", "开启", "关", "关闭", "状态":
@@ -148,7 +166,7 @@ func gearReply(f gearFeature, action string, enabled bool) (next bool, reply str
 }
 
 func gearAssistantHelp() string {
-	items := []string{"1  【满红不爆】", "2  【耐力播报】", "3  【酒兴播报】"}
+	items := []string{"1  【满红不爆】", "3  【酒兴播报】"}
 	// 每行下面都跟一条分隔线（含最后一行），形成下划线效果。
 	return strings.Join(items, "\n"+gearSep+"\n") + "\n" + gearSep
 }
@@ -263,9 +281,7 @@ func (s *Server) gearSubMenu(ctx *Ctx, uid int64, feature, text string) ([]byte,
 // gearReadFlag 在独立短事务中读取开关，事务在返回前结束，避免与后续回信事务重叠。
 func (s *Server) gearReadFlag(c context.Context, uid int64, feature string) (bool, error) {
 	key := overloadProtectionKey(uid)
-	if feature == "stamina" {
-		key = staminaReportKey(uid)
-	} else if feature == "drink" {
+	if feature == "drink" {
 		key = drinkReportKey(uid)
 	}
 	tx, err := beginEconomyTx(c, s.DB)
@@ -295,7 +311,6 @@ func (s *Server) gearSubShow(ctx *Ctx, uid int64, feature string, prefix ...stri
 // gearSubAction 在二级内执行开/关，写设置后停留二级（重显二级菜单）。
 func (s *Server) gearSubAction(ctx *Ctx, uid int64, feature, action string) ([]byte, bool) {
 	// 只有满红不爆要和断件/负载判定串行（同一把锁也在磨损结算里用）。
-	// 耐力播报只读写自己那一行 kv，没必要占用它，避免菜单的 DB+邮件写入阻塞搏鱼结算。
 	if feature == "overload" {
 		s.overloadProtectionMu.Lock()
 		defer s.overloadProtectionMu.Unlock()
@@ -308,9 +323,7 @@ func (s *Server) gearSubAction(ctx *Ctx, uid int64, feature, action string) ([]b
 	}
 	defer func() { _ = tx.Rollback() }()
 	key := overloadProtectionKey(uid)
-	if feature == "stamina" {
-		key = staminaReportKey(uid)
-	} else if feature == "drink" {
+	if feature == "drink" {
 		key = drinkReportKey(uid)
 	}
 	enabled, err := readKVFlag(c, tx, key)
@@ -348,9 +361,6 @@ func (s *Server) gearSubAction(ctx *Ctx, uid int64, feature, action string) ([]b
 				st.reelWear.protectionChangedAt = now
 				st.mu.Unlock()
 			}
-		case "stamina":
-			// 设置已落库，清掉进程内缓存，下一条 14/8 重新读。
-			s.invalidateStaminaFlag(uid)
 		case "drink":
 			// 开启时立刻补一条当前酒兴（若正有 buff），不必等到下一次心跳。
 			if next {

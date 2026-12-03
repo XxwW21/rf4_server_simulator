@@ -11,11 +11,10 @@ package gameserver
 //
 // 服务端不模拟搏鱼力学（docs/analysis-fish-fight-physics-2026-11-07.md:35），
 // 也收不到「冲刺」事件——机动调度完全在客户端本地跑。因此这里用 14/8 遥测做节拍，
-// 并用两个已验证的量把「冲刺」近似出来：
+// 并用已验证的鱼剩余体力比近似「冲刺」：
 //
 //	偏移 45（.1.4）鱼剩余体力比 0~1：休息机动让消耗趋近 0，挣扎时持续下降。
 //	              两帧之间的降幅 > 0 就说明这尾鱼在挣扎，也就是「在冲刺」。
-//	偏移 49（.1.5）钓组最弱环 kgf：与载力件现算结果逐位一致，直接读帧。
 //
 // 判定节流在 bite_off_sprint_seconds：一条 14/8 约 2 秒，官方机动时长下/上限
 // 是 0.07~30 / 0.25~60 秒，所以「每 N 秒最多判一次」是冲刺频率的近似。
@@ -26,6 +25,7 @@ package gameserver
 // 两端同时开会让咬断概率叠加。需要服务端权威时必须显式打开。
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math"
 	"math/rand"
@@ -128,6 +128,27 @@ func (s *Server) biteOffTunables() (overPct, underPct, sprintSecs, minDrop float
 	return overPct, underPct, sprintSecs, minDrop, true
 }
 
+const staminaLoadOffset = 45
+
+// fishStaminaFromLoad 从 14/8 原始 body 读取鱼剩余耐力比例。
+// 偏移与量纲来自 2026-11-11 两次实机抓包（82 帧 / 144 帧，len=138，完整未截断）。
+func fishStaminaFromLoad(body []byte) (float64, bool) {
+	if len(body) < staminaLoadOffset+4 {
+		return 0, false
+	}
+	bits := binary.LittleEndian.Uint32(body[staminaLoadOffset : staminaLoadOffset+4])
+	value := float64(math.Float32frombits(bits))
+	if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > 1.0001 {
+		return 0, false
+	}
+	return value, true
+}
+
+// biteOffFightActiveLocked 判断当前鱼是否仍在搏鱼。调用方必须持有 st.mu。
+func biteOffFightActiveLocked(st *FishState) bool {
+	return st.Hooked && st.Pending != nil && st.CastActive && !st.Resolved
+}
+
 // maybeBiteOff 在一条 14/8 到达时判断是否发生咬断，命中则立刻按断组处理。
 //
 // 全部内存门控通过后才读库取引线承力：搏鱼期 14/8 约 2 秒一条，
@@ -156,7 +177,7 @@ func (s *Server) maybeBiteOff(ctx *Ctx) {
 	now := time.Now()
 
 	st.mu.Lock()
-	if !staminaFightActiveLocked(st) {
+	if !biteOffFightActiveLocked(st) {
 		st.resetBiteOffLocked()
 		st.mu.Unlock()
 		return
@@ -231,7 +252,7 @@ func (s *Server) maybeBiteOff(ctx *Ctx) {
 		return
 	}
 	st.mu.Lock()
-	if !staminaFightActiveLocked(st) || st.Pending != fish {
+	if !biteOffFightActiveLocked(st) || st.Pending != fish {
 		st.mu.Unlock()
 		return
 	}

@@ -29,17 +29,32 @@ func biteOffTestTunables(srv *Server, pct, minDrop, sprintSecs float64) {
 // biteOffFrame 构造一条 14/8 并塞进请求上下文，走与 dispatch 相同的入口。
 func biteOffFrame(sess *Session, stamina float32) *Ctx {
 	c := miscCtx(sess, 14, 8, nil)
-	c.Body = loadFrameBytes(stamina, 11.0)
+	c.Body = loadFrameBytes(stamina)
 	return c
 }
 
-// loadFrameBytes 与 gear_assistant_stamina_test.go 的 loadFrame 同形，
-// 但不需要 *testing.T，便于在循环里造多帧。
-func loadFrameBytes(stamina, rigLimit float32) []byte {
-	body := make([]byte, loadFrameLength)
-	binary.LittleEndian.PutUint32(body[staminaLoadOffset:], math.Float32bits(stamina))
-	binary.LittleEndian.PutUint32(body[staminaRigLimitOffset:], math.Float32bits(rigLimit))
+// loadFrameBytes 合成完整的 14/8 帧：偏移 45 为鱼剩余体力，49 为钓组承力（kgf）。
+func loadFrameBytes(stamina float32) []byte {
+	body := make([]byte, 138)
+	binary.LittleEndian.PutUint32(body[45:], math.Float32bits(stamina))
+	binary.LittleEndian.PutUint32(body[49:], math.Float32bits(11.0))
 	return body
+}
+
+func TestFishStaminaFromLoadReadsOffset45(t *testing.T) {
+	for _, stamina := range []float32{0.99992126, 0.37131304} {
+		if got, ok := fishStaminaFromLoad(loadFrameBytes(stamina)); !ok || got != float64(stamina) {
+			t.Fatalf("stamina=%v ok=%v, want %v", got, ok, stamina)
+		}
+	}
+	if _, ok := fishStaminaFromLoad(loadFrameBytes(0.9)[:48]); ok {
+		t.Fatal("short frame was accepted")
+	}
+	for _, invalid := range []float32{2, float32(math.NaN())} {
+		if _, ok := fishStaminaFromLoad(loadFrameBytes(invalid)); ok {
+			t.Fatalf("invalid stamina was accepted: %v", invalid)
+		}
+	}
 }
 
 // biteOffFixture 起一套「竿 + 线 + 引线 + 拟饵」并返回各件 GUID。

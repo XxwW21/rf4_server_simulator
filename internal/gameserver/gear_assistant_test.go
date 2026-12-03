@@ -1,6 +1,7 @@
 package gameserver
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -38,6 +39,27 @@ func sendGearAssistantForTest(t *testing.T, s *Server, sess *Session, text strin
 	}
 }
 
+func TestGearAssistantOldStaminaSettingDoesNotSendChat(t *testing.T) {
+	f := newBiteOffFixture(t)
+	sess, peer := newTunnelProbe(t, f.srv)
+	chat := collectHookedChat(peer)
+	if err := f.srv.DB.TunableSet(t.Context(), gearAssistantEnabledKey, "1", "test"); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.invalidateTunables()
+	oldKey := fmt.Sprintf("gear-assistant:stamina-report:%d", sess.Userid)
+	if err := f.srv.DB.KVSet(t.Context(), oldKey, "1"); err != nil {
+		t.Fatal(err)
+	}
+
+	hFishingLoad(biteOffFrame(sess, 0.9))
+	for _, message := range finishHookedChat(t, sess, chat) {
+		if strings.Contains(message, "[耐力]") || strings.Contains(message, "[超载]") {
+			t.Fatalf("an old stamina setting still sends a chat report: %q", message)
+		}
+	}
+}
+
 func TestGearAssistantCommandsAndPersistence(t *testing.T) {
 	env := newDLineTestEnv(t, 1000001)
 	if _, err := env.db.EnsureProfile(t.Context(), env.sess.Userid); err != nil {
@@ -65,8 +87,15 @@ func TestGearAssistantCommandsAndPersistence(t *testing.T) {
 	}
 	// 一级菜单列出全部一级指令。
 	sendGearAssistantForTest(t, env.srv, env.sess, "帮助")
-	if reply := lastReply(); !strings.Contains(reply, "【满红不爆】") || !strings.Contains(reply, "【耐力播报】") {
-		t.Fatalf("help menu missing commands: %q", reply)
+	menu := lastReply()
+	if !strings.Contains(menu, "1  【满红不爆】") || !strings.Contains(menu, "3  【酒兴播报】") || strings.Contains(menu, "耐力") {
+		t.Fatalf("unexpected help menu: %q", menu)
+	}
+	for _, command := range []string{"2 开", "耐力", "stamina on"} {
+		sendGearAssistantForTest(t, env.srv, env.sess, command)
+		if reply := lastReply(); reply != menu || env.srv.gearMenuGet(env.sess.Userid) != "" {
+			t.Fatalf("retired command %q did not return to the top menu: %q", command, reply)
+		}
 	}
 	// 默认关闭；发序号只进入二级并显示当前状态，不改设置。
 	if overloadOn() {
@@ -110,7 +139,7 @@ func TestGearAssistantCommandsAndPersistence(t *testing.T) {
 	}
 	// b 退回一级。
 	sendGearAssistantForTest(t, env.srv, env.sess, "b")
-	if reply := lastReply(); !strings.Contains(reply, "【满红不爆】") || !strings.Contains(reply, "【耐力播报】") {
+	if reply := lastReply(); reply != menu {
 		t.Fatalf("b did not return to the top menu: %q", reply)
 	}
 	// 一级仍支持「序号 子命令」一次性写法，且前后空格不影响解析。

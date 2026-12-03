@@ -2,8 +2,7 @@ package gameserver
 
 // 酒兴播报：喝酒当刻与心跳定时把「当前喝了几瓶、buff 还剩多久」推到聊天框。
 //
-// 与耐力播报（gear_assistant_stamina.go）同通道：24/27 公聊回显，kind=0，
-// 只对本人可见（users=1）。开关存 kv，默认关闭，挂在钓具助手第 3 项。
+// 通过 24/27 公聊回显（kind=0），只对本人可见（users=1）。开关存 kv，默认关闭，挂在钓具助手第 3 项。
 //
 // 数据来自逐瓶表 drink_bonus_effect（每瓶一条、各自倒计时，最多 10 瓶）：
 //   - 瓶数 = 仍有效的行数（remaining_millis>0）；
