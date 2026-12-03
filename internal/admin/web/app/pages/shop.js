@@ -1,5 +1,6 @@
 // 商店：货架价格 / 库存。结构照演示页——hero + 二级页签 + 两栏（左表格右信息块）。
 import { h, apiList, post, errText, pageHead, work, ib, h2s, h3s, hint, kv, pill, empty, btn, confirmDialog, replaceHash, pushHash, setCrumbTail } from '../core.js';
+import gameStorePrices from './game-store.js';
 
 const plain = (c) => String(c / 100);
 const effective = (x) => `${plain(x.silver)} 银 / ${plain(x.gold)} 金 / ${x.stock} 件`;
@@ -29,6 +30,7 @@ const storeLabel = (s) => (s.map_key || s.store_id).replace(/^level_\d+_?/, '') 
 const label = (x) => `${x.name || x.item_id}（${x.item_id}）`;
 
 export default function shop(params, scope) {
+  if (params[0] === 'game-currency') return gameStorePrices(scope);
   // 旧控件曾把「店/页签」当成一个参数编码。
   if (params.length === 1 && /\/(price|stock)$/.test(params[0])) params = params[0].split('/');
   const tabOnly = params.length === 1 && Object.hasOwn(tabs, params[0]);
@@ -229,5 +231,5 @@ export default function shop(params, scope) {
   }
   syncNavigation(); shelf.append(empty('读取中…'));
   reload();
-  return [pageHead('商店与库存', '按商店查看、调整商品价格和库存。', { facts: [['作用范围', '当前商店'], ['恢复范围', '整件商品']] }), tabBar, work(body, aside)];
+  return [pageHead('商店与库存', '按商店查看、调整商品价格和库存。', { facts: [['作用范围', '当前商店'], ['恢复范围', '整件商品']] }), h('p', {}, h('a', { href: '#shop/game-currency' }, '金币与会员价格')), tabBar, work(body, aside)];
 }

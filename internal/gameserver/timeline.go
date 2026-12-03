@@ -312,9 +312,43 @@ func hFog(ctx *Ctx) ([]byte, bool) {
 	return body, true
 }
 
-// hStoreRealList 23/1 金币商店：本项目不提供充值或付费功能，恒回空货架。
+// hStoreRealList 23/1 只给已建立游戏币购买会话的客户端展示价格。
 func hStoreRealList(ctx *Ctx) ([]byte, bool) {
-	body, err := proto.EncodeValue(proto.Args(proto.S("147")), ctx.Sess.Table())
+	catalog := proto.Args(proto.S("147"))
+	if s := ctx.Sess.Srv; s != nil && s.DB != nil {
+		cctx := ctx.Sess.pushCtx()
+		active, err := s.DB.HasGameStoreSession(cctx, ctx.Sess.Userid, ctx.Sess.Token, time.Now().Unix())
+		if err != nil {
+			ctx.Log.Warn("查询游戏商店会话失败", "err", err)
+		}
+		if active {
+			products, err := s.DB.GameStoreCatalog(cctx)
+			if err != nil {
+				ctx.Log.Warn("查询游戏商店货架失败", "err", err)
+				return nil, false
+			}
+			rows := make([]*proto.Value, 0, len(products))
+			for _, product := range products {
+				if product.Price == 0 {
+					continue
+				}
+				var category uint64 = 2
+				if product.Currency == "银币" {
+					category = 1
+				}
+				rows = append(rows, proto.Obj("gbnhfllijoh", 550,
+					proto.FStr("STR", proto.S(product.SKU)),
+					proto.FNum("BYTE", category),
+					proto.FNum("U64", proto.F64Bits(float64(product.Price)/100)),
+					proto.FStr("STR", proto.S(product.Currency)),
+					proto.FNum("U64", 0),
+					proto.FVal("VAL", proto.Null()),
+				))
+			}
+			catalog = proto.Args(proto.S("147"), rows...)
+		}
+	}
+	body, err := proto.EncodeValue(catalog, ctx.Sess.Table())
 	if err != nil {
 		return emptyArgsBody(), true
 	}

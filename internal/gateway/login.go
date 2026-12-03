@@ -28,6 +28,7 @@ import (
 	"rf4server/internal/metrics"
 	"rf4server/internal/portal"
 	"rf4server/internal/proto"
+	gamestore "rf4server/internal/store"
 )
 
 // 指标（NewLoginServer 里注册；nil 时为 no-op 计数器）。
@@ -138,6 +139,10 @@ func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metr
 			s.nativeAccount = accountPortal
 		}
 		s.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/game-store/") {
+				s.serveGameStore(storage.DB, w, r)
+				return
+			}
 			if strings.HasPrefix(r.URL.Path, "/portal/") {
 				accountPortal.ServeHTTP(w, r)
 				return
@@ -340,6 +345,16 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 			s.cfg.AdvertiseHost, s.cfg.AdvertisePort,
 			s.cfg.Region, s.cfg.ServerName, userid,
 			token, logintoken, expires)
+	}
+	if secret := r.Header.Get(gamestore.GameStoreSessionHeader); r.TLS != nil &&
+		s.cfg.NativeGameLogin && gamestore.ValidGameStoreSecret(secret) {
+		if storage, ok := s.store.(*SQLiteStore); ok {
+			if err := storage.DB.SaveGameStoreSession(r.Context(), secret, token, logintoken, userid, info.IssuedAt); err != nil {
+				s.log.Error("游戏内商店会话建立失败", "err", err)
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+		}
 	}
 	loginIssued.Inc()
 	if r.TLS == nil {

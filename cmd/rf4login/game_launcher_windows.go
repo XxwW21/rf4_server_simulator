@@ -125,6 +125,21 @@ func startNativeGame(ctx context.Context, dir, stateDir, hostsPath, gamePath str
 	if err != nil {
 		return fmt.Errorf("加载服务器证书: %w", err)
 	}
+	update("正在检查游戏商店补丁…")
+	patch, err := prepareStorePatch(gamePath)
+	if err != nil {
+		return fmt.Errorf("准备商店补丁: %w", err)
+	}
+	var bridge *storeBridge
+	var storeSession string
+	if patch != nil {
+		bridge, err = newStoreBridge(pool, upstreamServer)
+		if err != nil {
+			return fmt.Errorf("启动本地商店连接: %w", err)
+		}
+		defer bridge.close()
+		storeSession = bridge.secret
+	}
 	certPath := filepath.Join(stateDir, "proxy.crt")
 	cert, err := ensureProxyCert(certPath, filepath.Join(stateDir, "proxy.key"))
 	if err != nil {
@@ -138,7 +153,7 @@ func startNativeGame(ctx context.Context, dir, stateDir, hostsPath, gamePath str
 	}
 	proxyCtx, stopProxy := context.WithCancel(ctx)
 	defer stopProxy()
-	listener, err := startProxy(proxyCtx, proxyListenAddr, upstreamServer+":443", cert, pool, logf)
+	listener, err := startProxy(proxyCtx, proxyListenAddr, upstreamServer+":443", cert, pool, logf, storeSession)
 	if err != nil {
 		return err
 	}
@@ -159,9 +174,17 @@ func startNativeGame(ctx context.Context, dir, stateDir, hostsPath, gamePath str
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	update("请在游戏界面登录。游玩期间请保持此窗口开启。")
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
+	if patch != nil {
+		bridge.serve(ctx, cmd.Process.Pid)
+		if err := patch.attach(ctx, cmd.Process.Pid, bridge, logf); err != nil {
+			_ = cmd.Process.Kill()
+			<-exited
+			return fmt.Errorf("加载商店补丁: %w", err)
+		}
+	}
+	update("请在游戏界面登录。游玩期间请保持此窗口开启。")
 	select {
 	case err := <-exited:
 		return err

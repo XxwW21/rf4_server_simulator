@@ -1,0 +1,73 @@
+package gateway
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"time"
+
+	"rf4server/internal/store"
+)
+
+func (s *LoginServer) serveGameStore(db *store.DB, w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	write := func(status int, value any) {
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(value)
+	}
+	fail := func(status int, message string) {
+		write(status, map[string]string{"error": message})
+	}
+	secret := r.Header.Get(store.GameStoreSessionHeader)
+	if r.TLS == nil || !s.cfg.NativeGameLogin || !store.ValidGameStoreSecret(secret) {
+		fail(http.StatusUnauthorized, "请使用带商店补丁的启动器登录游戏")
+		return
+	}
+	now := time.Now().Unix()
+	uid, err := db.GameStoreSessionUID(r.Context(), secret, now)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(http.StatusUnauthorized, "游戏购买会话已过期，请重新登录")
+		return
+	}
+	if err != nil {
+		fail(http.StatusInternalServerError, "商店暂时不可用")
+		return
+	}
+	if r.Method != http.MethodPost || (r.URL.Path != "/game-store/quote" && r.URL.Path != "/game-store/purchase") {
+		fail(http.StatusNotFound, "接口不存在")
+		return
+	}
+	var request struct {
+		store.GameStoreOrder
+		RequestID string `json:"requestId"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		fail(http.StatusBadRequest, "购买请求无效")
+		return
+	}
+	var result any
+	if r.URL.Path == "/game-store/quote" {
+		var quote store.GameStoreProduct
+		quote, err = db.QuoteGameStore(r.Context(), request.SKU, request.Quantity)
+		result = struct {
+			store.GameStoreProduct
+			Quantity int64 `json:"quantityHundredths"`
+		}{quote, request.Quantity}
+	} else {
+		result, err = db.BuyGameStore(r.Context(), uid, secret, request.GameStoreOrder, request.RequestID, now)
+	}
+	var rejected *store.MembershipError
+	switch {
+	case err == nil:
+		write(http.StatusOK, result)
+	case errors.As(err, &rejected):
+		fail(http.StatusConflict, rejected.Error())
+	default:
+		s.log.Warn("游戏商店请求失败", "uid", uid, "path", r.URL.Path, "err", err)
+		fail(http.StatusInternalServerError, "商店暂时不可用")
+	}
+}

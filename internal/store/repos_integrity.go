@@ -21,7 +21,7 @@ var PlayerTables = []string{
 	"rod_pod_setting", "rod_pod_alarm", "rod_setting", "txn", "mail", "keepnet_items",
 	"skill", "skill_node", "player_counters", "player_achievements", "player_qualifications", "device",
 	"catch_log", "catch_seen", "competition", "competition_member", "competition_result", "named_fish", "place_access",
-	"fishing_state", "item_damage_log", "membership_order", "reel_performance", "cafe_order", "cafe_order_completion",
+	"fishing_state", "item_damage_log", "membership_order", "game_store_order", "reel_performance", "cafe_order", "cafe_order_completion",
 	"player_condition", "campfire_state", "happy_hour_state",
 	"drink_bonus_clock", "drink_bonus_effect", "trip_state", "trip_grant",
 	// 窝料账本随玩家投放/咬口/衰减变化，必须进玩家存档与备份；
@@ -34,7 +34,7 @@ var PlayerTables = []string{
 
 // RuntimeTables 是运营/运行时/迁移元数据表，不属于静态资料或玩家存档。
 var RuntimeTables = []string{
-	"tunables", "admin_user", "audit_log", "gift_pack", "gw_token", "gw_handoff",
+	"tunables", "admin_user", "audit_log", "gift_pack", "gw_token", "gw_handoff", "game_store_price", "game_store_session",
 	"kv", "admin_queue", "achievement_def", "static_dataset_meta", "schema_migrations",
 	"request_receipts", "market_offer", "shop_item_override",
 	"fish_weight_override", "fish_weight_base", "fish_bite_setting", "fish_grade_lines", "skill_link",

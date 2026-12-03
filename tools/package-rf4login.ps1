@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)] [string]$ServerCertificate,
-    [Parameter(Mandatory)] [string]$Output
+    [Parameter(Mandatory)] [string]$Output,
+    [string]$StorePatchRuntimeDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,6 +17,8 @@ $certificate.Dispose()
 $encoded = [Convert]::ToBase64String([IO.File]::ReadAllBytes($certPath))
 $repo = Split-Path -Parent $PSScriptRoot
 $resource = Join-Path $repo 'cmd/rf4login/launcher_windows_amd64.syso'
+$patchArchive = Join-Path $repo 'cmd/rf4login/patchpayload/runtime.zip'
+$createdPatchArchive = $false
 if (Test-Path -LiteralPath $resource) {
     throw "Build resource already exists: $resource"
 }
@@ -23,6 +26,19 @@ if (Test-Path -LiteralPath $resource) {
 Push-Location -LiteralPath $repo
 $previousBuildEnv = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABLED }
 try {
+    if ($StorePatchRuntimeDirectory) {
+        if (Test-Path -LiteralPath $patchArchive) {
+            throw "Build resource already exists: $patchArchive"
+        }
+        $runtime = (Resolve-Path -LiteralPath $StorePatchRuntimeDirectory).Path
+        $helper = Join-Path $runtime 'frida-inject.exe'
+        $notice = Join-Path $runtime 'Frida-COPYING.txt'
+        if ((Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash -ne 'E2FAC3A19B7AD0F9E00E81F3BF10D1090C1471A9B6FB22EFBFFA21E3F29EE60E') {
+            throw 'Unsupported Frida runtime hash.'
+        }
+        $createdPatchArchive = $true
+        Compress-Archive -LiteralPath $helper,$notice -DestinationPath $patchArchive -CompressionLevel Optimal
+    }
     $hostPlatform = @(go env GOHOSTOS GOHOSTARCH)
     if ($LASTEXITCODE -or $hostPlatform.Count -ne 2) { throw 'Could not read Go host platform.' }
     $env:GOOS = $hostPlatform[0]
@@ -36,6 +52,9 @@ try {
     if ($LASTEXITCODE) { throw 'Launcher build failed.' }
     Get-Item -LiteralPath $outPath
 } finally {
+    if ($createdPatchArchive -and (Test-Path -LiteralPath $patchArchive)) {
+        Remove-Item -LiteralPath $patchArchive
+    }
     if (Test-Path -LiteralPath $resource) {
         Remove-Item -LiteralPath $resource
     }

@@ -1,0 +1,341 @@
+//go:build windows && !rf4logindiag && !rf4loginenroll
+
+package main
+
+import (
+	"archive/zip"
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+//go:embed store_patch.js patchpayload
+var storePatchAssets embed.FS
+
+const storePatchFolder = "RF4补丁包"
+
+type storePatch struct {
+	helper, script string
+}
+
+func prepareStorePatch(gamePath string) (*storePatch, error) {
+	payload, err := storePatchAssets.ReadFile("patchpayload/runtime.zip")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	gameDir := filepath.Dir(gamePath)
+	actual, err := fileSHA256(filepath.Join(gameDir, "UnityPlayer.dll"))
+	if err != nil {
+		return nil, fmt.Errorf("读取游戏 UnityPlayer.dll: %w", err)
+	}
+	if actual != "e0cde8d966676ce20b1aef5695b2cda5dbb3ec3e16e82beaa2b92d6dc41943fe" {
+		return nil, errors.New("当前 UnityPlayer.dll 与商店补丁不兼容，需要支持的 4.0.25034 客户端")
+	}
+	dir := filepath.Join(gameDir, storePatchFolder)
+	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	abs, err := filepath.EvalSymlinks(dir)
+	if err != nil || abs != dir {
+		return nil, errors.New("补丁目录必须是游戏目录下的普通目录")
+	}
+	archive, err := zip.NewReader(bytes.NewReader(payload), int64(len(payload)))
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range []string{"frida-inject.exe", "Frida-COPYING.txt"} {
+		file, err := archive.Open(name)
+		if err != nil {
+			return nil, err
+		}
+		content, readErr := io.ReadAll(file)
+		_ = file.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if err := installStorePatchFile(dir, name, content); err != nil {
+			return nil, err
+		}
+	}
+	script, err := storePatchAssets.ReadFile("store_patch.js")
+	if err != nil {
+		return nil, err
+	}
+	if err := installStorePatchFile(dir, "store_patch.js", script); err != nil {
+		return nil, err
+	}
+	return &storePatch{filepath.Join(dir, "frida-inject.exe"), filepath.Join(dir, "store_patch.js")}, nil
+}
+
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	hash := sha256.New()
+	_, err = io.Copy(hash, f)
+	return hex.EncodeToString(hash.Sum(nil)), err
+}
+
+func installStorePatchFile(dir, name string, content []byte) error {
+	path := filepath.Join(dir, name)
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("补丁文件 %s 必须为普通文件", name)
+		}
+		hash, err := fileSHA256(path)
+		expected := sha256.Sum256(content)
+		if err == nil && hash == hex.EncodeToString(expected[:]) {
+			return nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".install-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, writeErr := tmp.Write(content)
+	closeErr := tmp.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+type storeBridge struct {
+	listener  net.Listener
+	transport *http.Transport
+	client    *http.Client
+	upstream  string
+	secret    string
+	key       string
+	pid       uint32
+	ready     chan struct{}
+	initOnce  sync.Once
+	checkout  sync.Mutex
+}
+
+func newStoreBridge(pool *x509.CertPool, upstream string) (*storeBridge, error) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}
+	return &storeBridge{
+		listener: listener, transport: transport, upstream: upstream,
+		client: &http.Client{Transport: transport, Timeout: 8 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		secret: randomStoreKey(), key: randomStoreKey(), ready: make(chan struct{}),
+	}, nil
+}
+
+func randomStoreKey() string {
+	var key [32]byte
+	rand.Read(key[:])
+	return hex.EncodeToString(key[:])
+}
+
+func (b *storeBridge) close() {
+	_ = b.listener.Close()
+	b.transport.CloseIdleConnections()
+}
+
+func (b *storeBridge) serve(ctx context.Context, pid int) {
+	b.pid = uint32(pid)
+	go func() {
+		for {
+			conn, err := b.listener.Accept()
+			if err != nil {
+				return
+			}
+			go b.handle(ctx, conn)
+		}
+	}()
+}
+
+func (p *storePatch) attach(ctx context.Context, gamePID int, b *storeBridge, logf func(string, ...any)) error {
+	settings, err := json.Marshal(map[string]any{"port": b.listener.Addr().(*net.TCPAddr).Port, "key": b.key})
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, p.helper, "-p", strconv.Itoa(gamePID), "-s", p.script, "-P", string(settings), "-e")
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	deadline := time.NewTimer(20 * time.Second)
+	defer deadline.Stop()
+	select {
+	case <-b.ready:
+		logf("游戏商店补丁已加载")
+		return nil
+	case err := <-exited:
+		if err != nil {
+			return fmt.Errorf("补丁进程退出: %w", err)
+		}
+		select {
+		case <-b.ready:
+			logf("游戏商店补丁已加载")
+			return nil
+		case <-deadline.C:
+			return errors.New("商店补丁未响应")
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	case <-deadline.C:
+		return errors.New("商店补丁加载超时")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (b *storeBridge) handle(ctx context.Context, conn net.Conn) {
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	reader := bufio.NewReaderSize(conn, 1024)
+	line, err := reader.ReadSlice('\n')
+	if err != nil {
+		return
+	}
+	var event struct {
+		Key      string
+		Ready    bool
+		SKU      string
+		Quantity int64
+		Window   string
+	}
+	if json.Unmarshal(line, &event) != nil || subtle.ConstantTimeCompare([]byte(event.Key), []byte(b.key)) != 1 {
+		return
+	}
+	if event.Ready {
+		b.initOnce.Do(func() { close(b.ready) })
+		return
+	}
+	handle, err := strconv.ParseUint(event.Window, 0, 64)
+	if err != nil || !b.checkout.TryLock() {
+		return
+	}
+	defer b.checkout.Unlock()
+	if !storeWindowOwned(uintptr(handle), b.pid) || ctx.Err() != nil {
+		return
+	}
+	b.confirmAndBuy(ctx, conn, reader, event.SKU, event.Quantity)
+}
+
+type storeDialogMessage struct {
+	Title   string `json:"title"`
+	Detail  string `json:"detail"`
+	Confirm bool   `json:"confirm,omitempty"`
+}
+
+func (b *storeBridge) confirmAndBuy(ctx context.Context, conn net.Conn, reader *bufio.Reader, sku string, quantity int64) {
+	send := func(message storeDialogMessage) error {
+		_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		return json.NewEncoder(conn).Encode(message)
+	}
+	var quote struct {
+		Name     string `json:"name"`
+		Currency string `json:"currency"`
+		Price    int64  `json:"priceMinor"`
+		Variable bool   `json:"variable"`
+	}
+	input := map[string]any{"sku": sku, "quantityHundredths": quantity}
+	if err := b.storeRequest(ctx, "quote", input, &quote); err != nil {
+		_ = send(storeDialogMessage{Title: "暂时无法购买", Detail: err.Error()})
+		return
+	}
+	name := quote.Name
+	if quote.Variable {
+		name = fmt.Sprintf("%g 金币", float64(quantity)/100)
+	}
+	confirmation := storeDialogMessage{
+		Title:   "确认",
+		Detail:  fmt.Sprintf("购买 %s？\n支付 %.2f %s", name, float64(quote.Price)/100, quote.Currency),
+		Confirm: true,
+	}
+	if err := send(confirmation); err != nil {
+		return
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Minute))
+	answer, err := reader.ReadSlice('\n')
+	if err != nil || string(answer) != "yes\n" || ctx.Err() != nil {
+		return
+	}
+	input["priceMinor"] = quote.Price
+	input["requestId"] = randomStoreKey()
+	var receipt struct{}
+	if err := b.storeRequest(ctx, "purchase", input, &receipt); err != nil {
+		_ = send(storeDialogMessage{Title: "未能完成购买", Detail: err.Error()})
+		return
+	}
+	_ = send(storeDialogMessage{Title: "购买成功", Detail: name})
+}
+
+func (b *storeBridge) storeRequest(ctx context.Context, operation string, input map[string]any, output any) error {
+	payload, err := json.Marshal(input)
+	if err != nil {
+		return err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+b.upstream+"/game-store/"+operation, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-RF4-Store-Session", b.secret)
+	response, err := b.client.Do(request)
+	if err != nil {
+		return errors.New("商店连接中断，请先核对余额和会员状态")
+	}
+	defer response.Body.Close()
+	decoder := json.NewDecoder(io.LimitReader(response.Body, 4096))
+	if response.StatusCode != http.StatusOK {
+		var result struct{ Error string }
+		if decoder.Decode(&result) == nil && result.Error != "" {
+			return errors.New(result.Error)
+		}
+		return errors.New("商店暂时不可用")
+	}
+	return decoder.Decode(output)
+}
+
+var storeUser32 = windows.NewLazySystemDLL("user32.dll")
+var getWindowPID = storeUser32.NewProc("GetWindowThreadProcessId")
+
+func storeWindowOwned(window uintptr, pid uint32) bool {
+	var owner uint32
+	_, _, _ = getWindowPID.Call(window, uintptr(unsafe.Pointer(&owner)))
+	return pid != 0 && owner == pid
+}
