@@ -29,7 +29,7 @@ func TestPortalIdentityPurchaseReplayAndLogout(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.SQL.Exec(`UPDATE profile SET gold=500`); err != nil {
+	if _, err := db.SQL.Exec(`UPDATE profile SET gold=500, xp=1874200`); err != nil {
 		t.Fatal(err)
 	}
 	s := New(db, func(remote string) int64 {
@@ -69,7 +69,8 @@ func TestPortalIdentityPurchaseReplayAndLogout(t *testing.T) {
 	if w := call("GET", "/portal/api/profile", token, "", "192.0.2.2:1000", ""); w.Code != 401 {
 		t.Fatal("session accepted from another device")
 	}
-	if w := call("GET", "/portal/api/profile", token, "", "192.0.2.1:2000", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"userId":42`) {
+	if w := call("GET", "/portal/api/profile", token, "", "192.0.2.1:2000", ""); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"userId":42`) || !strings.Contains(w.Body.String(), `"experience":1874200`) {
 		t.Fatal(w.Body.String())
 	}
 	if w := call("POST", "/portal/api/membership/purchase", token, `{"uid":43,"planID":"premium_1d","requestID":"purchase-0001"}`, own, ""); w.Code != 400 {
@@ -91,7 +92,7 @@ func TestPortalIdentityPurchaseReplayAndLogout(t *testing.T) {
 	if w := call("GET", "/portal/api/profile", token, "", own, ""); w.Code != 401 {
 		t.Fatal("logout did not revoke session")
 	}
-	for _, path := range []string{"/portal/", "/portal/local.js", "/portal/local.css"} {
+	for _, path := range []string{"/portal/", "/portal/local.js", "/portal/local.css", "/portal/harbor-dawn.webp"} {
 		if w := call("GET", path, "", "", own, ""); w.Code != 200 {
 			t.Fatalf("missing asset %s: %d", path, w.Code)
 		}

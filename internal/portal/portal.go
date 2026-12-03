@@ -359,7 +359,11 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 	if m.ExpiresAt > 0 {
 		until = m.ExpiresAt * 1000
 	}
-	write(w, map[string]any{"userId": uid, "username": p.Name, "nickname": p.Name, "level": p.Level, "stars": p.Stars, "region": p.Region, "premium": m.Active, "premiumUntil": until, "goldMinor": p.Gold, "silverMinor": p.Silver})
+	write(w, map[string]any{
+		"userId": uid, "username": p.Name, "nickname": p.Name, "level": p.Level,
+		"experience": p.XP, "stars": p.Stars, "region": p.Region,
+		"premium": m.Active, "premiumUntil": until, "goldMinor": p.Gold, "silverMinor": p.Silver,
+	})
 }
 
 func (s *Server) membership(w http.ResponseWriter, r *http.Request) {

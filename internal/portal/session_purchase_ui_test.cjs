@@ -16,17 +16,22 @@ test('expired sessions can re-enter and confirm the original debited order with 
   const browser=await chromium.launch({executablePath:process.env.RF4_TEST_BROWSER});t.after(()=>browser.close());
   const page=await browser.newPage();page.setDefaultTimeout(5000);
   const requests=[],errors=[];page.on('pageerror',e=>errors.push(e.message));
-  let expired=false,session=0,uid=42;const origin='https://portal.fixture.test';
+  let expired=false,session=0,uid=42,specialName='',accountMode=false;const origin='https://portal.fixture.test';
   const gold=()=>sql('select gold from wallet')[0].gold;
   const membership=()=>({plans:[{id:'one',name:'一日会员',priceGold:100},{id:'two',name:'二日会员',priceGold:200}],balance:{gold:gold(),silver:1000},membership:{active:gold()===0}});
   await page.route('**/*',async route=>{
     const req=route.request(),u=new URL(req.url());if(u.origin!==origin)return route.abort();
     const key=u.pathname.replace('/portal/api/','');
-    if(key===u.pathname){const file=path.basename(u.pathname.endsWith('/')?'index.html':u.pathname);if(!/^(index\.html|local\.js|(?:portal|framework|reference-ui|local)\.css)$/.test(file))return route.fulfill({status:404});return route.fulfill({path:path.join(__dirname,'web',file)});}
+    if(key===u.pathname){const file=path.basename(u.pathname.endsWith('/')?'index.html':u.pathname);if(!/^(index\.html|local\.(?:js|css)|harbor-dawn\.webp)$/.test(file))return route.fulfill({status:404});return route.fulfill({path:path.join(__dirname,'web',file)});}
+    if(key==='session'&&req.method()==='GET')return route.fulfill({json:{accountRequired:accountMode}});
     if(key==='session'&&req.method()==='POST'){assert.equal(req.headers().authorization,undefined);expired=false;return route.fulfill({json:{token:'fixture-'+(++session)}});}
+    if(key==='account/session'&&req.method()==='POST'){
+      assert.deepEqual(req.postDataJSON(),{username:'fixture',password:'fixture-password'});
+      expired=false;return route.fulfill({json:{token:'fixture-'+(++session)}});
+    }
     assert.equal(req.headers().authorization,'Bearer fixture-'+session);
     if(expired)return route.fulfill({status:401,body:'expired'});
-    if(key==='profile')return route.fulfill({json:{userId:uid,nickname:'玩家'+uid,username:'fixture',level:1,goldMinor:gold(),silverMinor:1000}});
+    if(key==='profile')return route.fulfill({json:{userId:uid,nickname:specialName||'玩家'+uid,username:'fixture',level:1,experience:1874200,goldMinor:gold(),silverMinor:1000}});
     if(key==='membership')return route.fulfill({json:membership()});
     if(key==='membership/purchase'){
       const body=req.postDataJSON();requests.push(body);assert.equal(uid,42);
@@ -40,7 +45,7 @@ test('expired sessions can re-enter and confirm the original debited order with 
   });
   const login=async()=>{
     const enter=page.getByRole('button',{name:'进入个人中心',exact:true});await enter.focus();await page.keyboard.press('Enter');
-    const submit=page.getByRole('button',{name:'登录',exact:true});await submit.focus();await page.keyboard.press('Space');
+    const submit=page.getByRole('button',{name:'登录',exact:true});await submit.click({trial:true});await submit.focus();await page.keyboard.press('Space');
     await page.getByRole('heading',{name:'玩家'+uid}).waitFor();
   };
   await page.goto(origin+'/portal/');await login();await page.getByRole('link',{name:'个人中心',exact:true}).click();
@@ -59,4 +64,28 @@ test('expired sessions can re-enter and confirm the original debited order with 
   uid=42;await login();await retry.click();await page.getByText('购买已处理，未重复扣款。').waitFor();
   assert.deepEqual(requests,[{planID:'one',requestID:requests[0].requestID},{planID:'one',requestID:requests[0].requestID}]);assert.ok(requests[0].requestID);
   assert.equal(gold(),0);assert.equal(sql('select count(*) n from receipt')[0].n,1);assert.deepEqual(errors,[]);
+
+  accountMode=true;
+  specialName='中文名字与VeryLongPlayerName'.repeat(8);
+  await page.setViewportSize({width:360,height:820});
+  await page.goto(origin+'/portal/');
+  await page.getByRole('button',{name:'登录游戏账号'}).click();
+  await page.getByLabel('游戏账号').fill('fixture');
+  await page.getByLabel('密码',{exact:true}).fill('fixture-password');
+  await page.getByRole('button',{name:'显示密码'}).click();
+  assert.equal(await page.locator('#login-password').getAttribute('type'),'text');
+  await page.getByRole('button',{name:'登录',exact:true}).click();
+  await page.getByRole('heading',{name:specialName,exact:true}).waitFor();
+  await page.getByRole('link',{name:'个人中心',exact:true}).click();
+  await page.locator('#main_menu a[href="#profile"][aria-current="page"]').waitFor();
+  assert.equal(await page.getByRole('link',{name:'个人中心',exact:true}).getAttribute('aria-current'),'page');
+  assert.equal(await page.locator('#profile-xp').textContent(),'1,874,200');
+  await page.getByRole('link',{name:'使用帮助',exact:true}).click();
+  await page.locator('#help summary').first().click();
+  await page.getByText('检查你输入的游戏账号和密码。',{exact:false}).waitFor();
+  for(const width of [360,768,1024,1440]){
+    await page.setViewportSize({width,height:820});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,`portal overflows at ${width}px`);
+  }
+  assert.deepEqual(errors,[]);
 });
