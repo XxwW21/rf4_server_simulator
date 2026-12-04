@@ -23,7 +23,7 @@ func TestGatewayPlainHTTPCompatLogin(t *testing.T) {
 		t.Fatal("明文 HTTP 登录兼容口没有启动")
 	}
 	realClientURL := strings.TrimSuffix(gw.LoginPlainURL, "/login.php") +
-		"/lv54/https://api.rf4game.ru/login.php?login=return2&version=4.0.25034&region=CN&locale=zh-CN"
+		"/lv54/https://api.rf4game.ru/login.php?login=return2&version=4.0.25034&region=RU&locale=zh-CN"
 	client := &http.Client{
 		Timeout: 5 * time.Second,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
@@ -37,7 +37,7 @@ func TestGatewayPlainHTTPCompatLogin(t *testing.T) {
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != 200 || !bytes.Contains(body, []byte(`<response success="true">`)) ||
-		!bytes.Contains(body, []byte(`<token>`)) {
+		!bytes.Contains(body, []byte(`<token>`)) || !bytes.Contains(body, []byte(`<region>CN</region>`)) {
 		t.Fatalf("真实客户端路径必须直接返回 200，不能重定向: status=%d location=%q body=%s",
 			resp.StatusCode, resp.Header.Get("Location"), body)
 	}

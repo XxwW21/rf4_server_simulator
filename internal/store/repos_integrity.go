@@ -21,6 +21,7 @@ var PlayerTables = []string{
 	"rod_pod_setting", "rod_pod_alarm", "rod_setting", "txn", "mail", "keepnet_items",
 	"skill", "skill_node", "player_counters", "player_achievements", "player_qualifications", "device",
 	"catch_log", "catch_seen", "competition", "competition_member", "competition_result", "named_fish", "place_access",
+	"fish_leaderboard_top", "fish_leaderboard_closed_week",
 	"fishing_state", "item_damage_log", "membership_order", "game_store_order", "reel_performance", "cafe_order", "cafe_order_completion",
 	"player_condition", "campfire_state", "happy_hour_state",
 	"drink_bonus_clock", "drink_bonus_effect", "trip_state", "trip_grant",

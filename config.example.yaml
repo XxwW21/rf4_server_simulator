@@ -9,7 +9,7 @@ log:
 
 launcher:
   game_path: ""      # rf4_x64.exe 的绝对路径；也可在控制中心页面保存。
-  game_region: "CN" # 启动游戏时传给 -region 的值。
+  game_region: "CN" # 兼容旧配置，启动时统一使用 CN。
   hosts_switch: false # true 时：服务启动后自动把 api.rf4game.ru/com 指向 127.0.0.1，launcher 退出时自动还原；需以管理员身份运行 launcher。
 
 sqlite:
@@ -24,7 +24,7 @@ gateway:
   key_file: "certs/server.key"        # HTTPS 私钥；缺失时自动生成。
   advertise_host: "127.0.0.1"         # 登录应答中返回给客户端的 realtime 主机。
   advertise_port: 9341                # 登录应答中返回给客户端的 realtime 端口。
-  region: "CN"                        # 客户端区域值。
+  region: "CN"                        # 兼容旧配置，网关统一使用 CN。
   server_name: "RF4_566"              # 登录应答中返回的服务器名称。
   login_domain: "api.rf4game.ru"      # 主登录域名及证书主题。
   tls_extra_sans: []                  # 自签证书的额外 SAN；公网部署填 ["api.rf4game.com", "你的域名"]（客户端会请求 .com 变体，登陆器以自有域名做 TLS ServerName）。
@@ -73,6 +73,6 @@ admin:
 # RF4_GATEWAY_LOGIN_ADDR、RF4_GATEWAY_LOGIN_COMPAT_ADDR、RF4_GATEWAY_REALTIME_ADDR、RF4_GATEWAY_ADVERTISE_HOST、
 # RF4_GATEWAY_CERT、RF4_GATEWAY_KEY、RF4_TUNNEL_ADDR、RF4_TUNNEL_PSK、
 # RF4_GAME_TUNNEL_PSK、RF4_ADMIN_HTTP_ADDR、RF4_ADMIN_JWT_SECRET、RF4_ADMIN_PASSWORD、
-# RF4_GAME_CLIENT_PATH、RF4_GAME_CLIENT_REGION、
+# RF4_GAME_CLIENT_PATH、
 # RF4_GATEWAY_KEEPALIVE_SEC、RF4_KEEPALIVE_INTERVAL_SEC、
 # RF4_BITE_PROBABILITY、RF4_GATEWAY_MAX_CONNS。

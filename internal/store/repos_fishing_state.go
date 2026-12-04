@@ -11,6 +11,9 @@ import (
 // FishingFish 是 RolledFish 的可持久化快照。恢复 pending 时必须复用原 GUID、
 // 重量与曲线输入，禁止重启后重新 roll。
 type FishingFish struct {
+	LeaderboardTackle   *LeaderboardTackle `json:"leaderboard_tackle,omitempty"`
+	LeaderboardExcluded bool               `json:"leaderboard_excluded,omitempty"`
+
 	GearGUID       string  `json:"gear_guid,omitempty"`
 	HookGUID       string  `json:"hook_guid,omitempty"`
 	HappyHour      bool    `json:"happy_hour,omitempty"`

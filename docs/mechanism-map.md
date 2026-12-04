@@ -48,6 +48,7 @@
 | 管理端 | `../admin/api.go`、`../admin/bait_rules.go`、`../admin/hook_profiles.go` | 路由总装配 `admin.NewServer`；`handleBaitRuleSave`、`handleHookProfileSave`；tunables 读写走 `(*DB).TunableSet` | `../admin/api_test.go`、`../admin/bait_rules_test.go`、`../admin/hook_profiles_test.go` |
 | 启动与监管 | `../../cmd/{launcher,gateway,gameserver,seed}/main.go`、`../supervisor/supervisor.go` | 各 `main()` 是唯一装配点；`seed.Ensure` | `../supervisor/supervisor_test.go`、`../seed/seed_test.go` |
 | 游戏内查鱼 | `fish_query.go`、`fish_query_water.go`、`fish_query_regions.go` | `(*Server).QueryFish` | `fish_query_test.go`、`fish_query_water_test.go` |
+| 渔获排行榜 | `fish_leaderboards.go`、`../store/repos_leaderboards.go` | `hFishLeaderboard`、`LeaderboardCatches`、`CloseLeaderboardWeek` | `fish_leaderboards_test.go`、`../store/repos_leaderboards_test.go` |
 | 纸地图标定与贴图名 | `../fishmaps/fishmaps.go` | `fishmaps.Scenes`（gameserver 经 `fishQueryRegionScenes` 别名引用）、`fishmaps.TextureFor` | `../fishmaps/fishmaps_test.go` |
 
 ## 结构观察（这些是查代码时最容易误判的点）

@@ -409,6 +409,9 @@ const maxPendingRepush = 2
 
 // RolledFish 待结算/已结算的鱼。
 type RolledFish struct {
+	LeaderboardTackle   *store.LeaderboardTackle
+	LeaderboardExcluded bool
+
 	GearGUID       string // 发鱼时的原竿；切手持竿不能改变这尾鱼的归属。
 	HookGUID       string
 	HappyHour      bool
@@ -3381,6 +3384,7 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 	if st.Armed != nil {
 		// GM 武装的"下一杆必上"优先，且绕过两道重量上限（arm_next_fish）
 		f := st.Armed
+		f.LeaderboardExcluded = true
 		f.HappyHour, f.HappyHourKnown = sess.currentHappyHour().Active, true
 		st.Armed = nil
 		f.LocLevel = s.currentLevel(uid)
@@ -3517,6 +3521,7 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 	f.IsNight = worldIsNight(now.Unix())
 	f.BiteUnix = now.Unix()
 	f.QualBait = s.qualificationMountedBait(s.dbCtx(), f.BaitGUIDs)
+	f.LeaderboardTackle = s.captureLeaderboardTackle(s.dbCtx(), uid, st.GearGuid)
 	// 多钩钓组：主鱼定下来后，其余已挂饵的钩位各自掷骰。
 	// 闸门在 rollExtraFishForRig 内部完成，返回的鱼已经绑定各自钩位。
 	cfg := s.multiHookConfig()

@@ -9,12 +9,17 @@ import (
 	"rf4server/internal/wiregen"
 )
 
+const chinaRegionCode = 4 // 客户端 ihgipolinci 枚举中的 CN。
+
 func registerSocialHandlers(d *Dispatch) {
 	d.Register(24, 4, hSocialMembers)
 	d.RegisterResponseContract(24, 4, ResponseContractRule{Kind: proto.KindU32Arr})
 	d.Register(24, 18, hSocialUserProfile)
 	d.Register(24, 19, hSocialUserCard)
-	d.Register(24, 21, hSocialAbsoluteRecords)
+	for _, sub := range []uint8{21, 23, 25} {
+		d.Register(24, sub, hFishLeaderboard)
+		d.RegisterResponseContract(24, sub, ResponseContractRule{Kind: proto.KindBytes})
+	}
 	d.Register(24, 22, hSocialRecordFish)
 	d.Register(24, 24, hSocialNamedFish)
 }
@@ -89,7 +94,6 @@ func hSocialUserCard(ctx *Ctx) ([]byte, bool) {
 	names := ""
 	level := int64(1)
 	role := int64(0)
-	region := int64(0)
 	trophies := int64(0)
 	srv := ctx.Sess.Srv
 	if srv != nil && srv.DB != nil {
@@ -102,7 +106,6 @@ func hSocialUserCard(ctx *Ctx) ([]byte, bool) {
 			names = p.Name
 			level = p.Level
 			role = p.Role
-			region = socialRegionCode(p.Region)
 			// f5 与 profile f16 同落客户端 ifbfdldbana.gebeadddmlp（等级旁
 			// 星号同一字段），官服按鱼种去重计，不按稀有渔获条数。
 			if n, err := srv.DB.RareSpeciesCount(srv.dbCtx(), uid, 3); err == nil {
@@ -118,7 +121,7 @@ func hSocialUserCard(ctx *Ctx) ([]byte, bool) {
 		4: proto.U32(uint32(level)),
 		5: proto.U32(uint32(trophies)),
 		6: proto.U32(boolU32(uid > 0 && srv != nil && srv.liveSessionByUID(uid) != nil)),
-		7: proto.U32(uint32(region)),
+		7: proto.U32(chinaRegionCode),
 		8: proto.U32(0),
 	})
 	outer, err := bytesWrappedObject(inner, ctx.Sess.Table())
@@ -127,61 +130,6 @@ func hSocialUserCard(ctx *Ctx) ([]byte, bool) {
 		return []byte{0x00}, true
 	}
 	return encodeSocialTree(ctx, outer)
-}
-
-func socialRegionCode(region string) int64 {
-	switch region {
-	case "GL":
-		return 0
-	case "RU":
-		return 1
-	case "DE":
-		return 2
-	case "EN":
-		return 3
-	case "CN":
-		return 4
-	case "FR":
-		return 5
-	case "PL":
-		return 6
-	case "US":
-		return 7
-	case "JP":
-		return 8
-	case "KR":
-		return 9
-	default:
-		return 0
-	}
-}
-
-func hSocialAbsoluteRecords(ctx *Ctx) ([]byte, bool) {
-	strs := argStringsTop(ctx.Tree)
-	pick := func(i int, def string) string {
-		if i < len(strs) && strs[i] != "" {
-			return strs[i]
-		}
-		return def
-	}
-	payload := struct {
-		Success  bool              `json:"success"`
-		ID       string            `json:"id"`
-		Type     string            `json:"type"`
-		Locale   string            `json:"locale"`
-		Region   string            `json:"region"`
-		Modified int64             `json:"modified"`
-		Records  []json.RawMessage `json:"records"`
-	}{
-		Success: true, ID: pick(0, "absolute"), Type: pick(1, "DEF"),
-		Locale: pick(2, "zh-CN"), Region: "GL", Records: []json.RawMessage{},
-	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		ctx.Log.Error("24/21 JSON 编码失败", "err", err)
-		return []byte{0x00}, true
-	}
-	return encodeSocialTree(ctx, proto.BytesOf(raw))
 }
 
 func hSocialRecordFish(ctx *Ctx) ([]byte, bool) {

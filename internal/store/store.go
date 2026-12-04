@@ -205,6 +205,17 @@ func (d *DB) runMigrationTx(ctx context.Context, conn *sql.Conn) error {
 				}
 			}
 		}
+		if name == "migrations/00078_fish_leaderboards.sql" {
+			if err := ensureStoreColumns(ctx, conn, []migrationColumn{
+				{"catch_log", "board_rod_type", "INTEGER NOT NULL DEFAULT 0"},
+				{"catch_log", "board_rod_power", "TEXT NOT NULL DEFAULT ''"},
+				{"catch_log", "board_reel_size", "INTEGER NOT NULL DEFAULT 0"},
+				{"catch_log", "board_region", "TEXT NOT NULL DEFAULT ''"},
+				{"catch_log", "board_excluded", "INTEGER NOT NULL DEFAULT 0"},
+			}); err != nil {
+				return fmt.Errorf("迁移 %s: %w", name, err)
+			}
+		}
 		if spec, ok := guardedColumnMigrations[name]; ok {
 			// SQLite 的 ADD COLUMN 没有 IF NOT EXISTS。若列已齐备，
 			// 跳过 ALTER，仍登记迁移并执行需要保留的回填或索引语句。
@@ -243,11 +254,7 @@ func (d *DB) runMigrationTx(ctx context.Context, conn *sql.Conn) error {
 // ensureLegacyPlayerColumns 为已存在的玩家表补齐缺失列；新库由 00001
 // 正常创建。列名使用固定白名单，不能把用户输入拼进 DDL。q 必须是迁移事务里的连接。
 func (d *DB) ensureLegacyPlayerColumns(ctx context.Context, q migrationExecer) error {
-	specs := []struct {
-		table   string
-		column  string
-		declSQL string
-	}{
+	return ensureStoreColumns(ctx, q, []migrationColumn{
 		{"profile", "region", "TEXT DEFAULT 'CN'"},
 		{"profile", "membership", "INTEGER NOT NULL DEFAULT 0"},
 		{"profile", "membership_exp", "INTEGER NOT NULL DEFAULT 0"},
@@ -271,7 +278,14 @@ func (d *DB) ensureLegacyPlayerColumns(ctx context.Context, q migrationExecer) e
 		{"item", "created_ts", "REAL"},
 		{"item", "durability", "REAL NOT NULL DEFAULT 1.0"},
 		{"item", "workmanship", "REAL NOT NULL DEFAULT 1.0"},
-	}
+	})
+}
+
+type migrationColumn struct {
+	table, column, declSQL string
+}
+
+func ensureStoreColumns(ctx context.Context, q migrationExecer, specs []migrationColumn) error {
 	for _, spec := range specs {
 		var tableExists int
 		if err := q.QueryRowContext(ctx,

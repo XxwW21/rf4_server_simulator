@@ -37,6 +37,21 @@ func TestAdminPasswordEnvOverride(t *testing.T) {
 	}
 }
 
+func TestLegacyRegionConfigUsesChina(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("gateway:\n  region: RU\nlauncher:\n  game_region: US\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RF4_GAME_CLIENT_REGION", "JP")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Gateway.Region != PlayerRegion || cfg.Launcher.GameRegion != PlayerRegion {
+		t.Fatalf("unexpected effective regions %q, %q", cfg.Gateway.Region, cfg.Launcher.GameRegion)
+	}
+}
+
 func TestLoginCompatEnvOverride(t *testing.T) {
 	t.Setenv("RF4_GATEWAY_LOGIN_COMPAT_ADDR", ":7515")
 	cfg, err := Load("")

@@ -16,6 +16,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// PlayerRegion is the single region served by the local game deployment.
+const PlayerRegion = "CN"
+
 // Config 全量配置。每个进程只读自己关心的部分。
 type Config struct {
 	Env      string   `yaml:"env"` // dev | prod
@@ -52,7 +55,7 @@ type Gateway struct {
 	KeyFile               string  `yaml:"key_file"`
 	AdvertiseHost         string  `yaml:"advertise_host"`          // 写入 <logon><host> 的地址
 	AdvertisePort         int     `yaml:"advertise_port"`          // 写入 <logon><port>
-	Region                string  `yaml:"region"`                  // CN → 客户端中文界面
+	Region                string  `yaml:"region"`                  // 兼容旧配置，运行时统一为 CN
 	ServerName            string  `yaml:"server_name"`             // 写入 <logon><server>
 	LoginDomain           string  `yaml:"login_domain"`            // api.rf4game.ru（供日志/工具用）
 	MaxConns              int     `yaml:"max_conns"`               // realtime 最大并发连接
@@ -171,7 +174,7 @@ func (a Admin) WeakWarnings() []string {
 // Launcher 本地启动器设置。
 type Launcher struct {
 	GamePath    string `yaml:"game_path"`    // rf4_x64.exe 绝对路径
-	GameRegion  string `yaml:"game_region"`  // 启动参数 -region 的值
+	GameRegion  string `yaml:"game_region"`  // 兼容旧配置，启动时统一为 CN
 	HostsSwitch bool   `yaml:"hosts_switch"` // 开启后：服务启动成功自动把登录域名指向 127.0.0.1，launcher 退出时还原（需管理员权限运行 launcher）
 }
 
@@ -188,6 +191,8 @@ func Load(path string) (*Config, error) {
 		}
 	}
 	cfg.applyEnvOverrides()
+	cfg.Gateway.Region = PlayerRegion
+	cfg.Launcher.GameRegion = PlayerRegion
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
@@ -198,7 +203,7 @@ func defaults() *Config {
 	return &Config{
 		Env:      "dev",
 		Log:      Log{Level: "info", Format: "text"},
-		Launcher: Launcher{GameRegion: "CN"},
+		Launcher: Launcher{GameRegion: PlayerRegion},
 		SQLite: SQLite{
 			Path:       "data/rf4server.db",
 			StaticPath: "server_data/static.sqlite3",
@@ -210,7 +215,7 @@ func defaults() *Config {
 			KeyFile:               "certs/server.key",
 			AdvertiseHost:         "127.0.0.1",
 			AdvertisePort:         9341,
-			Region:                "CN",
+			Region:                PlayerRegion,
 			ServerName:            "RF4_566",
 			LoginDomain:           "api.rf4game.ru",
 			MaxConns:              DefaultMaxConns,
@@ -289,7 +294,6 @@ func (c *Config) applyEnvOverrides() {
 	envStr("RF4_ADMIN_JWT_SECRET", &c.Admin.JWTSecret)
 	envStr("RF4_ADMIN_PASSWORD", &c.Admin.Password)
 	envStr("RF4_GAME_CLIENT_PATH", &c.Launcher.GamePath)
-	envStr("RF4_GAME_CLIENT_REGION", &c.Launcher.GameRegion)
 	envFloat("RF4_GATEWAY_KEEPALIVE_SEC", &c.Gateway.TransportKeepaliveSec)
 	envFloat("RF4_KEEPALIVE_INTERVAL_SEC", &c.Gateway.KeepaliveInterval)
 	envFloat("RF4_BITE_PROBABILITY", &c.Gateway.BiteProbability)

@@ -28,7 +28,7 @@ function Read-Json($path) {
 }
 
 $responses = Read-Json (Join-Path $assets 'command_responses.json')
-$contract = Read-Json (Join-Path $assets 'command_contract.json')
+$contract = (Read-Json (Join-Path $assets 'command_contract.json')).by_key
 $argcode = Read-Json (Join-Path $assets 'argcode_table.json')
 $spec = Read-Json $specPath
 
@@ -108,6 +108,10 @@ function Show-Command($key) {
     if ($con) { $names = ($con.names -join ', ') }
     Write-Host ('command {0}  sem={1}  alias={2}' -f $key, $sem, $names) -ForegroundColor Cyan
     if ($con -and $con.method) { Write-Host ('  client method: ' + $con.method) }
+    if ($con -and $con.resp.kind -eq 'bytes') {
+        Write-Host '  response: BYTES (UTF-8 JSON for fish leaderboard commands)' -ForegroundColor Cyan
+        return
+    }
     $wire = ''
     $dto = ''
     $tid = ''

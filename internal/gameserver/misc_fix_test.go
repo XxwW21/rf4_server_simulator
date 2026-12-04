@@ -128,28 +128,22 @@ func TestMiscHandlerContracts(t *testing.T) {
 
 	// ---- 3/21 change_region ----
 	t.Run("3_21_change_region", func(t *testing.T) {
-		body, ok := hChangeRegion(miscCtx(sess, 3, 21, proto.Args524(proto.StrVal("RU"))))
-		if !ok || len(body) == 0 {
-			t.Fatal("3/21 未处理")
+		if _, err := srv.DB.SQL.Exec(`UPDATE profile SET role=2 WHERE uid=1000001`); err != nil {
+			t.Fatal(err)
 		}
-		dec, _, err := proto.DecodeValue(body, 0, srv.Table())
-		if err != nil {
-			t.Fatalf("3/21 响应不可解码: %v", err)
+		for _, requested := range []*proto.Value{proto.StrVal("RU"), proto.U32(3), proto.U32(0), proto.U32(4)} {
+			body, ok := hChangeRegion(miscCtx(sess, 3, 21, proto.Args524(requested)))
+			if !ok || len(body) == 0 {
+				t.Fatal("3/21 未处理")
+			}
+			dec, _, err := proto.DecodeValue(body, 0, srv.Table())
+			if err != nil || dec.Kind != proto.KindObj || dec.Class != "ghfbofgdflm" || u32Of(dec.Field(18).Num) != chinaRegionCode {
+				t.Fatalf("3/21 应返回中国区 307: %+v, %v", dec, err)
+			}
 		}
-		if dec.Kind != proto.KindObj || dec.Class != "ghfbofgdflm" {
-			t.Fatalf("3/21 响应应为 307，实得 %s", dec.Class)
-		}
-		p, _ := srv.DB.GetProfile(ctx, 1000001)
-		if p.Region != "RU" {
-			t.Fatalf("DB region 未更新: %q", p.Region)
-		}
-		// 整数形态也接受，包括 0。
-		if _, ok := hChangeRegion(miscCtx(sess, 3, 21, proto.Args524(proto.U32(3)))); !ok {
-			t.Fatal("3/21 u32 形态未处理")
-		}
-		p2, _ := srv.DB.GetProfile(ctx, 1000001)
-		if p2.Region != "3" {
-			t.Fatalf("u32 region 未按 str(3) 落库: %q", p2.Region)
+		p, err := srv.DB.GetProfile(ctx, 1000001)
+		if err != nil || p.Region != "CN" || p.Role != 2 {
+			t.Fatalf("换区请求后档案=%+v, %v", p, err)
 		}
 	})
 

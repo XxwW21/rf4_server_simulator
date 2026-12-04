@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"rf4server/internal/config"
 	"rf4server/internal/store"
 )
 
@@ -264,7 +265,8 @@ func (s *Server) settleCatchOnceWithQualification(ctx context.Context, uid int64
 		return nil, err
 	}
 	r.IsRecord = r.PreviousBest <= 0 || f.WeightG > r.PreviousBest
-	now := float64(time.Now().UnixNano()) / 1e9
+	// SQLite REAL 保留微秒，并让周一零点前的最后一微秒留在旧周。
+	now := float64(time.Now().UnixMicro()) / 1e6
 	r.CaughtAt = now
 	// catch_log 是「钓获日志」，在 14/4 结算这一刻落库 —— 官方结算界面在玩家选择
 	// 入护或放生之前就已经画出图鉴、奖座与水域奖杯，说明官方的口径是「钓到即记」。
@@ -405,11 +407,17 @@ func (s *Server) insertCatchLogSettleTx(ctx context.Context, tx *sql.Tx, uid int
 			hookItem = ""
 		}
 	}
+	var tackle store.LeaderboardTackle
+	if f.LeaderboardTackle != nil {
+		tackle = *f.LeaderboardTackle
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO catch_log(
-		ts,loc,spot,fish_key,name_zh,weight_g,length_m,source,bait,grade,xp,silver,loc_level,uid,catch_guid,tackle_cat,hook)
-		VALUES(?,?,?,?,?,?,?,'catch',?,?,?,?,?,?,?,?,?)
+		ts,loc,spot,fish_key,name_zh,weight_g,length_m,source,bait,grade,xp,silver,loc_level,uid,catch_guid,tackle_cat,hook,
+		board_rod_type,board_rod_power,board_reel_size,board_region,board_excluded)
+		VALUES(?,?,?,?,?,?,?,'catch',?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(uid,source,catch_guid) WHERE catch_guid IS NOT NULL DO NOTHING`,
 		ts, loc, spot, f.Species, f.Name, f.WeightG, f.LengthM, bait, f.Grade, xp, silver,
-		locLevel, uid, f.FishGUID, tackleCat, hookItem)
+		locLevel, uid, f.FishGUID, tackleCat, hookItem, tackle.RodType, tackle.RodPower, tackle.ReelSize,
+		config.PlayerRegion, f.LeaderboardExcluded)
 	return err
 }

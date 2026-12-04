@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"rf4server/internal/config"
 	"rf4server/internal/proto"
 	"rf4server/internal/wiregen"
 )
@@ -196,21 +197,10 @@ func hChangeName(ctx *Ctx) ([]byte, bool) {
 	return replyProfile307(ctx)
 }
 
-// hChangeRegion 处理 3/21 换区：读取首个非空字符串或整数作为区域，
-// 以字符串形式写入 profile，然后返回完整档案 307。无参数时仅返回当前档案。
+// hChangeRegion 保留旧客户端的 307 应答，档案始终使用本服的中国区。
 func hChangeRegion(ctx *Ctx) ([]byte, bool) {
-	srv := ctx.Sess.Srv
-	if !srv.requireDB(ctx) {
+	if !ctx.Sess.Srv.requireDB(ctx) {
 		return nil, false
-	}
-	if region, has := argFirstStrOrInt(ctx.Tree); has {
-		if _, err := srv.DB.SQL.ExecContext(ctx.Sess.pushCtx(),
-			`UPDATE profile SET region=?, updated_ts=? WHERE uid=?`,
-			region, float64(time.Now().Unix()), ctx.Sess.Userid); err != nil {
-			ctx.Log.Warn("3/21 换区落库失败", "err", err)
-		} else {
-			ctx.Log.Info("3/21 换区", "region", region)
-		}
 	}
 	return replyProfile307(ctx)
 }
@@ -290,15 +280,12 @@ type chatChannel struct {
 // sessChannel 读取会话当前频道；没有记录时返回默认频道 nav1_03[CN]。
 // 状态值支持 map 形态，便于后续切换频道功能复用。
 func sessChannel(sess *Session) chatChannel {
-	def := chatChannel{Name: "nav1_03", Region: "CN", Users: 1}
+	def := chatChannel{Name: "nav1_03", Region: config.PlayerRegion, Users: 1}
 	if v, ok := sess.GetState("channel"); ok {
 		if m, isMap := v.(map[string]any); isMap {
 			ch := def
 			if s, isStr := m["name"].(string); isStr && s != "" {
 				ch.Name = s
-			}
-			if s, isStr := m["region"].(string); isStr && s != "" {
-				ch.Region = s
 			}
 			if n, isNum := m["users"].(int64); isNum && n > 0 {
 				ch.Users = n
@@ -867,29 +854,4 @@ func argStringsTop(v *proto.Value) []string {
 		}
 	}
 	return out
-}
-
-// argFirstStrOrInt 按顺序返回首个非空字符串或整数，整数包括 0。
-// 返回值和是否命中的标志。
-func argFirstStrOrInt(v *proto.Value) (string, bool) {
-	if v == nil {
-		return "", false
-	}
-	if v.Kind != proto.KindArgs && v.Kind != proto.KindValList {
-		return "", false
-	}
-	for _, it := range v.Items {
-		if it == nil {
-			continue
-		}
-		switch it.Kind {
-		case proto.KindStr:
-			if it.Str != nil && *it.Str != "" {
-				return *it.Str, true
-			}
-		case proto.KindU32, proto.KindU64:
-			return strconv.FormatUint(it.Num, 10), true
-		}
-	}
-	return "", false
 }

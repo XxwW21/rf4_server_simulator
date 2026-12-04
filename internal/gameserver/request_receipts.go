@@ -22,12 +22,15 @@ const (
 	requestReceiptStaleAfter = 2 * time.Minute
 )
 
-// receiptSkipCmds 是不落回执表的高频命令。
+// receiptSkipCmds 是可以安全重复执行且无需落回执表的命令。
 //
-// 这些命令只要求服务端应答，本身没有副作用，重复执行也无害；如果照常
-// 落库，24/1 在移动时约 100 次/秒，会把 request_receipts 撑到千万行。
+// 高频移动和大榜单响应无需重复存储。周榜首次封存由 (周次,钓具,区域) 保证幂等。
 var receiptSkipCmds = map[string]bool{
-	"24/1": true, // social/move 位置上报
+	"3/21":  true, // 旧换区命令只读取当前档案
+	"24/1":  true, // social/move 位置上报
+	"24/21": true, // 渔获榜
+	"24/23": true, // 周领先者和获奖者
+	"24/25": true, // 渔获榜档案
 }
 
 type ctxReplyCapture struct {
@@ -206,7 +209,7 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
 	}
 
 	if receiptSkipCmds[ctx.Key()] {
-		// 高频、无副作用命令：正常执行并应答，但不写回执表。
+		// 正常执行并应答，跳过请求回执。
 		result := s.dispatch.executeRequest(ctx, true)
 		s.sendRequestResult(ctx, result)
 		return

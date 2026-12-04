@@ -160,7 +160,7 @@ func TestSocialHandlersUseRequestedUIDAndWater(t *testing.T) {
 	if _, err := env.db.EnsureProfile(ctx, 200); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.db.SQL.ExecContext(ctx, `UPDATE profile SET name='target-player', level=37, region='CN' WHERE uid=200`); err != nil {
+	if _, err := env.db.SQL.ExecContext(ctx, `UPDATE profile SET name='target-player', level=37, region='RU', role=2 WHERE uid=200`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -172,7 +172,8 @@ func TestSocialHandlersUseRequestedUIDAndWater(t *testing.T) {
 	v = env.invoke(t, 24, 19, proto.Args524(proto.U32(200)))
 	card = decodeWrappedBytes(t, v)
 	if card.Class != "dgbmlekfpbg" || *card.Fields[0].Num != 200 ||
-		card.Fields[1].Str == nil || *card.Fields[1].Str != "target-player" || *card.Fields[4].Num != 37 {
+		card.Fields[1].Str == nil || *card.Fields[1].Str != "target-player" || *card.Fields[4].Num != 37 ||
+		*card.Fields[3].Num != 2 || *card.Fields[7].Num != chinaRegionCode {
 		t.Fatalf("24/19 card=%+v", card)
 	}
 	// 24/19.f5 与 307.f16 同字段：按稀有鱼种去重，而不是按稀有渔获条数。

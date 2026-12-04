@@ -2336,6 +2336,11 @@
     "type_ids": []
    }
   },
+  "24/21": {
+   "names": ["social/fish_leaderboard"],
+   "method": "mdhefkiihhj",
+   "resp": {"kind": "bytes", "classes": ["byte[]"], "type_ids": []}
+  },
   "24/22": {
    "names": [
     "hpfcdbidace"
@@ -2347,6 +2352,16 @@
     ],
     "type_ids": []
    }
+  },
+  "24/23": {
+   "names": ["social/weekly_leaderboard"],
+   "method": "hkgfakiafie, opgapbbmlpn",
+   "resp": {"kind": "bytes", "classes": ["byte[]"], "type_ids": []}
+  },
+  "24/25": {
+   "names": ["social/fish_leaderboard_archive"],
+   "method": "adlhmmgcibm",
+   "resp": {"kind": "bytes", "classes": ["byte[]"], "type_ids": []}
   },
   "24/27": {
    "names": [

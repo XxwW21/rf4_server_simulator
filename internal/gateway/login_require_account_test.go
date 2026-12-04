@@ -42,7 +42,7 @@ func newLoginGateTestServerWithNative(t *testing.T, db *store.DB, require, nativ
 		UseridMapFile:   filepath.Join(dir, "ip_uids.json"), // 测试不得向源码树写真实文件
 		AdvertiseHost:   "127.0.0.1",
 		AdvertisePort:   9341,
-		Region:          "CN",
+		Region:          "RU", // legacy config is normalized when constructing the gateway
 		ServerName:      "t",
 		LoginDomain:     "api.rf4game.ru",
 		TokenTTL:        1,
@@ -112,7 +112,7 @@ func TestNativeGameLoginUsesVerifiedAccountInsteadOfIPBinding(t *testing.T) {
 		t.Helper()
 		sum := sha1.Sum([]byte(p))
 		credential := hex.EncodeToString(sum[:])
-		fields := url.Values{"login": {username}, "password": {credential}}
+		fields := url.Values{"login": {username}, "password": {credential}, "region": {"JP"}}
 		before := tokenCount(t, db)
 		reply := call(http.MethodGet, "/login.php?"+fields.Encode(), "", secure, status)
 		if status != http.StatusOK {
@@ -122,13 +122,14 @@ func TestNativeGameLoginUsesVerifiedAccountInsteadOfIPBinding(t *testing.T) {
 			return
 		}
 		var gameReply struct {
-			Token string `xml:"token"`
-			UID   int64  `xml:"userid"`
+			Token  string `xml:"token"`
+			UID    int64  `xml:"userid"`
+			Region string `xml:"region"`
 		}
-		if xml.Unmarshal(reply.Body.Bytes(), &gameReply) != nil || gameReply.UID != account.Userid || gameReply.Token == "" {
+		if xml.Unmarshal(reply.Body.Bytes(), &gameReply) != nil || gameReply.UID != account.Userid || gameReply.Token == "" || gameReply.Region != config.PlayerRegion {
 			t.Fatal("game response does not identify the validated account")
 		}
-		if info, found, err := storage.LookupToken(ctx, gameReply.Token); err != nil || !found || info.Userid != account.Userid {
+		if info, found, err := storage.LookupToken(ctx, gameReply.Token); err != nil || !found || info.Userid != account.Userid || info.Region != config.PlayerRegion {
 			t.Fatal("issued game token does not belong to the verified account")
 		}
 		if strings.Contains(logs.String(), credential) || strings.Contains(logs.String(), gameReply.Token) {

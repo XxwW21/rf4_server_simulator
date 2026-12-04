@@ -109,6 +109,7 @@ func (s *LoginServer) loginLimited(host string) bool {
 
 // NewLoginServer 构建登录服务（含观测指标注册）。
 func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metrics.Server) (*LoginServer, error) {
+	cfg.Region = config.PlayerRegion
 	s := &LoginServer{cfg: cfg, store: store, log: log, requireAccount: cfg.RequireAccount, loginHits: map[string]ipWindow{}}
 	if cfg.NativeGameLogin && !cfg.RequireAccount {
 		return nil, errors.New("native_game_login 需要 require_account")

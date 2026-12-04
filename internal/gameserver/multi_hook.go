@@ -292,6 +292,8 @@ func (s *Server) rollExtraFishForRig(ctx context.Context, uid int64, gearGUID, l
 		f.CastM = primary.CastM
 		f.IsNight = primary.IsNight
 		f.BiteUnix = primary.BiteUnix
+		f.LeaderboardTackle = primary.LeaderboardTackle
+		f.LeaderboardExcluded = primary.LeaderboardExcluded
 		f.QualBait = s.qualificationMountedBait(ctx, f.BaitGUIDs)
 		used[strings.ToLower(group.hookGUID)] = true
 		out = append(out, f)

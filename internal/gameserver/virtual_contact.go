@@ -22,7 +22,7 @@ func virtualContactCard(uid int64, name string) *proto.Value {
 		4: proto.U32(1),
 		5: proto.U32(0),
 		6: proto.U32(1),
-		7: proto.U32(4),
+		7: proto.U32(chinaRegionCode),
 		8: proto.U32(0),
 	})
 }
