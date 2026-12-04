@@ -23,11 +23,13 @@ type Session struct {
 	keepaliveTicks int64
 	// startedAt 本会话登录时刻。客户端世界时钟从登录起按 24 倍速推进，
 	// 船票倒计时的"起始游戏时间"就是按它算的。
-	startedAt time.Time
-	ID        uint64 // 网关分配的会话号
-	Token     string
-	Userid    int64
-	Srv       *Server
+	startedAt          time.Time
+	profileTimeMu      sync.Mutex
+	profileTimeThrough int64
+	ID                 uint64 // 网关分配的会话号
+	Token              string
+	Userid             int64
+	Srv                *Server
 
 	tunnel *tunnel.Conn
 	sendMu sync.Mutex
@@ -254,6 +256,7 @@ func (s *Session) startKeepalive() {
 				}
 				s.updateHappyHour(time.Now(), false)
 				pushKeepalive(s)
+				s.saveProfilePlaytime(time.Now(), false)
 				s.updateDrinkBonuses(time.Now())
 				s.advanceGroundbaitClock()
 				// 钓鱼游在线计时：每拍扣减，到期回收 place_access 后推档案，
@@ -289,6 +292,7 @@ func (s *Session) startKeepalive() {
 // 这里逐项判空：任何一项缺失都不该让关闭流程 panic。
 func (s *Session) Close(reason string) {
 	if s.closed.CompareAndSwap(false, true) {
+		s.saveProfilePlaytime(time.Now(), true)
 		s.updateHappyHour(time.Now(), true)
 		s.updateDrinkBonuses(time.Now())
 		// 钓鱼游停表：离线暂停计时，把关闭时刻前的在线时长消费完。

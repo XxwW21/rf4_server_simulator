@@ -3,6 +3,7 @@ package gameserver
 import (
 	"database/sql"
 	"encoding/json"
+	"math"
 
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
@@ -15,6 +16,7 @@ func registerSocialHandlers(d *Dispatch) {
 	d.Register(24, 4, hSocialMembers)
 	d.RegisterResponseContract(24, 4, ResponseContractRule{Kind: proto.KindU32Arr})
 	d.Register(24, 18, hSocialUserProfile)
+	d.RegisterResponseContract(24, 18, ResponseContractRule{Kind: proto.KindBytes})
 	d.Register(24, 19, hSocialUserCard)
 	for _, sub := range []uint8{21, 23, 25} {
 		d.Register(24, sub, hFishLeaderboard)
@@ -22,16 +24,6 @@ func registerSocialHandlers(d *Dispatch) {
 	}
 	d.Register(24, 22, hSocialRecordFish)
 	d.Register(24, 24, hSocialNamedFish)
-}
-
-func firstRequestUID(ctx *Ctx) int64 {
-	if v, ok := ctx.ArgInt(0); ok {
-		return int64(v)
-	}
-	if ints := deepInts(ctx.Tree); len(ints) > 0 {
-		return ints[0]
-	}
-	return 0
 }
 
 func encodeSocialTree(ctx *Ctx, v *proto.Value) ([]byte, bool) {
@@ -52,30 +44,53 @@ func bytesWrappedObject(inner *proto.Value, table *proto.OpsTable) (*proto.Value
 }
 
 func hSocialUserProfile(ctx *Ctx) ([]byte, bool) {
-	uid := firstRequestUID(ctx)
-	decks := tradingDeckList()
-	if s := ctx.Sess.Srv; s != nil && s.DB != nil {
-		var err error
-		decks, err = s.playerTradingDecks(ctx.Sess.pushCtx(), uid)
-		if err != nil {
-			ctx.ReplyFailure("System.IO.IOException", "卡册记录读取失败")
-			return nil, true
-		}
+	srv, p := publicProfileTarget(ctx)
+	if p == nil {
+		return nil, true
 	}
-	inner := wiregen.MustMakeObj("feaidppnpch", map[int]*proto.Value{
-		0: proto.U32(uint32(uid)),
-		9: decks,
-	})
+	inner, err := srv.buildPublicProfile(ctx.Sess.pushCtx(), p.UID)
+	if err != nil {
+		return publicProfileError(ctx, p.UID, err)
+	}
 	outer, err := bytesWrappedObject(inner, ctx.Sess.Table())
 	if err != nil {
-		ctx.Log.Error("24/18 档案编码失败", "uid", uid, "err", err)
-		return []byte{0x00}, true
+		return publicProfileError(ctx, p.UID, err)
 	}
 	return encodeSocialTree(ctx, outer)
 }
 
+func publicProfileTarget(ctx *Ctx) (*Server, *store.Profile) {
+	uid, ok := ctx.ArgInt(0)
+	if !ok || uid == 0 || uid > math.MaxInt32 {
+		ctx.ReplyFailure("System.ArgumentException", "无效的玩家编号")
+		return nil, nil
+	}
+	s := ctx.Sess.Srv
+	if s == nil || s.DB == nil {
+		ctx.ReplyFailure("System.IO.IOException", "玩家档案暂不可用")
+		return nil, nil
+	}
+	p, err := s.DB.GetProfile(ctx.Sess.pushCtx(), int64(uid))
+	if err == sql.ErrNoRows || (p != nil && p.Banned) {
+		ctx.ReplyFailure("System.ArgumentException", "玩家档案不可用")
+		return nil, nil
+	}
+	if err != nil {
+		publicProfileError(ctx, int64(uid), err)
+		return nil, nil
+	}
+	return s, p
+}
+
+func publicProfileError(ctx *Ctx, uid int64, err error) ([]byte, bool) {
+	ctx.Log.Error("公开档案加载失败", "cmd", ctx.Key(), "uid", uid, "err", err)
+	ctx.ReplyFailure("System.IO.IOException", "玩家档案读取失败")
+	return nil, true
+}
+
 func hSocialUserCard(ctx *Ctx) ([]byte, bool) {
-	uid := firstRequestUID(ctx)
+	rawUID, _ := ctx.ArgInt(0)
+	uid := int64(rawUID)
 	if isVirtualContact(uid) {
 		if uid == gearAssistantUID && (ctx.Sess.Srv == nil || !ctx.Sess.Srv.gearAssistantEnabled()) {
 			return encodeSocialTree(ctx, proto.Null())
@@ -90,44 +105,32 @@ func hSocialUserCard(ctx *Ctx) ([]byte, bool) {
 		}
 		return encodeSocialTree(ctx, outer)
 	}
-	var p *store.Profile
-	names := ""
-	level := int64(1)
-	role := int64(0)
-	trophies := int64(0)
-	srv := ctx.Sess.Srv
-	if srv != nil && srv.DB != nil {
-		var err error
-		p, err = srv.DB.GetProfile(srv.dbCtx(), uid)
-		if err != nil && err != sql.ErrNoRows {
-			ctx.Log.Error("24/19 档案查询失败", "uid", uid, "err", err)
-		}
-		if p != nil {
-			names = p.Name
-			level = p.Level
-			role = p.Role
-			// f5 与 profile f16 同落客户端 ifbfdldbana.gebeadddmlp（等级旁
-			// 星号同一字段），官服按鱼种去重计，不按稀有渔获条数。
-			if n, err := srv.DB.RareSpeciesCount(srv.dbCtx(), uid, 3); err == nil {
-				trophies = n
-			}
-		}
+	srv, p := publicProfileTarget(ctx)
+	if p == nil {
+		return nil, true
+	}
+	trophies, err := srv.DB.PublicProfileTrophySpecies(ctx.Sess.pushCtx(), p.UID)
+	if err != nil {
+		return publicProfileError(ctx, uid, err)
+	}
+	_, qualification, err := srv.publicProfileQualifications(ctx.Sess.pushCtx(), p.UID)
+	if err != nil {
+		return publicProfileError(ctx, uid, err)
 	}
 	inner := wiregen.MustMakeObj("dgbmlekfpbg", map[int]*proto.Value{
 		0: proto.U32(uint32(uid)),
-		1: proto.StrVal(names),
+		1: proto.StrVal(p.Name),
 		2: proto.Str(nil, 0x15),
-		3: proto.U32(uint32(role)),
-		4: proto.U32(uint32(level)),
-		5: proto.U32(uint32(trophies)),
-		6: proto.U32(boolU32(uid > 0 && srv != nil && srv.liveSessionByUID(uid) != nil)),
+		3: proto.U32(uint32(p.Role)),
+		4: publicProfileCount(p.Level),
+		5: publicProfileCount(trophies),
+		6: proto.U32(boolU32(srv.liveSessionByUID(uid) != nil)),
 		7: proto.U32(chinaRegionCode),
-		8: proto.U32(0),
+		8: proto.U32(qualification),
 	})
 	outer, err := bytesWrappedObject(inner, ctx.Sess.Table())
 	if err != nil {
-		ctx.Log.Error("24/19 资料卡编码失败", "uid", uid, "err", err)
-		return []byte{0x00}, true
+		return publicProfileError(ctx, uid, err)
 	}
 	return encodeSocialTree(ctx, outer)
 }
