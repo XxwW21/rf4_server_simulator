@@ -21,7 +21,7 @@ func (s *Server) publicProfileStats(ctx context.Context, uid int64) (main, fishS
 		       COALESCE((SELECT value FROM player_counters WHERE uid=:uid AND key='rod_breaks'),0),
 		       COALESCE((SELECT value FROM player_counters WHERE uid=:uid AND key='reel_breaks'),0),
 		       (SELECT COUNT(*) FROM cafe_order_completion WHERE uid=:uid),
-		       (SELECT COUNT(*) FROM competition_result WHERE uid=:uid AND rank>0),
+		       (SELECT COUNT(*) FROM competition_result WHERE uid=:uid),
 		       (SELECT COUNT(*) FROM competition_result WHERE uid=:uid AND rank=1),
 		       COALESCE((SELECT value FROM player_counters WHERE uid=:uid AND key='escapes'),0)`,
 		sql.Named("uid", uid)).Scan(&seconds, &rods, &reels, &cafe, &entered, &won, &escapes)

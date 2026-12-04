@@ -18,12 +18,12 @@ const (
 )
 
 var (
-	ErrCompetitionNotFound      = errors.New("competition not found")
-	ErrCompetitionFull          = errors.New("competition full")
-	ErrCompetitionForbidden     = errors.New("competition owner permission required")
-	ErrCompetitionState         = errors.New("competition state does not allow this operation")
-	ErrCompetitionNotMember     = errors.New("competition member required")
-	ErrCompetitionOwnerCannotGo = errors.New("competition owner cannot kick self")
+	ErrCompetitionNotFound      = errors.New("比赛不存在")
+	ErrCompetitionFull          = errors.New("比赛名额已满")
+	ErrCompetitionForbidden     = errors.New("只有房主可以执行此操作")
+	ErrCompetitionState         = errors.New("当前比赛状态不允许此操作")
+	ErrCompetitionNotMember     = errors.New("玩家尚未加入此比赛")
+	ErrCompetitionOwnerCannotGo = errors.New("房主可以直接取消比赛")
 )
 
 type Competition struct {
@@ -147,8 +147,10 @@ func scanCompetitionMembers(rows *sql.Rows) ([]CompetitionMember, error) {
 func (d *DB) CompetitionForUser(ctx context.Context, uid int64) (*Competition, error) {
 	var compID string
 	err := d.SQL.QueryRowContext(ctx, `
-		SELECT comp_id FROM competition_member WHERE uid=?
-		ORDER BY rowid LIMIT 1`, uid).Scan(&compID)
+		SELECT c.id FROM competition_member m JOIN competition c ON c.id=m.comp_id WHERE m.uid=?
+		AND (c.state IN (1,2,5) OR (c.state=3 AND NOT EXISTS (
+		    SELECT 1 FROM competition_ack a WHERE a.comp_id=c.id AND a.uid=m.uid)))
+		ORDER BY c.state=3,c.created_ts DESC,c.id LIMIT 1`, uid).Scan(&compID)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -186,11 +188,25 @@ func (d *DB) CreateCompetition(ctx context.Context, c *Competition, autoJoin boo
 		return err
 	}
 	if autoJoin {
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO competition_member(comp_id,uid,team,ready) VALUES(?,?,0,0)`,
-			c.ID, c.Owner); err != nil {
+		rules := c.Rules()
+		team := int64(0)
+		ready := rules.Version > 0
+		if rules.Version > 0 {
+			if err := authorizeCompetitionEntry(ctx, tx, c, rules, c.Owner, time.Now(), true); err != nil {
+				return err
+			}
+			if rules.Teams() {
+				team = 1
+			}
+		} else if err := ensureNoOtherCompetition(ctx, tx, c.ID, c.Owner); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO competition_member(comp_id,uid,team,ready) VALUES(?,?,?,?)`,
+			c.ID, c.Owner, team, ready); err != nil {
+			return err
+		}
+		c.Members = []CompetitionMember{{UID: c.Owner, Team: team, Ready: ready}}
 		if c.State == CompetitionCreated {
 			if _, err := tx.ExecContext(ctx, `UPDATE competition SET state=? WHERE id=?`,
 				CompetitionRegistration, c.ID); err != nil {
@@ -201,10 +217,6 @@ func (d *DB) CreateCompetition(ctx context.Context, c *Competition, autoJoin boo
 	}
 	if err := tx.Commit(); err != nil {
 		return err
-	}
-	c.Members = nil
-	if autoJoin {
-		c.Members = []CompetitionMember{{UID: c.Owner}}
 	}
 	return nil
 }
@@ -222,7 +234,7 @@ func getCompetitionCoreTx(ctx context.Context, tx *sql.Tx, compID string) (*Comp
 }
 
 // JoinCompetition 幂等加入；满员、已开始或不存在分别返回明确错误。
-func (d *DB) JoinCompetition(ctx context.Context, compID string, uid, team int64) (*Competition, bool, error) {
+func (d *DB) JoinCompetition(ctx context.Context, compID string, uid, team int64, password ...string) (*Competition, bool, error) {
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, false, err
@@ -254,6 +266,34 @@ func (d *DB) JoinCompetition(ctx context.Context, compID string, uid, team int64
 	}
 	if c.MaxMembers > 0 && count >= c.MaxMembers {
 		return nil, false, ErrCompetitionFull
+	}
+	rules := c.Rules()
+	if rules.Version > 0 {
+		var provided string
+		if len(password) > 0 {
+			provided = password[0]
+		}
+		if !competitionHasPassword(c, rules, provided) {
+			return nil, false, ErrCompetitionPassword
+		}
+		if !rules.Teams() {
+			team = 0
+		} else {
+			var first, second int
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(team=1),0),COALESCE(SUM(team=2),0)
+				FROM competition_member WHERE comp_id=?`, compID).Scan(&first, &second); err != nil {
+				return nil, false, err
+			}
+			team = 1
+			if second < first {
+				team = 2
+			}
+		}
+		if err := authorizeCompetitionEntry(ctx, tx, c, rules, uid, time.Now(), false); err != nil {
+			return nil, false, err
+		}
+	} else if err := ensureNoOtherCompetition(ctx, tx, c.ID, uid); err != nil {
+		return nil, false, err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO competition_member(comp_id,uid,team,ready) VALUES(?,?,?,0)`,
@@ -330,8 +370,12 @@ func (d *DB) SetCompetitionTeam(ctx context.Context, compID string, uid, team in
 	if c.State != CompetitionCreated && c.State != CompetitionRegistration {
 		return nil, false, ErrCompetitionState
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE competition_member SET team=? WHERE comp_id=? AND uid=?`,
-		team, compID, uid)
+	rules := c.Rules()
+	if rules.Version > 0 && (!rules.Teams() || team < 1 || team > 2) {
+		return nil, false, ErrCompetitionTeam
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE competition_member SET team=?,ready=? WHERE comp_id=? AND uid=? AND team<>?`,
+		team, c.Owner == uid && rules.Version > 0, compID, uid, team)
 	if err != nil {
 		return nil, false, err
 	}
@@ -368,19 +412,40 @@ func (d *DB) LeaveCompetition(ctx context.Context, compID string, uid int64) (*C
 	if err != nil {
 		return nil, err
 	}
-	if c.State != CompetitionCreated && c.State != CompetitionRegistration {
-		return nil, ErrCompetitionState
-	}
 	var exists int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM competition_member WHERE comp_id=? AND uid=?`,
 		compID, uid).Scan(&exists); err != nil {
 		return nil, err
 	}
 	if exists == 0 {
-		if err := tx.Commit(); err != nil {
+		return nil, ErrCompetitionNotMember
+	}
+	if c.State == CompetitionFinished {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO competition_ack(comp_id,uid) VALUES(?,?)`, compID, uid); err != nil {
 			return nil, err
 		}
-		return d.GetCompetition(ctx, compID)
+		return nil, tx.Commit()
+	}
+	if c.State != CompetitionCreated && c.State != CompetitionRegistration {
+		return nil, ErrCompetitionState
+	}
+	if c.Rules().Version > 0 {
+		if c.Owner == uid {
+			if err := refundCompetitionTickets(ctx, tx, compID, 0); err != nil {
+				return nil, err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE competition SET state=?, finished_ts=? WHERE id=?`,
+				CompetitionAborted, unixCompetitionTime(time.Now()), compID); err != nil {
+				return nil, err
+			}
+			if err := tx.Commit(); err != nil {
+				return nil, err
+			}
+			return d.GetCompetition(ctx, compID)
+		}
+		if err := refundCompetitionTickets(ctx, tx, compID, uid); err != nil {
+			return nil, err
+		}
 	}
 	var count int64
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM competition_member WHERE comp_id=?`, compID).Scan(&count); err != nil {
@@ -436,6 +501,7 @@ func (d *DB) UpdateCompetition(ctx context.Context, compID string, actor int64, 
 	if c.State != CompetitionCreated && c.State != CompetitionRegistration {
 		return nil, ErrCompetitionState
 	}
+	previous := c.Rules()
 	if patch.Name != nil {
 		c.Name = *patch.Name
 	}
@@ -451,6 +517,28 @@ func (d *DB) UpdateCompetition(ctx context.Context, compID string, actor int64, 
 	if patch.DurationSec != nil && *patch.DurationSec > 0 {
 		c.DurationSec = *patch.DurationSec
 	}
+	rules := c.Rules()
+	if previous.Version > 0 {
+		if rules.Fee != previous.Fee || rules.Currency != previous.Currency || rules.PasswordHash != previous.PasswordHash {
+			return nil, ErrCompetitionTermsLocked
+		}
+		var count, invalidLevels int64
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(p.level NOT BETWEEN ? AND ?),0)
+			FROM competition_member m JOIN profile p ON p.uid=m.uid WHERE m.comp_id=?`, rules.MinLevel,
+			rules.MaxLevel, compID).Scan(&count, &invalidLevels); err != nil {
+			return nil, err
+		}
+		if c.MaxMembers < count {
+			return nil, ErrCompetitionFull
+		}
+		if invalidLevels > 0 {
+			return nil, ErrCompetitionLevel
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE competition_member SET ready=(uid=?),
+			team=CASE WHEN ?=0 THEN 0 WHEN team=0 THEN 1 ELSE team END WHERE comp_id=?`, c.Owner, rules.Teams(), compID); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE competition SET name=?, map_key=?, max_members=?, cond_json=?, duration_sec=?
 		WHERE id=?`, c.Name, c.MapKey, c.MaxMembers, c.CondJSON, c.DurationSec, compID); err != nil {
@@ -462,7 +550,7 @@ func (d *DB) UpdateCompetition(ctx context.Context, compID string, actor int64, 
 	return d.GetCompetition(ctx, compID)
 }
 
-// KickCompetitionMember 只允许队长踢人；目标不存在时幂等成功。
+// KickCompetitionMember 只允许房主移除当前比赛的其他选手。
 func (d *DB) KickCompetitionMember(ctx context.Context, compID string, actor, target int64) (*Competition, error) {
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {
@@ -482,8 +570,18 @@ func (d *DB) KickCompetitionMember(ctx context.Context, compID string, actor, ta
 	if c.State != CompetitionCreated && c.State != CompetitionRegistration {
 		return nil, ErrCompetitionState
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM competition_member WHERE comp_id=? AND uid=?`,
-		compID, target); err != nil {
+	removed, err := tx.ExecContext(ctx, `DELETE FROM competition_member WHERE comp_id=? AND uid=?`, compID, target)
+	if err != nil {
+		return nil, err
+	}
+	n, err := removed.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, ErrCompetitionNotMember
+	}
+	if err := refundCompetitionTickets(ctx, tx, compID, target); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -509,7 +607,22 @@ func (d *DB) StartCompetition(ctx context.Context, compID string, actor int64) (
 	if c.State != CompetitionRegistration && c.State != CompetitionCreated {
 		return nil, ErrCompetitionState
 	}
-	now := float64(time.Now().Unix())
+	rules := c.Rules()
+	if rules.Version > 0 {
+		var count, notReady, first, second int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(ready=0),0),
+			COALESCE(SUM(team=1),0), COALESCE(SUM(team=2),0) FROM competition_member WHERE comp_id=?`,
+			compID).Scan(&count, &notReady, &first, &second); err != nil {
+			return nil, err
+		}
+		if count < 2 || notReady != 0 {
+			return nil, ErrCompetitionNotReady
+		}
+		if rules.Teams() && (first == 0 || second == 0 || count != first+second) {
+			return nil, ErrCompetitionTeam
+		}
+	}
+	now := unixCompetitionTime(time.Now())
 	if _, err := tx.ExecContext(ctx, `UPDATE competition SET state=?, started_ts=? WHERE id=?`,
 		CompetitionRunning, now, compID); err != nil {
 		return nil, err

@@ -47,9 +47,11 @@ type Server struct {
 	dispatch *Dispatch
 	DB       *store.DB // 可空：模板兜底降级（生产由 cmd 装配）
 
-	mu       sync.Mutex
-	sessions map[uint64]*Session // 网关 sid -> 会话
-	byToken  map[string]*Session // 活跃会话（重连接管）
+	mu               sync.Mutex
+	sessions         map[uint64]*Session // 网关 sid -> 会话
+	byToken          map[string]*Session // 活跃会话（重连接管）
+	competitionMu    sync.Mutex
+	competitionDirty map[string][]competitionCatchNotice
 
 	callMu  sync.Mutex
 	callSeq map[string]uint64 // token -> 已分配的最大推送 call_id

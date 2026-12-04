@@ -184,6 +184,17 @@ func (s *Server) BuildProfile307W(ctx context.Context, uid int64, wNow int64) (*
 	}
 
 	membership := store.MembershipAt(p.Membership, p.MembershipExp, time.Now().Unix())
+	competitionBudget, err := s.DB.CompetitionSilverBudget(ctx, uid, membership.Active, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	played, won, err := s.DB.CompetitionCareer(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	stats := buildStats322W(wNow)
+	stats.Fields[6].Num = ptrU64(publicProfileCount(played).Num)
+	stats.Fields[7].Num = ptrU64(publicProfileCount(won).Num)
 	var membershipKind uint32
 	var membershipExp uint64
 	if membership.Active {
@@ -298,13 +309,13 @@ func (s *Server) BuildProfile307W(ctx context.Context, uid int64, wNow int64) (*
 		10: proto.U32(membershipKind),
 		11: proto.U64(membershipExp),
 		12: s.buildPose308(ctx, uid),
-		13: buildStats322W(wNow),
+		13: stats,
 		14: proto.U32(0),
 		15: proto.U32(profileFlags),
 		16: proto.U32(uint32(rareCatches)),
 		17: proto.StrVal(p.Email),
 		18: proto.U32(chinaRegionCode), // cddnjehkknm: 玩家区域
-		19: proto.U64(uint64(p.Bank)),
+		19: proto.U64(uint64(competitionBudget)),
 		20: proto.ArrayOf(hexOf(houseItems)),
 		21: publicHouseField,
 		22: proto.ArrayOf(hexOf(placeItems)), // 已买断地点（f22 只承载买断，钓鱼游不进 f22）

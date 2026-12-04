@@ -237,12 +237,14 @@ func mustHex(t *testing.T, h string) []byte {
 func TestCompetitionHandlerLifecycleAndResults(t *testing.T) {
 	t.Parallel()
 	env := newDLineTestEnv(t, 1)
-	registerCompetitionHandlers(env.srv.dispatch)
 	ctx := context.Background()
+	for _, uid := range []int64{1, 2} {
+		if _, err := env.db.EnsureProfile(ctx, uid); err != nil {
+			t.Fatal(err)
+		}
+	}
 
-	v := env.invoke(t, 6, 4, proto.Args524(
-		proto.StrVal("Cup"), proto.StrVal("level_a"), proto.U32(4), proto.U32(2),
-	))
+	v := env.invoke(t, 6, 4, proto.Args524(testCompetitionRoom("Cup", 1, 2, 0, false), proto.Null()))
 	if v.Class != "idmlhhjaepi" || v.Fields[0].Str == nil || v.Fields[3].Num == nil || *v.Fields[3].Num != uint64(store.CompetitionRegistration) {
 		t.Fatalf("6/4 create=%+v", v)
 	}
@@ -256,30 +258,36 @@ func TestCompetitionHandlerLifecycleAndResults(t *testing.T) {
 		t.Fatalf("6/2 load=%+v", loaded)
 	}
 	env.sess.Userid = 2
-	env.invoke(t, 6, 7, proto.Args524(proto.StrVal(compID)))
-	env.invoke(t, 6, 7, proto.Args524(proto.StrVal(compID)))
+	env.invoke(t, 6, 7, proto.Args524(proto.StrVal(compID), proto.Null()))
+	env.invoke(t, 6, 7, proto.Args524(proto.StrVal(compID), proto.Null()))
 	c, err := env.db.GetCompetition(ctx, compID)
 	if err != nil || len(c.Members) != 2 {
 		t.Fatalf("idempotent join members=%d err=%v", len(c.Members), err)
 	}
-	env.invoke(t, 6, 10, proto.Args524(proto.StrVal(compID)))
-	env.invoke(t, 6, 10, proto.Args524(proto.StrVal(compID)))
-	env.invoke(t, 6, 12, proto.Args524(proto.StrVal(compID)))
+	env.invoke(t, 6, 10, proto.Args524(proto.Bool(true)))
+	env.invoke(t, 6, 10, proto.Args524(proto.Bool(true)))
+	if result := env.srv.dispatch.executeRequest(env.ctx(6, 12, proto.Args524()), true); !result.nativeFailure {
+		t.Fatal("非房主开赛没有失败")
+	}
 	c, _ = env.db.GetCompetition(ctx, compID)
 	if c.State != store.CompetitionRegistration {
 		t.Fatalf("non-owner changed state to %d", c.State)
 	}
 
 	env.sess.Userid = 1
-	env.invoke(t, 6, 12, proto.Args524(proto.StrVal(compID)))
+	env.invoke(t, 6, 12, proto.Args524())
 	c, _ = env.db.GetCompetition(ctx, compID)
 	if c.State != store.CompetitionRunning {
 		t.Fatalf("owner start state=%d", c.State)
 	}
-	if err := env.db.CatchLogInsert(ctx, 1, "level_a", 1, "c.roach", "蟑螂", 500, 0.2, "keep", "worm", 1, 5, 10, "level_a"); err != nil {
+	// CatchLogInsert 准备旧秒级数据，真实钓获结算写入亚秒时间。
+	if _, err := env.db.SQL.Exec(`UPDATE competition SET started_ts=started_ts-1 WHERE id=?`, compID); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.db.CatchLogInsert(ctx, 2, "level_a", 2, "perch", "鲈鱼", 900, 0.3, "keep", "worm", 2, 8, 20, "level_a"); err != nil {
+	if err := env.db.CatchLogInsert(ctx, 1, "level_001_lake", 1, "c.roach", "蟑螂", 500, 0.2, "keep", "worm", 1, 5, 10, "level_001_lake"); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.db.CatchLogInsert(ctx, 2, "level_001_lake", 2, "perch", "鲈鱼", 900, 0.3, "keep", "worm", 2, 8, 20, "level_001_lake"); err != nil {
 		t.Fatal(err)
 	}
 	v = env.invoke(t, 6, 3, nil)
@@ -287,7 +295,7 @@ func TestCompetitionHandlerLifecycleAndResults(t *testing.T) {
 		t.Fatalf("6/3 result shape=%+v", v)
 	}
 	first := v.Fields[0].Val.Items[0]
-	if *first.Fields[5].Num != 2 || *first.Fields[2].Num != 900 {
+	if first.Fields[5].U32() != 2 || first.Fields[2].U64() != 0 || first.Fields[4].Val.Fields[1].U32() != 900 {
 		t.Fatalf("6/3 ranking first=%+v", first)
 	}
 }

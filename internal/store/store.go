@@ -194,6 +194,17 @@ func (d *DB) runMigrationTx(ctx context.Context, conn *sql.Conn) error {
 				body = []byte(catchTackleCatBackfillSQL)
 			}
 		}
+		if name == "migrations/00081_competition_lifecycle.sql" {
+			var exists int
+			if err := conn.QueryRowContext(ctx,
+				`SELECT COUNT(*) FROM pragma_table_info('catch_log') WHERE name='competition_rig_type'`).Scan(&exists); err != nil {
+				return err
+			}
+			if exists != 0 {
+				_, remaining, _ := strings.Cut(string(body), "\n")
+				body = []byte(remaining)
+			}
+		}
 		if name == "migrations/00022_membership_exp_compat.sql" {
 			var legacy int
 			if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('profile') WHERE name='membership_expires_at'`).Scan(&legacy); err != nil {

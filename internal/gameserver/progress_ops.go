@@ -431,9 +431,10 @@ func (s *Server) fishingEndSettle(ctx *Ctx) ([]byte, bool) {
 	// 对主鱼的同一个 14/5/14/6 选择走（见 FishState.Batch）。
 	// 额外鱼的结算结果要并进 801 的奖励列表与结算后的推送，否则升级礼物、
 	// 交易卡、稀有鱼奖座只入库不告知玩家。
+	var extraFish []*RolledFish
 	var extraResults []*settleXpResult
 	if hasFish {
-		_, extraResults = s.settleExtraOnReelIn(ctx.Sess, cctx, uid, st, rigType)
+		extraFish, extraResults = s.settleExtraOnReelIn(ctx.Sess, cctx, uid, st, rigType)
 	} else if dropped := dropExtraFish(st); dropped > 0 {
 		// 主鱼咬钩未刺中就收竿：本杆没有有效渔获，额外鱼同样按脱落处理，
 		// 不能留到 14/5 被当成"入护"结掉。
@@ -622,6 +623,7 @@ func (s *Server) fishingEndSettle(ctx *Ctx) ([]byte, bool) {
 	}
 	if hasFish && !res.replayed {
 		ctx.Sess.Push2_1()
+		s.queueCompetitionCatches(ctx.Sess, rigType, pending, extraFish, extraResults)
 	}
 	// 额外鱼把玩家顶上新的等级时同样推升级包：它们的结算发生在主鱼之后，
 	// 只走主鱼的 801 卡会让这次升级没有弹窗与聊天播报。

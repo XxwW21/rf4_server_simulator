@@ -1,21 +1,23 @@
 package gameserver
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"sort"
-	"strconv"
+	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
+	"rf4server/internal/config"
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
 	"rf4server/internal/wiregen"
 )
 
-const defaultCompetitionDurationSec int64 = 3600
+var competitionDurations = [...]int64{0, 1800, 3600, 5400, 7200}
+var errCompetitionArgs = errors.New("比赛参数无效")
 
 func registerCompetitionHandlers(d *Dispatch) {
 	d.Register(6, 1, hCompetitionList)
@@ -28,602 +30,508 @@ func registerCompetitionHandlers(d *Dispatch) {
 	d.Register(6, 8, hCompetitionLeave)
 	d.Register(6, 9, hCompetitionChangeTeam)
 	d.Register(6, 10, hCompetitionReady)
-	d.Register(6, 11, hCompetitionNoReply)
+	d.Register(6, 11, hCompetitionMessage)
 	d.Register(6, 12, hCompetitionStart)
 	d.Register(6, 13, hCompetitionTestCreate)
 	d.Register(6, 14, hCompetitionTestJoin)
-}
-
-func competitionDB(ctx *Ctx) *store.DB {
-	if ctx == nil || ctx.Sess == nil || ctx.Sess.Srv == nil {
-		return nil
+	d.RegisterResponseContract(6, 1, ResponseContractRule{Kind: proto.KindArgs, ArgCode: "3", ArgItemTypeIDs: []uint32{1}})
+	for _, sub := range []uint8{8, 9, 10, 12} {
+		d.RegisterResponseContract(6, sub, ResponseContractRule{Kind: proto.KindNull})
 	}
-	return ctx.Sess.Srv.DB
 }
 
 func encodeCompetitionValue(ctx *Ctx, v *proto.Value) ([]byte, bool) {
 	body, err := proto.EncodeValue(v, ctx.Sess.Table())
 	if err != nil {
-		ctx.Log.Error("6/x 响应编码失败", "cmd", ctx.Key(), "err", err)
-		return nil, false
+		ctx.Log.Error("比赛响应编码失败", "cmd", ctx.Key(), "err", err)
+		ctx.ReplyFailure("System.IO.IOException", "比赛响应编码失败")
+		return nil, true
 	}
 	return body, true
 }
 
-func competitionNull(ctx *Ctx) ([]byte, bool) {
-	return encodeCompetitionValue(ctx, proto.Null())
-}
-
-func hCompetitionNoReply(ctx *Ctx) ([]byte, bool) {
+func competitionFailure(ctx *Ctx, err error) ([]byte, bool) {
+	ctx.Log.Info("比赛请求失败", "cmd", ctx.Key(), "err", err)
+	for _, known := range []error{errCompetitionArgs, store.ErrCompetitionNotFound, store.ErrCompetitionFull,
+		store.ErrCompetitionForbidden, store.ErrCompetitionState, store.ErrCompetitionNotMember,
+		store.ErrCompetitionOwnerCannotGo, store.ErrCompetitionAlreadyEntered, store.ErrCompetitionPassword,
+		store.ErrCompetitionPremium, store.ErrCompetitionLevel, store.ErrCompetitionBudget, store.ErrCompetitionFunds,
+		store.ErrCompetitionNotReady, store.ErrCompetitionTeam, store.ErrCompetitionTermsLocked} {
+		if errors.Is(err, known) {
+			ctx.ReplyFailure("System.InvalidOperationException", known.Error())
+			return nil, true
+		}
+	}
+	ctx.ReplyFailure("System.IO.IOException", "比赛服务暂不可用")
 	return nil, true
 }
 
-func buildCompetitionObject(c *store.Competition) *proto.Value {
-	var numericID uint64
-	if len(c.ID) >= 8 {
-		numericID, _ = strconv.ParseUint(c.ID[:8], 16, 32)
-	}
-	started := uint64(0)
-	if c.StartedTS > 0 {
-		started = unixToFiletime100ns(c.StartedTS)
-	}
-	durationPreset := uint32(0)
-	switch c.DurationSec {
-	case 1800:
-		durationPreset = 1
-	case 3600:
-		durationPreset = 2
-	case 7200:
-		durationPreset = 4
-	}
-	return wiregen.MustMakeObj("idmlhhjaepi", map[int]*proto.Value{
-		0:  proto.StrVal(c.ID),
-		1:  proto.U32(uint32(numericID)),
-		2:  proto.StrVal(c.Name),
-		3:  proto.U32(uint32(c.State)),
-		4:  proto.U64(started),
-		6:  proto.U32(durationPreset),
-		7:  proto.U32(uint32(c.MaxMembers)),
-		8:  proto.StrVal(c.MapKey),
-		9:  proto.U32(0),
-		10: proto.U64(0),
-		11: proto.U32(0),
-		12: proto.U32(1),
-		13: proto.U32(1),
-		14: proto.U32(80),
-		15: proto.U32(0),
-		16: proto.U32(0),
-		17: proto.U32(0),
-		18: proto.U32(0),
-		19: proto.U32(0),
-		20: proto.U32(0),
-		21: proto.U32(uint32(competitionWinCond(c))),
-		22: proto.Null(),
-		23: proto.Null(),
-		24: proto.U64(0),
-		25: proto.F32(0),
-		26: proto.StrVal("CN"),
-		27: proto.U32(0),
-		28: proto.U32(0),
-		29: proto.U32(0),
-		30: proto.U32(0),
-	})
-}
-
-func competitionWinCond(c *store.Competition) int64 {
-	var cond struct {
-		WinCond int64 `json:"win_cond"`
-	}
-	if json.Unmarshal([]byte(c.CondJSON), &cond) == nil && validCompetitionWinCond(cond.WinCond) {
-		return cond.WinCond
+func competitionPreset(seconds int64) uint32 {
+	for i, duration := range competitionDurations {
+		if seconds == duration {
+			return uint32(i)
+		}
 	}
 	return 2
 }
 
-func validCompetitionWinCond(v int64) bool { return v >= 1 && v <= 11 }
+func competitionPrizePool(fees, currency int64) int64 {
+	if currency == store.CompetitionSilver {
+		return fees * 85 / 100
+	}
+	return fees
+}
+
+func buildCompetitionObject(c *store.Competition) *proto.Value {
+	r := c.Rules()
+	started := uint64(0)
+	if c.StartedTS > 0 {
+		started = unixToFiletime100ns(c.StartedTS)
+	}
+	fish := make([]string, 0, len(r.Species))
+	for _, key := range r.Species {
+		fish = append(fish, hex.EncodeToString([]byte(key)))
+	}
+	members := proto.Args(proto.S("5"))
+	for _, m := range c.Members {
+		state := uint32(1)
+		if m.Ready || c.State == store.CompetitionRunning || c.State == store.CompetitionFinished {
+			state = 2
+		}
+		members.Items = append(members.Items, wiregen.MustMakeObj("khkhngaihbk", map[int]*proto.Value{
+			0: proto.U32(uint32(m.UID)), 1: proto.U32(uint32(m.Team)), 2: proto.U32(state),
+		}))
+	}
+	var commission float32
+	if r.Fee > 0 && r.Currency == store.CompetitionSilver {
+		commission = .15
+	}
+	return wiregen.MustMakeObj("idmlhhjaepi", map[int]*proto.Value{
+		0: proto.StrVal(c.ID), 1: proto.U32(uint32(c.Owner)), 2: proto.StrVal(c.Name),
+		3: proto.U32(uint32(c.State)), 4: proto.U64(started), 5: proto.U32(uint32(r.Format)),
+		6: proto.U32(competitionPreset(c.DurationSec)), 7: proto.U32(uint32(c.MaxMembers)), 8: proto.StrVal(c.MapKey),
+		9: proto.U32(boolU32(r.PasswordHash != "")), 10: proto.U64(uint64(r.Fee)),
+		11: proto.U32(boolU32(r.Currency == store.CompetitionGold)), 12: proto.U32(1),
+		13: proto.U32(uint32(r.MinLevel)), 14: proto.U32(uint32(r.MaxLevel)),
+		15: proto.U32(boolU32(r.Tackle != 0)), 16: proto.U32(uint32(r.Tackle)),
+		17: proto.U32(boolU32(r.Rig != 0)), 18: proto.U32(uint32(r.Rig)),
+		19: proto.U32(boolU32(r.Rod != 0)), 20: proto.U32(uint32(r.Rod)), 21: proto.U32(uint32(r.WinCond)),
+		22: proto.ArrayOf(fish), 23: members,
+		24: proto.U64(uint64(competitionPrizePool(r.Fee*int64(len(c.Members)), r.Currency))),
+		25: proto.F32(commission), 26: proto.StrVal(config.PlayerRegion),
+		29: proto.U32(boolU32(r.Power != 0)), 30: proto.U32(uint32(r.Power)),
+	})
+}
+
+func competitionFilter(tree *proto.Value) (store.CompetitionFilter, bool) {
+	var f store.CompetitionFilter
+	v := tree.ArgItem(0)
+	if v == nil || v.Kind == proto.KindNull {
+		return f, true
+	}
+	if v.Kind != proto.KindObj || v.TypeID != 2 || v.FieldCount() != 9 {
+		return f, false
+	}
+	f.Name = strings.TrimSpace(v.Fields[0].StrOr())
+	f.Map = v.Fields[1].StrOr()
+	region := v.Fields[8].StrOr()
+	if len(f.Name) > 128 || len(f.Map) > 64 || (region != "" && region != "GL" && region != config.PlayerRegion) {
+		return f, false
+	}
+	values := func(field int, max uint64) []int64 {
+		var out []int64
+		items := v.Fields[field].Val
+		if items != nil {
+			for _, item := range items.Items {
+				if item.Num <= max && (item.Kind == proto.KindU32 || item.Kind == proto.KindU64) {
+					out = append(out, int64(item.Num))
+				}
+			}
+		}
+		return out
+	}
+	f.Formats = values(4, 4)
+	f.Conditions = values(5, 11)
+	for _, i := range values(6, 4) {
+		if i > 0 {
+			f.Durations = append(f.Durations, competitionDurations[i])
+		}
+	}
+	f.Fees = values(7, 2)
+	return f, true
+}
 
 func hCompetitionList(ctx *Ctx) ([]byte, bool) {
-	empty := func() ([]byte, bool) {
-		return encodeCompetitionValue(ctx, proto.Args(proto.S("3")))
+	f, enabled := competitionFilter(ctx.Tree)
+	out := proto.Args(proto.S("3"))
+	if enabled {
+		rows, err := ctx.Sess.Srv.DB.CompetitionLobby(ctx.Sess.pushCtx(), f)
+		if err != nil {
+			return competitionFailure(ctx, err)
+		}
+		for _, c := range rows {
+			out.Items = append(out.Items, buildCompetitionObject(c))
+		}
 	}
-	db := competitionDB(ctx)
-	if db == nil {
-		return empty()
-	}
-	rows, err := db.ListCompetitions(ctx.Sess.Srv.dbCtx(), nil)
-	if err != nil {
-		ctx.Log.Error("6/1 竞赛列表查询失败", "err", err)
-		return empty()
-	}
-	items := make([]*proto.Value, 0, len(rows))
-	for _, c := range rows {
-		items = append(items, buildCompetitionObject(c))
-	}
-	return encodeCompetitionValue(ctx, proto.Args(proto.S("3"), items...))
+	return encodeCompetitionValue(ctx, out)
 }
 
 func hCompetitionLoad(ctx *Ctx) ([]byte, bool) {
-	db := competitionDB(ctx)
-	if db == nil {
-		return competitionNull(ctx)
-	}
-	c, err := db.CompetitionForUser(ctx.Sess.Srv.dbCtx(), ctx.Sess.Userid)
+	c, err := ctx.Sess.Srv.DB.CompetitionForUser(ctx.Sess.pushCtx(), ctx.Sess.Userid)
 	if err != nil {
-		ctx.Log.Error("6/2 当前竞赛查询失败", "err", err)
-		return competitionNull(ctx)
+		return competitionFailure(ctx, err)
 	}
 	if c == nil {
-		return competitionNull(ctx)
+		return encodeCompetitionValue(ctx, proto.Null())
 	}
 	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
 }
 
-func competitionCreateParams(ctx *Ctx, fallbackName string) (string, string, int64, int64) {
-	strs := deepStrings(ctx.Tree)
-	ints := deepInts(ctx.Tree)
-	name := fallbackName
-	if len(strs) > 0 && strs[0] != "" {
-		name = strs[0]
+func competitionRoom(v *proto.Value) (*store.Competition, store.CompetitionRules, error) {
+	r := store.CompetitionRules{Version: 1}
+	if !v.IsKind(proto.KindObj) || v.TypeID != 1 || v.FieldCount() != 31 {
+		return nil, r, errCompetitionArgs
 	}
-	mapKey := ""
-	if len(strs) > 1 {
-		mapKey = strs[1]
+	f := v.Fields
+	c := &store.Competition{ID: f[0].StrOr(), Name: strings.TrimSpace(f[2].StrOr()), MapKey: f[8].StrOr(),
+		MaxMembers: int64(f[7].U32()), State: store.CompetitionCreated}
+	preset := int(f[6].U32())
+	r.Format = int64(f[5].U32())
+	r.WinCond = int64(f[21].U32())
+	r.MinLevel, r.MaxLevel = int64(f[13].U32()), int64(f[14].U32())
+	if c.Name == "" || len(c.Name) > 120 || utf8.RuneCountInString(c.Name) > 48 || strings.ContainsAny(c.Name, "\r\n\x00[]") ||
+		(c.MapKey != "" && !validLevelKey(c.MapKey)) || c.MaxMembers < 2 || c.MaxMembers > 100 ||
+		preset < 1 || preset >= len(competitionDurations) || r.Format < 1 || r.Format > 4 || r.WinCond < 1 || r.WinCond > 11 ||
+		r.MinLevel < 1 || r.MaxLevel < r.MinLevel || r.MaxLevel > 100 || f[10].U64() > 1_000_000 {
+		return nil, r, errCompetitionArgs
 	}
-	var maxMembers int64
-	if len(ints) > 0 && ints[0] >= 0 {
-		maxMembers = ints[0]
-	}
-	winCond := int64(2)
-	for _, v := range ints[1:] {
-		if validCompetitionWinCond(v) {
-			winCond = v
-			break
+	c.DurationSec = competitionDurations[preset]
+	r.Fee = int64(f[10].U64())
+	if r.Fee > 0 {
+		r.Currency = store.CompetitionSilver
+		if f[11].U32() != 0 {
+			r.Currency = store.CompetitionGold
 		}
 	}
-	return name, mapKey, maxMembers, winCond
+	if f[15].U32() != 0 {
+		r.Tackle = int64(f[16].U32())
+	}
+	if f[17].U32() != 0 {
+		r.Rig = int64(f[18].U32())
+	}
+	if f[19].U32() != 0 {
+		r.Rod = int64(f[20].U32())
+	}
+	if f[29].U32() != 0 {
+		r.Power = int64(f[30].U32())
+	}
+	if (r.Tackle > 5 && r.Tackle != 11) || r.Rig > 64 || r.Rod > 14 || r.Power > 7 {
+		return nil, r, errCompetitionArgs
+	}
+	if entries := f[22].Val; entries != nil {
+		seen := map[string]bool{}
+		for _, item := range entries.Items {
+			key := item.StrOr()
+			if item.Kind == proto.KindBytes {
+				raw, err := hex.DecodeString(item.Hex)
+				if err != nil {
+					return nil, r, errCompetitionArgs
+				}
+				key = string(raw)
+			}
+			if key == "" || len(key) > 64 || strings.ContainsAny(key, "\r\n\x00") || !utf8.ValidString(key) || seen[key] {
+				return nil, r, errCompetitionArgs
+			}
+			seen[key] = true
+			r.Species = append(r.Species, key)
+		}
+	}
+	if len(r.Species) > 3 || (r.WinCond == 3 && len(r.Species) != 0 && len(r.Species) != 3) ||
+		(r.WinCond == 9 && len(r.Species) != 0 && len(r.Species) != 2) {
+		return nil, r, errCompetitionArgs
+	}
+	return c, r, nil
 }
 
-func newCompetitionID() (string, error) {
-	var raw [16]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(raw[:]), nil
+func storeCompetitionRules(c *store.Competition, r store.CompetitionRules) {
+	raw, _ := json.Marshal(r)
+	c.CondJSON = string(raw)
 }
 
-func createCompetition(ctx *Ctx, name, mapKey string, maxMembers, winCond int64) (*store.Competition, error) {
-	db := competitionDB(ctx)
-	if db == nil {
-		return nil, errors.New("database unavailable")
+func createCompetitionRoom(ctx *Ctx, c *store.Competition, r store.CompetitionRules, password string) ([]byte, bool) {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return competitionFailure(ctx, err)
 	}
-	id, err := newCompetitionID()
-	if err != nil {
-		return nil, err
+	c.ID = hex.EncodeToString(id[:])
+	c.Owner = ctx.Sess.Userid
+	if password != "" {
+		r.PasswordHash = store.CompetitionPasswordHash(c.ID, password)
 	}
-	cond, _ := json.Marshal(map[string]int64{"win_cond": winCond})
-	c := &store.Competition{
-		ID: id, Name: name, State: store.CompetitionCreated, Owner: ctx.Sess.Userid,
-		MapKey: mapKey, MaxMembers: maxMembers, CondJSON: string(cond),
-		DurationSec: defaultCompetitionDurationSec,
+	storeCompetitionRules(c, r)
+	if err := ctx.Sess.Srv.DB.CreateCompetition(ctx.Sess.pushCtx(), c, true); err != nil {
+		return competitionFailure(ctx, err)
 	}
-	if err := db.CreateCompetition(ctx.Sess.Srv.dbCtx(), c, true); err != nil {
-		return nil, err
+	if r.Fee > 0 {
+		ctx.AfterResponse(ctx.Sess.Push2_1)
 	}
-	return db.GetCompetition(ctx.Sess.Srv.dbCtx(), id)
+	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
 }
 
 func hCompetitionCreate(ctx *Ctx) ([]byte, bool) {
-	name, mapKey, maxMembers, winCond := competitionCreateParams(ctx, "新竞赛")
-	c, err := createCompetition(ctx, name, mapKey, maxMembers, winCond)
-	if err != nil {
-		ctx.Log.Error("6/4 创建竞赛失败", "err", err)
-		return competitionNull(ctx)
+	v := ctx.Tree.ArgItem(0)
+	p := ctx.Tree.ArgItem(1)
+	c, r, err := competitionRoom(v)
+	password := p.StrOr()
+	if err != nil || !ctx.Tree.IsKind(proto.KindArgs) || ctx.Tree.ArgCount() != 2 ||
+		(!p.IsKind(proto.KindStr) && !p.IsKind(proto.KindNull)) || len(password) > 128 ||
+		(v.Fields[9].U32() != 0) != (password != "") {
+		return competitionFailure(ctx, errCompetitionArgs)
 	}
-	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
+	return createCompetitionRoom(ctx, c, r, password)
 }
 
 func hCompetitionTestCreate(ctx *Ctx) ([]byte, bool) {
-	c, err := createCompetition(ctx, "测试竞赛", "", 0, 2)
+	c := &store.Competition{Name: "测试比赛", State: store.CompetitionCreated, MaxMembers: 4, DurationSec: 1800}
+	return createCompetitionRoom(ctx, c, store.CompetitionRules{Version: 1, Format: 1, WinCond: 2, MinLevel: 1, MaxLevel: 80}, "")
+}
+
+func joinCompetitionRoom(ctx *Ctx, id, password string) ([]byte, bool) {
+	s := ctx.Sess.Srv
+	c, joined, err := s.DB.JoinCompetition(ctx.Sess.pushCtx(), id, ctx.Sess.Userid, 0, password)
 	if err != nil {
-		ctx.Log.Error("6/13 创建测试竞赛失败", "err", err)
-		return competitionNull(ctx)
+		return competitionFailure(ctx, err)
+	}
+	if joined {
+		queueCompetitionUpdate(ctx, c)
+		if c.Rules().Fee > 0 {
+			ctx.AfterResponse(ctx.Sess.Push2_1)
+		}
 	}
 	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
 }
 
-func firstCompetitionID(ctx *Ctx) string {
-	strs := deepStrings(ctx.Tree)
-	if len(strs) > 0 {
-		return strs[0]
+func hCompetitionJoin(ctx *Ctx) ([]byte, bool) {
+	p := ctx.Tree.ArgItem(1)
+	id, password := ctx.Tree.ArgItem(0).StrOr(), p.StrOr()
+	if id == "" || len(id) > 64 || len(password) > 128 || ctx.Tree.ArgCount() != 2 ||
+		(!p.IsKind(proto.KindStr) && !p.IsKind(proto.KindNull)) {
+		return competitionFailure(ctx, errCompetitionArgs)
 	}
-	return ""
+	return joinCompetitionRoom(ctx, id, password)
 }
 
-func hCompetitionJoin(ctx *Ctx) ([]byte, bool) {
-	db := competitionDB(ctx)
-	if db == nil {
-		return competitionNull(ctx)
+func hCompetitionTestJoin(ctx *Ctx) ([]byte, bool) {
+	db := ctx.Sess.Srv.DB
+	c, err := db.CompetitionForUser(ctx.Sess.pushCtx(), ctx.Sess.Userid)
+	if err != nil {
+		return competitionFailure(ctx, err)
 	}
-	compID := firstCompetitionID(ctx)
-	if compID == "" {
-		c, err := db.CompetitionForUser(ctx.Sess.Srv.dbCtx(), ctx.Sess.Userid)
-		if err != nil || c == nil {
-			return competitionNull(ctx)
-		}
+	if c != nil {
 		return encodeCompetitionValue(ctx, buildCompetitionObject(c))
 	}
-	ints := deepInts(ctx.Tree)
-	var team int64
-	if len(ints) > 0 && ints[len(ints)-1] >= 0 {
-		team = ints[len(ints)-1]
-	}
-	c, _, err := db.JoinCompetition(ctx.Sess.Srv.dbCtx(), compID, ctx.Sess.Userid, team)
+	rooms, err := db.CompetitionLobby(ctx.Sess.pushCtx(), store.CompetitionFilter{Name: "测试比赛", Fees: []int64{0}})
 	if err != nil {
-		ctx.Log.Info("6/7 加入竞赛未成功", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
-		if errors.Is(err, store.ErrCompetitionFull) {
-			c, _ = db.GetCompetition(ctx.Sess.Srv.dbCtx(), compID)
-			if c != nil {
-				return encodeCompetitionValue(ctx, buildCompetitionObject(c))
+		return competitionFailure(ctx, err)
+	}
+	for _, room := range rooms {
+		if room.Name == "测试比赛" && room.Rules().PasswordHash == "" && int64(len(room.Members)) < room.MaxMembers {
+			return joinCompetitionRoom(ctx, room.ID, "")
+		}
+	}
+	return competitionFailure(ctx, store.ErrCompetitionNotFound)
+}
+
+func ownCompetition(ctx *Ctx) (*store.Competition, error) {
+	if ctx.Sess.Srv.DB == nil {
+		return nil, fmt.Errorf("比赛数据库未初始化")
+	}
+	c, err := ctx.Sess.Srv.DB.CompetitionForUser(ctx.Sess.pushCtx(), ctx.Sess.Userid)
+	if err == nil && c == nil {
+		err = store.ErrCompetitionNotMember
+	}
+	return c, err
+}
+
+func queueCompetitionUpdate(ctx *Ctx, c *store.Competition) {
+	if c != nil {
+		ctx.AfterResponse(func() { ctx.Sess.Srv.sendCompetitionRoom(c) })
+	}
+}
+
+func (s *Server) sendCompetitionRoom(c *store.Competition) {
+	room := buildCompetitionObject(c)
+	for _, m := range c.Members {
+		if session := s.liveSessionByUID(m.UID); session != nil {
+			session.Push(6, 16, proto.Args524(room))
+		}
+	}
+}
+
+func hCompetitionChange(ctx *Ctx) ([]byte, bool) {
+	current, err := ownCompetition(ctx)
+	if err != nil {
+		return competitionFailure(ctx, err)
+	}
+	v := ctx.Tree.ArgItem(0)
+	c, r, err := competitionRoom(v)
+	if err != nil || ctx.Tree.ArgCount() != 1 || (c.ID != "" && c.ID != current.ID) {
+		return competitionFailure(ctx, errCompetitionArgs)
+	}
+	old := current.Rules()
+	if (v.Fields[9].U32() != 0) != (old.PasswordHash != "") {
+		return competitionFailure(ctx, store.ErrCompetitionTermsLocked)
+	}
+	r.PasswordHash = old.PasswordHash
+	storeCompetitionRules(c, r)
+	c, err = ctx.Sess.Srv.DB.UpdateCompetition(ctx.Sess.pushCtx(), current.ID, ctx.Sess.Userid, store.CompetitionPatch{
+		Name: &c.Name, MapKey: &c.MapKey, MaxMembers: &c.MaxMembers, CondJSON: &c.CondJSON, DurationSec: &c.DurationSec,
+	})
+	if err != nil {
+		return competitionFailure(ctx, err)
+	}
+	queueCompetitionUpdate(ctx, c)
+	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
+}
+
+func hCompetitionReady(ctx *Ctx) ([]byte, bool) {
+	arg := ctx.Tree.ArgItem(0)
+	if ctx.Tree.ArgCount() != 1 || !arg.IsKind(proto.KindBool) {
+		return competitionFailure(ctx, errCompetitionArgs)
+	}
+	c, err := ownCompetition(ctx)
+	if err != nil {
+		return competitionFailure(ctx, err)
+	}
+	c, changed, err := ctx.Sess.Srv.DB.SetCompetitionReady(ctx.Sess.pushCtx(), c.ID, ctx.Sess.Userid, arg.Bool)
+	if err != nil {
+		return competitionFailure(ctx, err)
+	}
+	if changed {
+		queueCompetitionUpdate(ctx, c)
+	}
+	return encodeCompetitionValue(ctx, proto.Null())
+}
+
+func hCompetitionChangeTeam(ctx *Ctx) ([]byte, bool) {
+	team, ok := ctx.ArgInt(0)
+	if !ok || ctx.Tree.ArgCount() != 1 || team < 1 || team > 2 {
+		return competitionFailure(ctx, errCompetitionArgs)
+	}
+	c, err := ownCompetition(ctx)
+	if err != nil {
+		return competitionFailure(ctx, err)
+	}
+	c, changed, err := ctx.Sess.Srv.DB.SetCompetitionTeam(ctx.Sess.pushCtx(), c.ID, ctx.Sess.Userid, int64(team))
+	if err != nil {
+		return competitionFailure(ctx, err)
+	}
+	if changed {
+		queueCompetitionUpdate(ctx, c)
+	}
+	return encodeCompetitionValue(ctx, proto.Null())
+}
+
+func hCompetitionKick(ctx *Ctx) ([]byte, bool) {
+	target, ok := ctx.ArgInt(0)
+	if !ok || ctx.Tree.ArgCount() != 1 || target == 0 || target > 2147483647 {
+		return competitionFailure(ctx, errCompetitionArgs)
+	}
+	c, err := ownCompetition(ctx)
+	if err != nil {
+		return competitionFailure(ctx, err)
+	}
+	c, err = ctx.Sess.Srv.DB.KickCompetitionMember(ctx.Sess.pushCtx(), c.ID, ctx.Sess.Userid, int64(target))
+	if err != nil {
+		return competitionFailure(ctx, err)
+	}
+	queueCompetitionUpdate(ctx, c)
+	ctx.AfterResponse(func() {
+		if session := ctx.Sess.Srv.liveSessionByUID(int64(target)); session != nil {
+			left := *c
+			left.State = store.CompetitionAborted
+			session.Push(6, 16, proto.Args524(buildCompetitionObject(&left)))
+			if c.Rules().Fee > 0 {
+				session.Push2_1()
 			}
 		}
-		return competitionNull(ctx)
-	}
+	})
 	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
 }
 
 func hCompetitionLeave(ctx *Ctx) ([]byte, bool) {
-	db := competitionDB(ctx)
-	if db != nil {
-		if compID := firstCompetitionID(ctx); compID != "" {
-			if _, err := db.LeaveCompetition(ctx.Sess.Srv.dbCtx(), compID, ctx.Sess.Userid); err != nil {
-				ctx.Log.Info("6/8 退出竞赛未成功", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
-			}
-		}
+	if ctx.Tree.ArgCount() != 0 {
+		return competitionFailure(ctx, errCompetitionArgs)
 	}
-	return competitionNull(ctx)
-}
-
-func hCompetitionReady(ctx *Ctx) ([]byte, bool) {
-	db := competitionDB(ctx)
-	if db != nil {
-		if compID := firstCompetitionID(ctx); compID != "" {
-			if _, _, err := db.SetCompetitionReady(ctx.Sess.Srv.dbCtx(), compID, ctx.Sess.Userid, true); err != nil {
-				ctx.Log.Info("6/10 设置准备失败", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
-			}
-		}
+	c, err := ownCompetition(ctx)
+	if errors.Is(err, store.ErrCompetitionNotMember) {
+		return encodeCompetitionValue(ctx, proto.Null())
 	}
-	return competitionNull(ctx)
-}
-
-func hCompetitionChangeTeam(ctx *Ctx) ([]byte, bool) {
-	db := competitionDB(ctx)
-	if db != nil {
-		if compID := firstCompetitionID(ctx); compID != "" {
-			ints := deepInts(ctx.Tree)
-			var team int64
-			if len(ints) > 0 {
-				team = ints[len(ints)-1]
-			}
-			if _, _, err := db.SetCompetitionTeam(ctx.Sess.Srv.dbCtx(), compID, ctx.Sess.Userid, team); err != nil {
-				ctx.Log.Info("6/9 换队失败", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
-			}
-		}
+	if err != nil {
+		return competitionFailure(ctx, err)
 	}
-	return competitionNull(ctx)
+	updated, err := ctx.Sess.Srv.DB.LeaveCompetition(ctx.Sess.pushCtx(), c.ID, ctx.Sess.Userid)
+	if err != nil {
+		return competitionFailure(ctx, err)
+	}
+	queueCompetitionUpdate(ctx, updated)
+	if c.State != store.CompetitionFinished && c.Rules().Fee > 0 {
+		ctx.AfterResponse(func() {
+			ctx.Sess.Push2_1()
+			if updated != nil && updated.State == store.CompetitionAborted {
+				for _, m := range updated.Members {
+					if m.UID != ctx.Sess.Userid {
+						if session := ctx.Sess.Srv.liveSessionByUID(m.UID); session != nil {
+							session.Push2_1()
+						}
+					}
+				}
+			}
+		})
+	}
+	return encodeCompetitionValue(ctx, proto.Null())
 }
 
 func hCompetitionStart(ctx *Ctx) ([]byte, bool) {
-	db := competitionDB(ctx)
-	if db != nil {
-		if compID := firstCompetitionID(ctx); compID != "" {
-			if _, err := db.StartCompetition(ctx.Sess.Srv.dbCtx(), compID, ctx.Sess.Userid); err != nil {
-				ctx.Log.Info("6/12 开始竞赛失败", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
-			}
-		}
+	if ctx.Tree.ArgCount() != 0 {
+		return competitionFailure(ctx, errCompetitionArgs)
 	}
-	return competitionNull(ctx)
-}
-
-func hCompetitionKick(ctx *Ctx) ([]byte, bool) {
-	db := competitionDB(ctx)
-	if db == nil {
-		return competitionNull(ctx)
-	}
-	compID := firstCompetitionID(ctx)
-	ints := deepInts(ctx.Tree)
-	if compID == "" || len(ints) == 0 {
-		return competitionNull(ctx)
-	}
-	target := ints[0]
-	c, err := db.KickCompetitionMember(ctx.Sess.Srv.dbCtx(), compID, ctx.Sess.Userid, target)
+	c, err := ownCompetition(ctx)
 	if err != nil {
-		ctx.Log.Info("6/6 踢人失败", "comp", compID, "actor", ctx.Sess.Userid, "target", target, "err", err)
-		return competitionNull(ctx)
+		return competitionFailure(ctx, err)
 	}
-	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
-}
-
-func hCompetitionChange(ctx *Ctx) ([]byte, bool) {
-	db := competitionDB(ctx)
-	if db == nil {
-		return competitionNull(ctx)
-	}
-	strs := deepStrings(ctx.Tree)
-	if len(strs) == 0 {
-		return competitionNull(ctx)
-	}
-	compID := strs[0]
-	patch := store.CompetitionPatch{}
-	if len(strs) > 1 {
-		name := strs[1]
-		patch.Name = &name
-	}
-	if len(strs) > 2 {
-		mapKey := strs[2]
-		patch.MapKey = &mapKey
-	}
-	ints := deepInts(ctx.Tree)
-	if len(ints) > 0 && ints[0] >= 0 {
-		maxMembers := ints[0]
-		patch.MaxMembers = &maxMembers
-	}
-	for _, v := range ints[1:] {
-		if validCompetitionWinCond(v) {
-			cond, _ := json.Marshal(map[string]int64{"win_cond": v})
-			condJSON := string(cond)
-			patch.CondJSON = &condJSON
-			break
-		}
-	}
-	c, err := db.UpdateCompetition(ctx.Sess.Srv.dbCtx(), compID, ctx.Sess.Userid, patch)
+	c, err = ctx.Sess.Srv.DB.StartCompetition(ctx.Sess.pushCtx(), c.ID, ctx.Sess.Userid)
 	if err != nil {
-		ctx.Log.Info("6/5 修改竞赛失败", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
-		return competitionNull(ctx)
+		return competitionFailure(ctx, err)
 	}
-	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
+	queueCompetitionUpdate(ctx, c)
+	return encodeCompetitionValue(ctx, proto.Null())
 }
 
-func hCompetitionTestJoin(ctx *Ctx) ([]byte, bool) {
-	db := competitionDB(ctx)
-	if db == nil {
-		return competitionNull(ctx)
+func hCompetitionMessage(ctx *Ctx) ([]byte, bool) {
+	text := strings.TrimSpace(ctx.Tree.ArgItem(0).StrOr())
+	_, option := ctx.ArgInt(1)
+	if !option || ctx.Tree.ArgCount() != 2 || text == "" || len(text) > 512 || !utf8.ValidString(text) || strings.ContainsAny(text, "\x00\r\n") {
+		return competitionFailure(ctx, errCompetitionArgs)
 	}
-	c, err := db.CompetitionForUser(ctx.Sess.Srv.dbCtx(), ctx.Sess.Userid)
-	if err != nil || c == nil {
-		return competitionNull(ctx)
-	}
-	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
-}
-
-type competitionCatch struct {
-	FishKey string
-	WeightG int64
-	Grade   int64
-	TS      float64
-}
-
-type competitionStanding struct {
-	UID        int64
-	Score      int64
-	BestWeight int64
-	BestGrade  int64
-}
-
-func competitionScore(cond int64, catches []competitionCatch) int64 {
-	if len(catches) == 0 {
-		return 0
-	}
-	type group struct {
-		key   string
-		total int64
-		count int64
-		min   int64
-	}
-	groupsByKey := make(map[string]*group)
-	minAny := catches[0].WeightG
-	var maxWeight int64
-	for _, c := range catches {
-		if c.WeightG > maxWeight {
-			maxWeight = c.WeightG
-		}
-		if c.WeightG < minAny {
-			minAny = c.WeightG
-		}
-		g := groupsByKey[c.FishKey]
-		if g == nil {
-			g = &group{key: c.FishKey, min: c.WeightG}
-			groupsByKey[c.FishKey] = g
-		}
-		g.total += c.WeightG
-		g.count++
-		if c.WeightG < g.min {
-			g.min = c.WeightG
-		}
-	}
-	groups := make([]*group, 0, len(groupsByKey))
-	for _, g := range groupsByKey {
-		groups = append(groups, g)
-	}
-	sort.Slice(groups, func(i, j int) bool {
-		if groups[i].total != groups[j].total {
-			return groups[i].total > groups[j].total
-		}
-		return groups[i].key < groups[j].key
-	})
-	sumTop := func(n int) int64 {
-		var total int64
-		for i := 0; i < len(groups) && i < n; i++ {
-			total += groups[i].total
-		}
-		return total
-	}
-	switch cond {
-	case 1, 7:
-		return sumTop(1)
-	case 2:
-		return maxWeight
-	case 3:
-		return sumTop(3)
-	case 4:
-		var best int64
-		for _, g := range groups {
-			if g.count > best {
-				best = g.count
-			}
-		}
-		return best
-	case 5:
-		return int64(len(catches))
-	case 6:
-		return int64(len(groups))
-	case 8:
-		var total int64
-		for _, c := range catches {
-			total += c.WeightG
-		}
-		return total
-	case 9:
-		return sumTop(2)
-	case 10:
-		var dominant *group
-		for _, g := range groups {
-			if dominant == nil || g.count > dominant.count ||
-				(g.count == dominant.count && g.key < dominant.key) {
-				dominant = g
-			}
-		}
-		if dominant != nil {
-			return dominant.min
-		}
-	case 11:
-		return minAny
-	}
-	return maxWeight
-}
-
-func rankCompetition(cond int64, standings []competitionStanding) {
-	ascending := cond == 10 || cond == 11
-	sort.SliceStable(standings, func(i, j int) bool {
-		a, b := standings[i], standings[j]
-		if a.Score == 0 && b.Score != 0 {
-			return false
-		}
-		if b.Score == 0 && a.Score != 0 {
-			return true
-		}
-		if a.Score != b.Score {
-			if ascending {
-				return a.Score < b.Score
-			}
-			return a.Score > b.Score
-		}
-		return a.UID < b.UID
-	})
-}
-
-func (s *Server) buildCompetitionStandings(ctx context.Context, c *store.Competition) ([]competitionStanding, error) {
-	cond := competitionWinCond(c)
-	since := c.StartedTS
-	if since <= 0 {
-		since = c.CreatedTS
-	}
-	until := c.FinishedTS
-	if until <= 0 {
-		until = float64(time.Now().UnixNano()) / 1e9
-	}
-	out := make([]competitionStanding, 0, len(c.Members))
-	for _, member := range c.Members {
-		rows, err := s.DB.PlayerCatchRecords(ctx, member.UID)
-		if err != nil {
-			return nil, err
-		}
-		catches := make([]competitionCatch, 0)
-		st := competitionStanding{UID: member.UID, BestGrade: 1}
-		for _, r := range rows {
-			if r.TS < since || r.TS > until {
-				continue
-			}
-			catches = append(catches, competitionCatch{
-				FishKey: r.FishKey, WeightG: r.WeightG, Grade: r.Grade, TS: r.TS,
-			})
-			if r.WeightG > st.BestWeight {
-				st.BestWeight = r.WeightG
-				st.BestGrade = r.Grade
-			}
-		}
-		st.Score = competitionScore(cond, catches)
-		out = append(out, st)
-	}
-	rankCompetition(cond, out)
-	return out, nil
-}
-
-func buildCompetitionResultsObject(state int64, standings []competitionStanding, selfUID int64) *proto.Value {
-	entries := make([]*proto.Value, 0, len(standings))
-	for i, st := range standings {
-		self, trophy := uint32(0), uint32(0)
-		if st.UID == selfUID {
-			self = 1
-		}
-		if st.BestGrade >= 3 && st.BestWeight > 0 {
-			trophy = 1
-		}
-		entries = append(entries, wiregen.MustMakeObj("dfilcinmdha", map[int]*proto.Value{
-			0: proto.U32(uint32(i + 1)),
-			1: proto.U32(self),
-			2: proto.U64(uint64(st.BestWeight)),
-			3: proto.U32(trophy),
-			5: proto.U32(uint32(st.UID)),
-		}))
-	}
-	emptyBlock := wiregen.MustMakeObj("fnjglfejkeg", map[int]*proto.Value{
-		0: proto.Args(nil),
-		1: proto.U32(0),
-	})
-	return wiregen.MustMakeObj("kabpkpdlcbc", map[int]*proto.Value{
-		0: proto.Args(nil, entries...),
-		1: proto.U32(uint32(state)),
-		2: emptyBlock,
-		3: proto.Null(),
-	})
-}
-
-func hCompetitionResults(ctx *Ctx) ([]byte, bool) {
-	db := competitionDB(ctx)
-	if db == nil {
-		return encodeCompetitionValue(ctx, buildCompetitionResultsObject(0, nil, ctx.Sess.Userid))
-	}
-	ctxDB := ctx.Sess.Srv.dbCtx()
-	c, err := db.CompetitionForUser(ctxDB, ctx.Sess.Userid)
-	if err != nil || c == nil {
-		if err != nil {
-			ctx.Log.Error("6/3 当前竞赛查询失败", "err", err)
-		}
-		return encodeCompetitionValue(ctx, buildCompetitionResultsObject(0, nil, ctx.Sess.Userid))
-	}
-	if c.State == store.CompetitionRunning {
-		now := float64(time.Now().UnixNano()) / 1e9
-		if finished, changed, err := db.FinishCompetitionIfDue(ctxDB, c.ID, now); err == nil && changed {
-			c = finished
-		}
-	}
-	standings, err := ctx.Sess.Srv.buildCompetitionStandings(ctxDB, c)
+	c, err := ownCompetition(ctx)
 	if err != nil {
-		ctx.Log.Error("6/3 竞赛计分失败", "comp", c.ID, "err", err)
-		return encodeCompetitionValue(ctx, buildCompetitionResultsObject(c.State, nil, ctx.Sess.Userid))
+		return competitionFailure(ctx, err)
 	}
-	if c.State == store.CompetitionFinished && len(standings) > 0 {
-		now := float64(time.Now().UnixNano()) / 1e9
-		rows := make([]store.CompetitionResult, 0, len(standings))
-		for i, st := range standings {
-			rows = append(rows, store.CompetitionResult{
-				CompID: c.ID, UID: st.UID, Rank: int64(i + 1), Score: st.Score,
-				WeightG: st.BestWeight, Grade: st.BestGrade, UpdatedTS: now,
-			})
-		}
-		if err := db.SaveCompetitionResults(ctxDB, c.ID, rows); err != nil {
-			ctx.Log.Error("6/3 竞赛结果落库失败", "comp", c.ID, "err", err)
-		}
-	}
-	return encodeCompetitionValue(ctx, buildCompetitionResultsObject(c.State, standings, ctx.Sess.Userid))
+	ctx.Sess.Srv.sendCompetitionChat(c, ctx.Sess.Userid, text)
+	return nil, true
 }
+
+func (s *Server) sendCompetitionChat(c *store.Competition, uid int64, text string) {
+	msg := wiregen.MustMakeObj("lfbdbaffeai", map[int]*proto.Value{
+		0: proto.U32(0), 1: proto.StrVal(text), 2: proto.U32(uint32(uid)),
+		3: proto.U64(uint64(proto.WindowsFiletimeNow())), 4: proto.Null(),
+	})
+	for _, m := range c.Members {
+		if session := s.liveSessionByUID(m.UID); session != nil {
+			session.Push(6, 15, proto.Args524(msg))
+		}
+	}
+}
+
+func competitionNow() float64 { return float64(time.Now().UnixNano()) / 1e9 }

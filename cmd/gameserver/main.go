@@ -108,6 +108,7 @@ func main() {
 	}
 	srvErrCh := make(chan error, 1)
 	go func() { srvErrCh <- srv.Serve(ln) }()
+	go srv.RunCompetitions(ctx)
 
 	// 管理指令订阅（共享 SQLite 队列）+ 在线会话统计键（共享 KV）
 	srvStop := make(chan struct{})
