@@ -1,20 +1,28 @@
 package gameserver
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"math"
+	"strconv"
+	"strings"
 
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
 	"rf4server/internal/wiregen"
 )
 
-const chinaRegionCode = 4 // 客户端 ihgipolinci 枚举中的 CN。
+const chinaRegionCode = 4                 // 客户端 ihgipolinci 枚举中的 CN。
+const publicPlayerSearchArrayCode = "183" // ifbfdldbana[] / 2002[]
 
 func registerSocialHandlers(d *Dispatch) {
 	d.Register(24, 4, hSocialMembers)
 	d.RegisterResponseContract(24, 4, ResponseContractRule{Kind: proto.KindU32Arr})
+	d.Register(24, 11, hSocialUserSearch)
+	d.RegisterResponseContract(24, 11, ResponseContractRule{
+		Kind: proto.KindArgs, ArgCode: publicPlayerSearchArrayCode, ArgItemTypeIDs: []uint32{2002},
+	})
 	d.Register(24, 18, hSocialUserProfile)
 	d.RegisterResponseContract(24, 18, ResponseContractRule{Kind: proto.KindBytes})
 	d.Register(24, 19, hSocialUserCard)
@@ -111,30 +119,67 @@ func hSocialUserCard(ctx *Ctx) ([]byte, bool) {
 	if p == nil {
 		return nil, true
 	}
-	trophies, err := srv.DB.PublicProfileTrophySpecies(ctx.Sess.pushCtx(), p.UID)
+	inner, err := srv.buildPublicUserCard(ctx.Sess.pushCtx(), p)
 	if err != nil {
 		return publicProfileError(ctx, uid, err)
 	}
-	_, qualification, err := srv.publicProfileQualifications(ctx.Sess.pushCtx(), p.UID)
-	if err != nil {
-		return publicProfileError(ctx, uid, err)
-	}
-	inner := wiregen.MustMakeObj("dgbmlekfpbg", map[int]*proto.Value{
-		0: proto.U32(uint32(uid)),
-		1: proto.StrVal(p.Name),
-		2: proto.Str(nil, 0x15),
-		3: proto.U32(uint32(p.Role)),
-		4: publicProfileCount(p.Level),
-		5: publicProfileCount(trophies),
-		6: proto.U32(boolU32(srv.liveSessionByUID(uid) != nil)),
-		7: proto.U32(chinaRegionCode),
-		8: proto.U32(qualification),
-	})
 	outer, err := bytesWrappedObject(inner, ctx.Sess.Table())
 	if err != nil {
 		return publicProfileError(ctx, uid, err)
 	}
 	return encodeSocialTree(ctx, outer)
+}
+
+func (s *Server) buildPublicUserCard(ctx context.Context, p *store.Profile) (*proto.Value, error) {
+	trophies, err := s.DB.PublicProfileTrophySpecies(ctx, p.UID)
+	if err != nil {
+		return nil, err
+	}
+	_, qualification, err := s.publicProfileQualifications(ctx, p.UID)
+	if err != nil {
+		return nil, err
+	}
+	return wiregen.MakeObj("dgbmlekfpbg", map[int]*proto.Value{
+		0: proto.U32(uint32(p.UID)),
+		1: proto.StrVal(p.Name),
+		2: proto.Str(nil, 0x15),
+		3: proto.U32(uint32(p.Role)),
+		4: publicProfileCount(p.Level),
+		5: publicProfileCount(trophies),
+		6: proto.U32(boolU32(s.liveSessionByUID(p.UID) != nil)),
+		7: proto.U32(chinaRegionCode),
+		8: proto.U32(qualification),
+	})
+}
+
+func hSocialUserSearch(ctx *Ctx) ([]byte, bool) {
+	out := proto.Args(proto.S(publicPlayerSearchArrayCode))
+	query := strings.TrimSpace(argFirstStr(ctx.Tree))
+	if query == "" {
+		return encodeSocialTree(ctx, out)
+	}
+	s := ctx.Sess.Srv
+	if s == nil || s.DB == nil {
+		ctx.ReplyFailure("System.IO.IOException", "玩家搜索暂不可用")
+		return nil, true
+	}
+	c := ctx.Sess.pushCtx()
+	uid, err := strconv.ParseUint(query, 10, 31)
+	if err != nil {
+		uid = 0
+	}
+	users, err := s.DB.FindPublicProfiles(c, query, int64(uid), gearAssistantUID-1)
+	if err != nil {
+		return publicProfileError(ctx, 0, err)
+	}
+	for _, p := range users {
+		card, err := s.buildPublicUserCard(c, &p)
+		if err != nil {
+			return publicProfileError(ctx, p.UID, err)
+		}
+		out.Items = append(out.Items, card)
+	}
+	return encodeSocialTree(ctx, out)
 }
 
 func hSocialRecordFish(ctx *Ctx) ([]byte, bool) {

@@ -5,6 +5,32 @@ import (
 	"database/sql"
 )
 
+// FindPublicProfiles 只返回构造公开资料卡所需的档案字段。
+func (d *DB) FindPublicProfiles(ctx context.Context, query string, exactUID, lastUID int64) ([]Profile, error) {
+	rows, err := d.SQL.QueryContext(ctx, `
+		SELECT uid,name,level,role
+		  FROM profile
+		 WHERE uid BETWEEN 1 AND :last AND COALESCE(banned,0)=0
+		   AND (uid=:exact OR instr(lower(name),lower(:query))>0)
+		 ORDER BY CASE WHEN uid=:exact THEN 0 WHEN name=:query COLLATE NOCASE THEN 1
+		               WHEN instr(lower(name),lower(:query))=1 THEN 2 ELSE 3 END,
+		          uid
+		 LIMIT 50`, sql.Named("last", lastUID), sql.Named("exact", exactUID), sql.Named("query", query))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var matches []Profile
+	for rows.Next() {
+		var p Profile
+		if err := rows.Scan(&p.UID, &p.Name, &p.Level, &p.Role); err != nil {
+			return nil, err
+		}
+		matches = append(matches, p)
+	}
+	return matches, rows.Err()
+}
+
 type PublicProfileCatch struct {
 	Water string // 空串表示该鱼种在所有水域的累计结果。
 	CatchRecord
