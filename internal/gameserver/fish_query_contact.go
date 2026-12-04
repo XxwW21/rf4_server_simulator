@@ -15,10 +15,18 @@ import (
 // The assistant is a virtual contact, not a player account or an administrator.
 const fishQueryContactUID int64 = 2147483647
 const fishQueryContactName = "查鱼助手"
+const fishQueryContactEnabledKey = "fish_query_contact_enabled"
+
+func (s *Server) fishQueryContactEnabled() bool {
+	return s != nil && s.tunableF(fishQueryContactEnabledKey, 0) == 1
+}
 
 func hSocialMembers(ctx *Ctx) ([]byte, bool) {
 	s := ctx.Sess.Srv
-	ids := []uint32{uint32(fishQueryContactUID)}
+	var ids []uint32
+	if s.fishQueryContactEnabled() {
+		ids = append(ids, uint32(fishQueryContactUID))
+	}
 	if s.gearAssistantEnabled() {
 		ids = append(ids, uint32(gearAssistantUID))
 	}
@@ -196,6 +204,9 @@ func fishQueryMethodLabel(plan FishQueryPlan) string {
 func (s *Server) receiveFishQuery(ctx *Ctx, text string) ([]byte, bool) {
 	if !ctx.ExpectResponse {
 		return nil, true
+	}
+	if !s.fishQueryContactEnabled() {
+		return []byte{0}, true
 	}
 	queryCtx, cancel := context.WithTimeout(ctx.Sess.pushCtx(), fishQueryBudget)
 	defer cancel()

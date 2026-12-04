@@ -292,6 +292,10 @@ func TestFishQueryReplyKeepsFamiliesBeforeGlobalLimit(t *testing.T) {
 
 func TestFishQueryContactAndMailReplay(t *testing.T) {
 	s, db := newProgressSrv(t)
+	if err := db.TunableSet(t.Context(), fishQueryContactEnabledKey, "1", "test"); err != nil {
+		t.Fatal(err)
+	}
+	s.invalidateTunables()
 	const uid int64 = 1000001
 	if _, err := db.EnsureProfile(t.Context(), uid); err != nil {
 		t.Fatal(err)
@@ -305,7 +309,8 @@ func TestFishQueryContactAndMailReplay(t *testing.T) {
 		t.Fatalf("contact missing from members: %+v", members)
 	}
 	card := decodeWrappedBytes(t, env.invoke(t, 24, 19, proto.Args524(proto.U32(uint32(fishQueryContactUID)))))
-	if card.TypeID != 2002 || card.Fields[1].StrOr() != fishQueryContactName || card.Fields[3].U32() != 0 {
+	if card.TypeID != 2002 || card.Fields[1].StrOr() != fishQueryContactName ||
+		card.Fields[3].U32() != 0 || card.Fields[6].U32() != 1 {
 		t.Fatalf("invalid contact card: %+v", card)
 	}
 	body, err := proto.EncodeValue(proto.Args524(proto.U32(uint32(fishQueryContactUID)), proto.StrVal("帮助")), s.Table())
@@ -339,6 +344,32 @@ func TestFishQueryContactAndMailReplay(t *testing.T) {
 	var profiles int
 	if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM profile WHERE uid=?`, fishQueryContactUID).Scan(&profiles); err != nil || profiles != 0 {
 		t.Fatalf("virtual contact created a player account: count=%d err=%v", profiles, err)
+	}
+}
+
+func TestFishQueryContactDisabledByDefault(t *testing.T) {
+	env := newDLineTestEnv(t, 1000001)
+	members := env.invoke(t, 24, 4, proto.Args524(proto.U32(0), proto.StrVal("")))
+	if members.Kind != proto.KindU32Arr {
+		t.Fatalf("member list kind = %s", members.Kind)
+	}
+	for _, member := range members.Items {
+		if member.Num == uint64(fishQueryContactUID) {
+			t.Fatal("disabled fish query contact appears in the roster")
+		}
+	}
+	to := proto.U32(uint32(fishQueryContactUID))
+	if card := env.invoke(t, 24, 19, proto.Args524(to)); card.Kind != proto.KindNull {
+		t.Fatalf("disabled fish query contact card kind = %s", card.Kind)
+	}
+	if ack := env.invoke(t, 19, 1, proto.Args524(to, proto.StrVal("河鲈"))); ack.Kind != proto.KindNull {
+		t.Fatalf("disabled fish query message acknowledgement kind = %s", ack.Kind)
+	}
+	var n int
+	err := env.db.SQL.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM mail WHERE sender=? OR uid=?`,
+		fishQueryContactUID, fishQueryContactUID).Scan(&n)
+	if err != nil || n != 0 {
+		t.Fatalf("disabled fish query wrote %d messages: %v", n, err)
 	}
 }
 

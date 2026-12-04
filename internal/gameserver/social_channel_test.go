@@ -37,14 +37,17 @@ func TestSocialUserCardTracksLiveSessions(t *testing.T) {
 	check(0)
 	open(53)
 	check(1)
-	assistant := decodeWrappedBytes(t, env.invoke(t, 24, 19, proto.Args524(proto.U32(uint32(fishQueryContactUID)))))
-	if got := assistant.Fields[6].U32(); got != 1 {
-		t.Fatalf("virtual contact online=%d, want 1", got)
-	}
 }
 
 func TestPublicChatUsesCurrentChannel(t *testing.T) {
-	srv, _ := newRigTestServer(t)
+	srv, db := newRigTestServer(t)
+	if _, err := db.EnsureProfile(t.Context(), 3104); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.TunableSet(t.Context(), gearAssistantEnabledKey, "0", "test"); err != nil {
+		t.Fatal(err)
+	}
+	srv.invalidateTunables()
 	sender, senderPeer := newTunnelProbe(t, srv)
 	same, samePeer := newTunnelProbe(t, srv)
 	other, otherPeer := newTunnelProbe(t, srv)
@@ -78,9 +81,7 @@ func TestPublicChatUsesCurrentChannel(t *testing.T) {
 		}
 		var got []uint32
 		for _, item := range v.Items {
-			if !isVirtualContact(int64(item.Num)) {
-				got = append(got, uint32(item.Num))
-			}
+			got = append(got, uint32(item.Num))
 		}
 		if !slices.Equal(got, want) {
 			t.Fatalf("24/4 gave players %v, want %v", got, want)
