@@ -120,9 +120,17 @@ func (s *Server) buildPublicProfile(ctx context.Context, uid int64) (*proto.Valu
 	if err != nil {
 		return nil, err
 	}
+	house, err := s.publicHouseSelection(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	displays, err := s.publicHouseDisplays(ctx, uid, house)
+	if err != nil {
+		return nil, err
+	}
 	return wiregen.MakeObj("feaidppnpch", map[int]*proto.Value{
-		0: proto.U32(uint32(uid)), 1: main, 2: stats, 3: proto.Args(proto.S("186")),
-		4: achievements, 5: rewards, 6: waters, 7: qualifications, 8: proto.StrVal(""), 9: decks,
+		0: proto.U32(uint32(uid)), 1: main, 2: stats, 3: displays,
+		4: achievements, 5: rewards, 6: waters, 7: qualifications, 8: proto.StrVal(house), 9: decks,
 	})
 }
 

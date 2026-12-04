@@ -127,7 +127,7 @@ func (d *DB) ListShortcuts(ctx context.Context, uid int64) ([]Shortcut, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	bindings, err := loadShortcutBindings(ctx, tx, uid)
+	bindings, err := loadShortcutBindings(ctx, tx, uid, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +141,7 @@ func (d *DB) BindShortcut(ctx context.Context, uid, slot int64, guid string) err
 		return err
 	}
 	defer tx.Rollback()
-	bindings, err := loadShortcutBindings(ctx, tx, uid)
+	bindings, err := loadShortcutBindings(ctx, tx, uid, nil)
 	if err != nil {
 		return err
 	}

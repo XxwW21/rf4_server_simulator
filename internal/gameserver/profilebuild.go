@@ -174,6 +174,14 @@ func (s *Server) BuildProfile307W(ctx context.Context, uid int64, wNow int64) (*
 	for _, h := range houses {
 		houseItems = append(houseItems, proto.BytesOf([]byte(h)))
 	}
+	publicHouse, err := s.publicHouseSelection(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	publicHouseField := proto.Str(nil)
+	if publicHouse != "" {
+		publicHouseField = proto.StrVal(publicHouse)
+	}
 
 	membership := store.MembershipAt(p.Membership, p.MembershipExp, time.Now().Unix())
 	var membershipKind uint32
@@ -298,7 +306,7 @@ func (s *Server) BuildProfile307W(ctx context.Context, uid int64, wNow int64) (*
 		18: proto.U32(chinaRegionCode), // cddnjehkknm: 玩家区域
 		19: proto.U64(uint64(p.Bank)),
 		20: proto.ArrayOf(hexOf(houseItems)),
-		21: proto.Str(nil),
+		21: publicHouseField,
 		22: proto.ArrayOf(hexOf(placeItems)), // 已买断地点（f22 只承载买断，钓鱼游不进 f22）
 		// 容器 code=181（by_type_id 实抓推导值，实机验证可用）：服务端始终
 		// 发 181，购票→进图→抛竿→到期回收全链路回归通过——抛竿受

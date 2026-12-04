@@ -31,6 +31,7 @@ func registerHandlers(d *Dispatch) {
 	// 动态协议、档案、社交和竞赛处理器覆盖静态兜底，需在基础处理器之后注册。
 	registerDynamicProtocolHandlers(d)
 	registerAchievementHandlers(d)
+	registerHouseHandlers(d)
 	registerSocialHandlers(d)
 	registerCompetitionHandlers(d)
 }

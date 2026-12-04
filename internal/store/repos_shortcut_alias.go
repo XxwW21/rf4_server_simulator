@@ -28,7 +28,7 @@ func shortcutItemAvailable(ctx context.Context, tx *sql.Tx, uid int64, guid stri
 	return count == 1, err
 }
 
-func loadShortcutBindings(ctx context.Context, tx *sql.Tx, uid int64) (map[int64]string, error) {
+func loadShortcutBindings(ctx context.Context, tx *sql.Tx, uid int64, include func(int64) bool) (map[int64]string, error) {
 	bindings := map[int64]string{}
 	// 读取绑定时不限制容器：竿子会在 backpack/rig/船/车等容器之间移动，
 	// 绑定不该因为换了容器就消失（否则客户端会把快捷栏重新编号，出现槽位错位）。
@@ -43,7 +43,9 @@ func loadShortcutBindings(ctx context.Context, tx *sql.Tx, uid int64) (map[int64
 			_ = rows.Close()
 			return nil, err
 		}
-		bindings[slot] = guid
+		if include == nil || include(slot) {
+			bindings[slot] = guid
+		}
 	}
 	if err = rows.Err(); err != nil {
 		_ = rows.Close()
@@ -66,6 +68,9 @@ func loadShortcutBindings(ctx context.Context, tx *sql.Tx, uid int64) (map[int64
 		slot, err := strconv.ParseInt(key, 10, 32)
 		if err != nil || slot < 0 {
 			return nil, fmt.Errorf("快捷栏槽位无效")
+		}
+		if include != nil && !include(slot) {
+			continue
 		}
 		if _, ok := bindings[slot]; ok {
 			continue
