@@ -35,19 +35,30 @@ func (s *Server) publicProfileStats(ctx context.Context, uid int64) (main, fishS
 		5: publicProfileCount(cafe), 6: publicProfileCount(entered), 7: publicProfileCount(won),
 	})
 
-	rows, err := s.DB.PublicProfileCatches(ctx, uid)
+	scanAll := s.tunableF("fish_pull_ln_slope", fishPullLnSlope) < 0 && (!s.fightLegacyModel() || s.fightOfficialStrength())
+	rows, candidates, err := s.DB.PublicProfileCatchStats(ctx, uid, scanAll)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	var total, trophy, blue int64
-	var best *proto.Value
 	fish := proto.Args(proto.S("129"))
 	waters = proto.Args(proto.S("132"))
-	baits := make([]string, 0, len(rows))
+	baits := make([]string, 0, len(rows)+len(candidates))
 	for _, r := range rows {
 		baits = append(baits, r.Bait)
 	}
+	records := make([]catchStatRow, 0, len(candidates))
+	for _, r := range candidates {
+		baits = append(baits, r.Bait)
+		records = append(records, catchStatRow{
+			TS: r.TS, Loc: r.Loc, LocLevel: r.LocLevel, FishKey: r.FishKey, WeightG: r.WeightG,
+			LengthM: r.LengthM, XP: r.XP, Silver: r.Silver, Bait: r.Bait, Grade: r.Grade, GUID: r.GUID,
+			TackleCat: r.TackleCat,
+		})
+	}
 	lures := s.baitLureFlags(ctx, baits)
+	isLure := func(bait string) bool { return lures[bait] }
+	fields := s.recordCardFields(records, isLure)
 	whitelist := map[string]map[string]struct{}{}
 	var water string
 	var waterFish *proto.Value
@@ -62,12 +73,12 @@ func (s *Server) publicProfileStats(ctx context.Context, uid int64) (main, fishS
 			card := s.recordCard320(catchStatRow{
 				TS: r.TS, Loc: r.Loc, LocLevel: r.LocLevel, FishKey: r.FishKey, WeightG: r.WeightG,
 				LengthM: r.LengthM, XP: r.XP, Bait: r.Bait, Grade: r.Grade, GUID: r.GUID,
-			}, true, func(bait string) bool { return lures[bait] })
-			if best == nil {
-				// 最大鱼纪录卡与列表卡使用各自的计数字段。
+			}, true, isLure)
+			if fields[7] == nil {
+				// 只有旧档无饵记录时，继续展示公开档案已有的最重渔获。
 				copyCard := *card
 				copyCard.Fields = append([]proto.Field(nil), card.Fields...)
-				best = &copyCard
+				fields[7] = &copyCard
 			}
 			setRecordCard320Counts(card, r.Total, r.Trophy, r.Blue)
 			fish.Items = append(fish.Items, card)
@@ -90,12 +101,15 @@ func (s *Server) publicProfileStats(ctx context.Context, uid int64) (main, fishS
 		}
 		waterFish.Items = append(waterFish.Items, s.recordCard320FromCatch(r.CatchRecord))
 	}
-	fishStats = wiregen.MustMakeObj("jahbacemfof", map[int]*proto.Value{
+	for i, v := range map[int]*proto.Value{
 		0: publicProfileCount(total), 1: publicProfileCount(trophy), 2: publicProfileCount(blue),
-		3: publicProfileCount(escapes), 6: fish, 7: best,
+		3: publicProfileCount(escapes), 6: fish,
 		17: proto.Args(proto.S("125")), 18: proto.Args(proto.S("126")), 19: proto.Args(proto.S("127")),
 		20: proto.Args(proto.S("128")), 21: proto.Args(proto.S("128")), 22: publicProfileCount(blue),
-	})
+	} {
+		fields[i] = v
+	}
+	fishStats = wiregen.MustMakeObj("jahbacemfof", fields)
 	return main, fishStats, waters, nil
 }
 

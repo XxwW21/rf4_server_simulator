@@ -49,7 +49,7 @@ var playerDeleteDirectTables = []string{
 	"item", "container_slot", "owned_items", "rig", "rod_pod_setting",
 	"txn", "mail", "skill", "skill_node", "player_counters", "player_achievements",
 	"player_qualifications", "device", "catch_log", "catch_seen", "place_access",
-	"public_profile_catch", "public_profile_catch_dirty", "public_profile_playtime",
+	"public_profile_catch", "public_profile_catch_dirty", "public_profile_playtime", "public_profile_record",
 	"fishing_state", "item_damage_log", "membership_order", "reel_performance",
 	"game_store_order",
 	"cafe_order_completion", "player_condition", "campfire_state",

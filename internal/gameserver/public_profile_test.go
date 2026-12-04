@@ -1,10 +1,59 @@
 package gameserver
 
 import (
+	"reflect"
 	"testing"
 
 	"rf4server/internal/proto"
 )
+
+func TestPublicProfileRecordCardsMatchOwner(t *testing.T) {
+	env := newDLineTestEnv(t, 100)
+	for _, uid := range []int64{100, 200, 300} {
+		if _, err := env.db.EnsureProfile(t.Context(), uid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := env.db.SQL.Exec(`
+		INSERT INTO catch_log(uid,ts,loc,fish_key,weight_g,grade,source,bait,xp,silver,tackle_cat) VALUES
+			(100,1700000001,'viewer','perch',80000,4,'keep','worm',90000,90000,1),
+			(200,1700000001,'sea','coalfish',8000,2,'release','pilker',800,900,11),
+			(200,1700000002,'float','perch',900,1,'keep','worm',150,100,1),
+			(200,1700000003,'lure','perch',1500,3,'keep','spinner_test',3200,2000,0),
+			(200,1700000004,'bottom','perch',3000,4,'keep','corn',2200,5200,3),
+			(200,1700000005,'other','perch',300,1,'keep','spinner_test',500,300,0);`); err != nil {
+		t.Fatal(err)
+	}
+	check := func(target uint32, fields map[int]uint32) {
+		t.Helper()
+		env.sess.Userid = 100
+		public := decodeWrappedBytes(t, env.invoke(t, 24, 18, proto.Args524(proto.U32(target)))).Fields[2].Val
+		env.sess.Userid = int64(target)
+		self := env.invoke(t, 3, 2, proto.Args524())
+		for f, weight := range fields {
+			pub, own := public.Fields[f].Val, self.Fields[f].Val
+			if !reflect.DeepEqual(pub, own) {
+				t.Fatalf("321.f%d 展示纪录不一致: public=%+v self=%+v", f, pub, own)
+			}
+			if weight == 0 && pub.Kind != proto.KindNull {
+				t.Fatalf("321.f%d 缺数据时应为空，实际 %+v", f, pub)
+			}
+			if weight > 0 && (pub.TypeID != 320 || pub.Fields[2].U32() != weight) {
+				t.Fatalf("321.f%d 错误: want weight=%d got %+v", f, weight, pub)
+			}
+		}
+		for _, f := range []int{11, 13} {
+			if public.Fields[f].U64() != self.Fields[f].U64() {
+				t.Fatalf("321.f%d 数值不一致", f)
+			}
+		}
+		if target == 200 && (public.Fields[11].U64() != 5200 || public.Fields[13].U64() != 3200) {
+			t.Fatalf("最高售价与最高经验错误: %d / %d", public.Fields[11].U64(), public.Fields[13].U64())
+		}
+	}
+	check(200, map[int]uint32{7: 8000, 8: 8000, 9: 0, 10: 3000, 12: 1500, 14: 900, 15: 1500, 16: 3000})
+	check(300, map[int]uint32{7: 0, 8: 0, 9: 0, 10: 0, 12: 0, 14: 0, 15: 0, 16: 0})
+}
 
 func TestPublicProfilePagesAndVisibility(t *testing.T) {
 	env := newDLineTestEnv(t, 100)

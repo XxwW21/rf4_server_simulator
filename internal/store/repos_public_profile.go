@@ -37,6 +37,11 @@ type PublicProfileCatch struct {
 	Total, Trophy, Blue int64
 }
 
+type PublicProfileRecord struct {
+	CatchRecord
+	TackleCat int64
+}
+
 // readPublicProfileCatch 在同一读快照里检查是否有后台修订，避免混用旧分组和新纪录行。
 func (d *DB) readPublicProfileCatch(ctx context.Context, uid int64, read func(*sql.Tx) error) error {
 	for {
@@ -80,33 +85,82 @@ func (d *DB) rebuildPublicProfileCatch(ctx context.Context, uid int64) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO public_profile_catch SELECT * FROM public_profile_catch_rollup WHERE uid=?`, uid); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM public_profile_record WHERE uid=?`, uid); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO public_profile_record SELECT * FROM public_profile_record_rollup WHERE uid=?`, uid); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
 func (d *DB) PublicProfileCatches(ctx context.Context, uid int64) ([]PublicProfileCatch, error) {
-	var result []PublicProfileCatch
-	err := d.readPublicProfileCatch(ctx, uid, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `
+	var catches []PublicProfileCatch
+	err := d.readPublicProfileCatch(ctx, uid, func(tx *sql.Tx) (err error) {
+		catches, err = publicProfileCatches(ctx, tx, uid)
+		return err
+	})
+	return catches, err
+}
+
+func publicProfileCatches(ctx context.Context, tx *sql.Tx, uid int64) ([]PublicProfileCatch, error) {
+	rows, err := tx.QueryContext(ctx, `
 			SELECT p.water,p.fish_key,p.total,p.trophy,p.blue,p.best_id,p.weight,p.caught_at,
 			       COALESCE(c.loc,''),COALESCE(c.loc_level,''),COALESCE(c.grade,0),
 			       COALESCE(c.length_m,0),COALESCE(c.xp,0),COALESCE(c.bait,''),COALESCE(c.catch_guid,'')
 			  FROM public_profile_catch p JOIN catch_log c ON c.id=p.best_id
 			 WHERE p.uid=? ORDER BY p.water,p.weight DESC,p.fish_key`, uid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var catches []PublicProfileCatch
+	for rows.Next() {
+		var r PublicProfileCatch
+		if err := rows.Scan(&r.Water, &r.FishKey, &r.Total, &r.Trophy, &r.Blue, &r.ID, &r.WeightG,
+			&r.TS, &r.Loc, &r.LocLevel, &r.Grade, &r.LengthM, &r.XP, &r.Bait, &r.GUID); err != nil {
+			return nil, err
+		}
+		catches = append(catches, r)
+	}
+	return catches, rows.Err()
+}
+
+// PublicProfileCatchStats reads the totals and card candidates from one snapshot.
+// scanAll is for force curves that do not increase monotonically with weight.
+func (d *DB) PublicProfileCatchStats(ctx context.Context, uid int64, scanAll bool) ([]PublicProfileCatch, []PublicProfileRecord, error) {
+	var catches []PublicProfileCatch
+	var records []PublicProfileRecord
+	err := d.readPublicProfileCatch(ctx, uid, func(tx *sql.Tx) error {
+		var err error
+		catches, err = publicProfileCatches(ctx, tx, uid)
+		if err != nil {
+			return err
+		}
+		filter := `c.uid=:uid AND c.id IN (SELECT catch_id FROM public_profile_record WHERE uid=:uid)`
+		if scanAll {
+			filter = `c.uid=:uid AND c.bait<>''`
+		}
+		rows, err := tx.QueryContext(ctx, `
+			SELECT COALESCE(c.ts,0),COALESCE(c.loc,''),COALESCE(c.loc_level,''),COALESCE(c.fish_key,''),
+			       COALESCE(c.weight_g,0),COALESCE(c.grade,0),COALESCE(c.length_m,0),c.bait,
+			       COALESCE(c.xp,0),COALESCE(c.silver,0),COALESCE(c.catch_guid,''),COALESCE(c.tackle_cat,0)
+			  FROM catch_log c WHERE `+filter+` ORDER BY c.id`, sql.Named("uid", uid))
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var r PublicProfileCatch
-			if err := rows.Scan(&r.Water, &r.FishKey, &r.Total, &r.Trophy, &r.Blue, &r.ID, &r.WeightG,
-				&r.TS, &r.Loc, &r.LocLevel, &r.Grade, &r.LengthM, &r.XP, &r.Bait, &r.GUID); err != nil {
+			var r PublicProfileRecord
+			if err := rows.Scan(&r.TS, &r.Loc, &r.LocLevel, &r.FishKey, &r.WeightG, &r.Grade, &r.LengthM,
+				&r.Bait, &r.XP, &r.Silver, &r.GUID, &r.TackleCat); err != nil {
 				return err
 			}
-			result = append(result, r)
+			records = append(records, r)
 		}
 		return rows.Err()
 	})
-	return result, err
+	return catches, records, err
 }
 
 func (d *DB) PublicProfileTrophySpecies(ctx context.Context, uid int64) (int64, error) {

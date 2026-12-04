@@ -147,22 +147,6 @@ func (s *Server) buildStats321(ctx context.Context, uid int64) (*proto.Value, er
 		rigCount[rig]++
 	}
 
-	// 拉力回溯：与 14/14 发鱼的拉力同源（鱼种搏鱼曲线 × 重量），
-	// 历史渔获无落库变值，用基准力确定性重算——纪录卡只比排序维度。
-	pullOf := func(r catchStatRow) float64 {
-		f := &RolledFish{Species: r.FishKey, WeightG: r.WeightG, Grade: r.Grade}
-		return s.fishFightPullFor(f)
-	}
-	cards := buildRecordCards(rows, pullOf, familyOf)
-	card := func(key string) *proto.Value {
-		r, ok := cards[key]
-		return s.recordCard320(r, ok, isLure)
-	}
-	biggest := card("biggest")
-	if biggest == nil {
-		biggest = card("max_spin")
-	}
-
 	// f6 鱼列表：客户端 DTO ilhlknehckb.aknbobdjjnk 是 gillkjlbkje[]
 	// （320 纪录卡数组，Cpp2IL 元数据实证），不是空容器。发空数组时统计
 	// 面板的鱼列表一片空白。每鱼种取最重一条，按重量降序；卡片的
@@ -252,15 +236,13 @@ func (s *Server) buildStats321(ctx context.Context, uid int64) (*proto.Value, er
 
 	// 字段槽位语义按客户端 UI 消费链对齐：
 	// 0 总钓获 1 稀有 2 蓝冠 3 脱钩 4 单日条数 5 单日重量(kg) 6 鱼种卡列表
-	// 7 最大渔获 8 最优竞争力（拉力） 9 冒险鱼卡 10 最多银币
-	// 12 最多经验 14 浮钓最大 15 路亚最大 16 底钓最大鱼
+	// 7 最大渔获 8 最优竞争力（拉力） 9 冒险鱼卡 10/11 最高售价的鱼及金额
+	// 12/13 最高经验的鱼及经验值 14 浮钓最大 15 路亚最大 16 底钓最大鱼
 	// 17 竿类聚合（族级代表值，非真实竿型） 18 钓组聚合（同上）
 	// 19 饵料聚合 20 制作聚合 21 拟饵聚合
-	// 11/13/22 语义未定，恒发 0；9（冒险鱼）缺业务口径，发 null。
-	//
-	// 注意 11/13 不是「损坏的钓竿/渔轮」：按该假设下发实测后，面板对应卡片
-	// 仍显示 0，故不得用未证实的语义占用槽位。
-	return wiregen.MustMakeObj("jahbacemfof", map[int]*proto.Value{
+	// 22 沿用个人统计原有的取值，9（冒险鱼）保持空卡。
+	fields := s.recordCardFields(rows, isLure)
+	for i, v := range map[int]*proto.Value{
 		0: proto.U32(uint32(total)),
 		1: proto.U32(uint32(rare)),
 		2: proto.U32(uint32(superRare)), // 蓝冠（grade>=4）
@@ -270,23 +252,16 @@ func (s *Server) buildStats321(ctx context.Context, uid int64) (*proto.Value, er
 		// [0, 2.167] = kg 量纲），此处必须发 F32 位型。
 		5:  proto.F32(float32(maxDailyWeightG / 1000.0)),
 		6:  fishArgs,
-		7:  biggest,
-		8:  card("strongest"),
-		9:  proto.Null(),
-		10: card("max_silver"),
-		11: proto.U64(0), // 语义未定，见上方说明
-		12: card("max_xp"),
-		13: proto.U64(0), // 语义未定，见上方说明
-		14: card("max_float"),
-		15: card("max_spin"),
-		16: card("max_bottom"),
 		17: rodArgs,
 		18: rigArgs,
 		19: baitArgs,
 		20: proto.Null(),
 		21: lureArgs,
 		22: proto.U32(0),
-	}), nil
+	} {
+		fields[i] = v
+	}
+	return wiregen.MustMakeObj("jahbacemfof", fields), nil
 }
 
 // baitLureFlags 批量判定饵是否为拟饵（路亚）：按 item_def 品类 17 判定，
@@ -389,80 +364,51 @@ func sortedCountKeys(m map[int64]int64) []int64 {
 	return out
 }
 
-// buildRecordCards 只为 bait 非空的日志生成纪录卡。当前可可靠计算的七张卡：
-//
-//	biggest      全场最重
-//	strongest    搏鱼拉力最强（鱼种冲刺倍率 × 重量，与 14/14 拉力同源）
-//	max_xp       单条经验最多
-//	max_silver   单条银币最多
-//	max_float    浮钓族最重
-//	max_spin     路亚族最重
-//	max_bottom   底钓族最重
-//
-// 三张钓法卡按 familyOf 互斥分族；海钓渔获没有对应槽位，只参与 biggest /
-// strongest / max_xp / max_silver 这类不分钓法的卡。
-func buildRecordCards(rows []catchStatRow, pullOf func(catchStatRow) float64, familyOf func(catchStatRow) int64) map[string]catchStatRow {
-	out := map[string]catchStatRow{}
-	var usable []catchStatRow
+// recordCardFields fills the same 321 record slots for the owner and for visitors.
+// Rows arrive in catch ID order. A tie keeps the earlier row, with weight used
+// first for equal rounded pull so the heaviest candidate can represent its group.
+func (s *Server) recordCardFields(rows []catchStatRow, isLure func(string) bool) map[int]*proto.Value {
+	type candidate struct {
+		row   catchStatRow
+		score int64
+	}
+	winners := make(map[int]candidate, 7)
+	selectRecord := func(field int, row catchStatRow, score int64) {
+		best, ok := winners[field]
+		if !ok || score > best.score {
+			winners[field] = candidate{row, score}
+		}
+	}
+	var strongest catchStatRow
+	var highestPull float64
 	for _, r := range rows {
-		if r.Bait != "" {
-			usable = append(usable, r)
+		if r.Bait == "" {
+			continue
 		}
-	}
-	if len(usable) == 0 {
-		return out
-	}
-	byWeight := append([]catchStatRow(nil), usable...)
-	sort.SliceStable(byWeight, func(i, j int) bool { return byWeight[i].WeightG > byWeight[j].WeightG })
-	byXP := append([]catchStatRow(nil), usable...)
-	sort.SliceStable(byXP, func(i, j int) bool { return byXP[i].XP > byXP[j].XP })
-	bySilver := append([]catchStatRow(nil), usable...)
-	sort.SliceStable(bySilver, func(i, j int) bool { return bySilver[i].Silver > bySilver[j].Silver })
-	// 先为每条渔获算一次拉力，避免 comparator 反复查 species_weight。
-	byPull := make([]struct {
-		row  catchStatRow
-		pull float64
-	}, len(usable))
-	for i, r := range usable {
-		byPull[i] = struct {
-			row  catchStatRow
-			pull float64
-		}{row: r, pull: pullOf(r)}
-	}
-	sort.SliceStable(byPull, func(i, j int) bool { return byPull[i].pull > byPull[j].pull })
-	// 三张钓法纪录卡严格按钓法族互斥：浮钓只收浮钓、路亚只收路亚、底钓只收
-	// 底钓；海钓没有对应槽位，因此不进任何一张（此前海钓渔获被算进浮钓）。
-	var floatC, spinC, bottomC []catchStatRow
-	for _, r := range usable {
-		switch familyOf(r) {
+		selectRecord(7, r, r.WeightG)
+		pull := s.fishFightPullFor(&RolledFish{Species: r.FishKey, WeightG: r.WeightG, Grade: r.Grade})
+		if strongest.Bait == "" || pull > highestPull || (pull == highestPull && r.WeightG > strongest.WeightG) {
+			strongest, highestPull = r, pull
+		}
+		selectRecord(10, r, r.Silver)
+		selectRecord(12, r, r.XP)
+		switch tackleFamilyOf(r, isLure) {
+		case tackleCatFloat:
+			selectRecord(14, r, r.WeightG)
 		case tackleCatSpinning:
-			spinC = append(spinC, r)
+			selectRecord(15, r, r.WeightG)
 		case tackleCatBottom:
-			bottomC = append(bottomC, r)
-		case tackleCatMarine:
-			// 海钓渔获没有独立纪录卡槽位，不进浮钓/路亚/底钓任一张。
-		default:
-			floatC = append(floatC, r)
+			selectRecord(16, r, r.WeightG)
 		}
 	}
-	sort.SliceStable(floatC, func(i, j int) bool { return floatC[i].WeightG > floatC[j].WeightG })
-	sort.SliceStable(spinC, func(i, j int) bool { return spinC[i].WeightG > spinC[j].WeightG })
-	sort.SliceStable(bottomC, func(i, j int) bool { return bottomC[i].WeightG > bottomC[j].WeightG })
-
-	out["biggest"] = byWeight[0]
-	out["strongest"] = byPull[0].row
-	out["max_xp"] = byXP[0]
-	out["max_silver"] = bySilver[0]
-	if len(floatC) > 0 {
-		out["max_float"] = floatC[0]
+	fields := map[int]*proto.Value{
+		8: s.recordCard320(strongest, strongest.Bait != "", isLure), 9: proto.Null(),
+		11: proto.U64(uint64(max(0, winners[10].score))), 13: proto.U64(uint64(max(0, winners[12].score))),
 	}
-	if len(spinC) > 0 {
-		out["max_spin"] = spinC[0]
+	for field, best := range winners {
+		fields[field] = s.recordCard320(best.row, true, isLure)
 	}
-	if len(bottomC) > 0 {
-		out["max_bottom"] = bottomC[0]
-	}
-	return out
+	return fields
 }
 
 func setRecordCard320Counts(card *proto.Value, total, trophy, superTrophy int64) {

@@ -4,9 +4,73 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestPublicProfileRecordCandidatesBackfillAndRepair(t *testing.T) {
+	db := openPrePublicProfile(t)
+	if _, err := db.SQL.Exec(`
+		INSERT INTO catch_log(id,uid,ts,source,fish_key,weight_g,bait,xp,silver,tackle_cat) VALUES
+			(1,10,1001,'keep','perch',800,'worm',120,150,1),
+			(2,10,1002,'keep','perch',1200,'worm',100,120,1),
+			(3,10,1003,'release','perch',600,'',500,500,1),
+			(4,20,1004,'keep','perch',9000,'corn',1000,1000,3);
+		CREATE TRIGGER reject_record_migration BEFORE INSERT ON schema_migrations
+		WHEN NEW.version=102 BEGIN SELECT RAISE(ABORT,'injected'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(); err == nil || !strings.Contains(err.Error(), "injected") {
+		t.Fatalf("缺少迁移回滚: %v", err)
+	}
+	assertCount(t, db, `SELECT COUNT(*) FROM sqlite_schema WHERE name='public_profile_record'`, 0)
+	if _, err := db.SQL.Exec(`DROP TRIGGER reject_record_migration`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := db.Migrate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(uid int64, weights ...int64) {
+		t.Helper()
+		_, cards, err := db.PublicProfileCatchStats(t.Context(), uid, false)
+		var got []int64
+		for _, card := range cards {
+			got = append(got, card.WeightG)
+		}
+		if err != nil || !reflect.DeepEqual(got, weights) {
+			t.Fatalf("uid=%d: candidates %v, want %v, error %v", uid, got, weights, err)
+		}
+	}
+	check(10, 800, 1200)
+	check(20, 9000)
+	if _, err := db.SQL.Exec(`UPDATE catch_log SET source='release',xp=200,silver=220 WHERE id=2`); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(t, db, `SELECT COUNT(*) FROM public_profile_catch_dirty`, 0)
+	check(10, 1200)
+	if _, err := db.SQL.Exec(`UPDATE catch_log SET xp=100,silver=120 WHERE id=2`); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(t, db, `SELECT COUNT(*) FROM public_profile_catch_dirty`, 1)
+	check(10, 800, 1200)
+	if _, err := db.SQL.Exec(`UPDATE catch_log SET bait='spinner_old',xp=800,tackle_cat=0 WHERE id=3; DELETE FROM catch_log WHERE id=1;`); err != nil {
+		t.Fatal(err)
+	}
+	check(10, 1200, 600)
+	if _, err := db.SQL.Exec(`INSERT INTO catch_log(uid,ts,source,fish_key,weight_g,bait,xp,silver,tackle_cat)
+		VALUES(10,1005,'keep','perch',1800,'corn',900,700,3)`); err != nil {
+		t.Fatal(err)
+	}
+	check(10, 1200, 600, 1800)
+	check(20, 9000)
+	if _, err := db.SQL.Exec(`DELETE FROM catch_log WHERE uid=10`); err != nil {
+		t.Fatal(err)
+	}
+	check(10)
+}
 
 func openPrePublicProfile(t testing.TB) *DB {
 	t.Helper()
@@ -20,13 +84,14 @@ func openPrePublicProfile(t testing.TB) *DB {
 		CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at REAL NOT NULL);
 		INSERT INTO schema_migrations VALUES (78,'migrations/00078_fish_leaderboards.sql',0),
 			(79,'migrations/00079_china_player_region.sql',0),
-			(80,'migrations/00080_public_player_profile.sql',0)`); err != nil {
+			(80,'migrations/00080_public_player_profile.sql',0),
+			(102,'migrations/00102_public_profile_records.sql',0)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.SQL.Exec(`DELETE FROM schema_migrations WHERE version=80`); err != nil {
+	if _, err := db.SQL.Exec(`DELETE FROM schema_migrations WHERE version IN (80,102)`); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -113,27 +178,29 @@ func BenchmarkPublicProfileCatches(b *testing.B) {
 			db := openPrePublicProfile(b)
 			if _, err := db.SQL.Exec(`
 				WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<?)
-				INSERT INTO catch_log(uid,fish_key,weight_g,ts,grade,source,loc)
-				SELECT 200,'fish_' || (n%100),n%10000,1700000000+n,2+(n%3),'keep','lake_' || (n%9) FROM seq
+				INSERT INTO catch_log(uid,fish_key,weight_g,ts,grade,source,loc,bait,xp,silver,tackle_cat)
+				SELECT 200,'fish_' || (n%100),n%10000,1700000000+n,2+(n%3),'keep','lake_' || (n%9),
+				       'bait_'||(n%40),n%851,n%233,1+(n%3) FROM seq
 			`, history); err != nil {
 				b.Fatal(err)
 			}
 			if err := db.Migrate(); err != nil {
 				b.Fatal(err)
 			}
-			want, err := db.PublicProfileCatches(b.Context(), 200)
-			if err != nil || len(want) < 100 {
-				b.Fatalf("无有效样本: %d %v", len(want), err)
+			want, cards, err := db.PublicProfileCatchStats(b.Context(), 200, false)
+			if err != nil || len(want) < 100 || len(cards) < 100 || len(cards) > 305 {
+				b.Fatalf("无有效样本: %d 分组, %d 候选, %v", len(want), len(cards), err)
 			}
 			b.ResetTimer()
 			b.ReportAllocs()
 			for range b.N {
-				got, err := db.PublicProfileCatches(context.Background(), 200)
-				if err != nil || len(got) != len(want) {
-					b.Fatalf("查询失败: %d %v", len(got), err)
+				got, candidates, err := db.PublicProfileCatchStats(context.Background(), 200, false)
+				if err != nil || len(got) != len(want) || len(candidates) != len(cards) {
+					b.Fatalf("查询失败: %d 分组, %d 候选, %v", len(got), len(candidates), err)
 				}
 			}
 			b.ReportMetric(float64(len(want)), "result_rows")
+			b.ReportMetric(float64(len(cards)), "card_candidates")
 		})
 	}
 }

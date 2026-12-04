@@ -105,8 +105,8 @@ func TestDeletePlayerProfileClearsPlayerTables(t *testing.T) {
 		{`INSERT INTO player_qualifications(uid,rule_id) VALUES(?,?)`, []any{peer, 1}},
 		{`INSERT INTO device(uid,fp_id) VALUES(?,?)`, []any{uid, "alice-fp"}},
 		{`INSERT INTO device(uid,fp_id) VALUES(?,?)`, []any{peer, "bob-fp"}},
-		{`INSERT INTO catch_log(ts,loc,spot,fish_key,source,weight_g,uid) VALUES(?,?,?,?,?,?,?)`, []any{1.0, "loc", 1, "perch", "alice", 300, uid}},
-		{`INSERT INTO catch_log(ts,loc,spot,fish_key,source,weight_g,uid) VALUES(?,?,?,?,?,?,?)`, []any{1.0, "loc", 1, "perch", "bob", 300, peer}},
+		{`INSERT INTO catch_log(ts,loc,spot,fish_key,source,weight_g,uid,bait) VALUES(?,?,?,?,?,?,?,'worm')`, []any{1.0, "loc", 1, "perch", "alice", 300, uid}},
+		{`INSERT INTO catch_log(ts,loc,spot,fish_key,source,weight_g,uid,bait) VALUES(?,?,?,?,?,?,?,'worm')`, []any{1.0, "loc", 1, "perch", "bob", 300, peer}},
 		{`INSERT OR IGNORE INTO public_profile_catch_dirty(uid) VALUES(?)`, []any{uid}},
 		{`INSERT OR IGNORE INTO public_profile_catch_dirty(uid) VALUES(?)`, []any{peer}},
 		{`INSERT INTO public_profile_playtime(uid,seconds,through_unix) VALUES(?,?,?)`, []any{uid, 300, 1}},
@@ -389,7 +389,7 @@ func TestDeletePlayerProfileClearsMergedCompetitionAndLeaderboardData(t *testing
 		t.Fatal(err)
 	}
 	mustExec(t, db, `INSERT INTO competition_final(comp_id,payload) VALUES ('closed',?)`, string(sealed))
-	mustExec(t, db, `INSERT INTO catch_log(uid,ts,fish_key,weight_g,source,board_region) VALUES (?,1600000123,'perch',420,'catch','CN')`, uid)
+	mustExec(t, db, `INSERT INTO catch_log(uid,ts,fish_key,weight_g,source,board_region,bait) VALUES (?,1600000123,'perch',420,'catch','CN','worm')`, uid)
 	mustExec(t, db, `INSERT INTO public_profile_playtime(uid,seconds,through_unix) VALUES (?,300,1)`, uid)
 	mustExec(t, db, `INSERT INTO fish_leaderboard_closed_week(period,kind,region,result_json) VALUES (1,'DEF','CN',
 		'{"id":"weekly_last","winners":[{"user":{"id":5101}},{"user":{"id":5102}}],"records":[{"user":{"id":5101}},{"user":{"id":5102}}]}')`)
@@ -405,7 +405,7 @@ func TestDeletePlayerProfileClearsMergedCompetitionAndLeaderboardData(t *testing
 	if err != nil || account.Silver != 1250 {
 		t.Fatalf("未开赛房间的参赛者未收到退款: %+v / %v", account, err)
 	}
-	for _, table := range []string{"competition_ticket", "competition_ack", "fish_leaderboard_top", "public_profile_catch", "public_profile_catch_dirty", "public_profile_playtime", "game_store_order", "game_store_session"} {
+	for _, table := range []string{"competition_ticket", "competition_ack", "fish_leaderboard_top", "public_profile_catch", "public_profile_catch_dirty", "public_profile_playtime", "public_profile_record", "game_store_order", "game_store_session"} {
 		if n := countRows(t, db, `SELECT COUNT(*) FROM `+table); n != 0 {
 			t.Errorf("%s 仍含 %d 行已删除档案的数据", table, n)
 		}

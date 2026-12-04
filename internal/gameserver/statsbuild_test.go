@@ -168,13 +168,13 @@ func TestFishStats321FromCatchLog(t *testing.T) {
 	if got := dec.Field(21).Val.Items[0].Field(1); got.StrOr() != "plug_m_1833" {
 		t.Fatalf("f21 拟饵 systemID=%q，期望 plug_m_1833", got.StrOr())
 	}
-	// f11/f13 语义未定，服务端恒发 0。
+	// f11/f13 是客户端在最高售价和最高经验纪录卡上读取的额外数值。
 	f11, f13 := dec.Field(11), dec.Field(13)
-	if got := f11.U64(); got != 0 {
-		t.Fatalf("f11=%d，期望恒 0（语义未定）", got)
+	if got := f11.U64(); got != 100 {
+		t.Fatalf("f11=%d，期望最高价 100", got)
 	}
-	if got := f13.U64(); got != 0 {
-		t.Fatalf("f13=%d，期望恒 0（语义未定）", got)
+	if got := f13.U64(); got != 300 {
+		t.Fatalf("f13=%d，期望最高经验 300", got)
 	}
 }
 
