@@ -13,9 +13,10 @@ const (
 )
 
 type presenceTackle struct {
-	Reel    *presenceTacklePose `json:"reel,omitempty"`
-	Bobber  *presenceTacklePose `json:"bobber,omitempty"`
-	rodGUID string
+	Reel     *presenceTacklePose    `json:"reel,omitempty"`
+	Bobber   *presenceTacklePose    `json:"bobber,omitempty"`
+	Terminal []presenceTerminalPart `json:"terminal,omitempty"`
+	rodGUID  string
 }
 
 type presenceTacklePose struct {
@@ -31,11 +32,18 @@ type presenceBobberRender struct {
 	Scale    float64   `json:"scale"`
 }
 
+func (r presenceTacklePose) validReel() bool {
+	return r.Render == nil && presenceRodModelName.MatchString(r.Model) && validPresenceHandPose(r.Position, r.Rotation)
+}
+
 func (t presenceTackle) valid(pose presencePeer) bool {
-	if t.Reel == nil && t.Bobber == nil {
+	if t.Reel == nil && t.Bobber == nil && len(t.Terminal) == 0 {
 		return false
 	}
-	if r := t.Reel; r != nil && (r.Render != nil || !presenceRodModelName.MatchString(r.Model) || !validPresenceHandPose(r.Position, r.Rotation)) {
+	if len(t.Terminal) != 0 && (!pose.TerminalDisplay || !validTerminalParts(t.Terminal, pose, playerPresenceMaxTerminalParts)) {
+		return false
+	}
+	if r := t.Reel; r != nil && !r.validReel() {
 		return false
 	}
 	if b := t.Bobber; b != nil && (!presenceRodModelName.MatchString(b.Model) ||
@@ -64,13 +72,15 @@ func (t *presenceTackle) withoutRenderPose() *presenceTackle {
 }
 
 type presenceRigModels struct {
-	rodGUID string
-	reel    string
-	bobber  string
-	until   time.Time
+	rodGUID        string
+	reel           string
+	bobber         string
+	terminal       presenceMountedTerminals
+	terminalLoaded bool
+	until          time.Time
 }
 
-func (r *presenceRodSelection) rigModels(ctx context.Context, db *store.DB, uid int64, rodGUID string, now time.Time) presenceRigModels {
+func (r *presenceRodSelection) rigModels(ctx context.Context, db *store.DB, uid int64, rodGUID string, now time.Time, terminal bool) presenceRigModels {
 	r.mu.Lock()
 	if rodGUID == "" || r.guid != rodGUID {
 		r.mu.Unlock()
@@ -78,25 +88,25 @@ func (r *presenceRodSelection) rigModels(ctx context.Context, db *store.DB, uid 
 	}
 	cached := r.rig
 	r.mu.Unlock()
-	if cached.rodGUID == rodGUID && now.Before(cached.until) {
+	if cached.rodGUID == rodGUID && now.Before(cached.until) && (!terminal || cached.terminalLoaded) {
 		return cached
 	}
 
 	// This index is the existing read projection of the rod's real f4/f5 tree.
 	// Query it only for active tackle publishers, once per rod per second.
-	rows, err := db.SQL.QueryContext(ctx, `SELECT rc.slot, lower(part.item_id)
-		FROM rig_component rc JOIN item part ON part.guid=rc.guid
-		WHERE rc.rig_guid=? AND part.uid=? AND rc.slot IN (?,?) AND part.item_id IS NOT NULL
-		ORDER BY rc.slot, rc.ordinal`, rodGUID, uid, presenceReelSlot, presenceBobberSlot)
+	rows, err := queryPresenceRigParts(ctx, db, uid, []any{rodGUID}, true, terminal)
 	if err != nil {
 		return presenceRigModels{}
 	}
 	defer rows.Close()
-	result := presenceRigModels{rodGUID: rodGUID, until: now.Add(time.Second)}
+	result := presenceRigModels{rodGUID: rodGUID, until: now.Add(time.Second), terminalLoaded: terminal}
+	if terminal {
+		result.terminal = make(presenceMountedTerminals)
+	}
 	for rows.Next() {
 		var slot int
-		var model string
-		if err := rows.Scan(&slot, &model); err != nil {
+		var rigGUID, model, alias string
+		if err := rows.Scan(&rigGUID, &slot, &model, &alias); err != nil {
 			return presenceRigModels{}
 		}
 		switch {
@@ -104,6 +114,10 @@ func (r *presenceRodSelection) rigModels(ctx context.Context, db *store.DB, uid 
 			result.reel = model
 		case slot == presenceBobberSlot && result.bobber == "":
 			result.bobber = model
+		default:
+			if terminal {
+				result.terminal.add(slot, model, alias)
+			}
 		}
 	}
 	if rows.Err() != nil {
@@ -114,7 +128,7 @@ func (r *presenceRodSelection) rigModels(ctx context.Context, db *store.DB, uid 
 	if r.guid != rodGUID {
 		return presenceRigModels{}
 	}
-	if r.rig.rodGUID == rodGUID && r.rig.until.After(result.until) {
+	if r.rig.rodGUID == rodGUID && r.rig.until.After(result.until) && (!terminal || r.rig.terminalLoaded) {
 		return r.rig
 	}
 	r.rig = result
@@ -126,20 +140,40 @@ func (p *presencePeer) bindTackle(ctx context.Context, db *store.DB, session *cl
 	if t == nil {
 		return
 	}
-	if rodGUID == "" || p.Animation == nil || p.Animation.Parameters.Flags&1 == 0 {
+	if rodGUID == "" {
 		p.Tackle = nil
 		return
 	}
-	models := session.presenceRod.rigModels(ctx, db, p.UID, rodGUID, now)
+	if p.Animation == nil || p.Animation.Parameters.Flags&1 == 0 {
+		t.Reel, t.Bobber = nil, nil
+		if len(t.Terminal) == 0 {
+			p.Tackle = nil
+			return
+		}
+	}
+	models := session.presenceRod.rigModels(ctx, db, p.UID, rodGUID, now, len(t.Terminal) != 0)
 	if t.Reel != nil && (p.Rod == nil || models.reel != t.Reel.Model) {
 		t.Reel = nil
 	}
 	if t.Bobber != nil && models.bobber != t.Bobber.Model {
 		t.Bobber = nil
 	}
-	if t.Reel == nil && t.Bobber == nil {
+	t.Terminal = models.terminal.filter(t.Terminal)
+	if t.Reel == nil && t.Bobber == nil && len(t.Terminal) == 0 {
 		p.Tackle = nil
 		return
 	}
 	t.rodGUID = rodGUID
+}
+
+func (t *presenceTackle) withoutTerminal() *presenceTackle {
+	if len(t.Terminal) == 0 {
+		return t
+	}
+	if t.Reel == nil && t.Bobber == nil {
+		return nil
+	}
+	copyTackle := *t
+	copyTackle.Terminal = nil
+	return &copyTackle
 }

@@ -5,8 +5,14 @@ const presenceNameplateFonts = ['Microsoft YaHei', 'Microsoft JhengHei', 'DengXi
 const presenceNameplateDistance = 32;
 const presenceNameplateFontSize = 48;
 
-function initializePresenceNameplates(bind, klass, _assembly, core, unity, visual) {
-  const { engine, goTransform, localString, typeOf } = visual;
+function presenceNickname(value) {
+  if (typeof value !== 'string') return '';
+  const clean = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, ' ').trim();
+  return Array.from(clean).slice(0, 24).join('');
+}
+
+function initializePresenceNicknameFont(bind, klass, unity, visual) {
+  const { engine, localString } = visual;
   const domain = bind('domain_get', 'pointer', []);
   const assemblies = bind('domain_get_assemblies', 'pointer', ['pointer', 'pointer']);
   const assemblyImage = bind('assembly_get_image', 'pointer', ['pointer']);
@@ -27,34 +33,12 @@ function initializePresenceNameplates(bind, klass, _assembly, core, unity, visua
   }
   if (textImage.isNull()) throw Error('缺少游戏文字程序集');
 
-  const gameObjectClass = klass(core, 'UnityEngine', 'GameObject');
   const fontClass = klass(textImage, 'UnityEngine', 'Font');
-  const textType = typeOf(klass(textImage, 'UnityEngine', 'TextMesh'));
-  const rendererType = typeOf(klass(core, 'UnityEngine', 'MeshRenderer'));
-  const createObject = engine('GameObject::Internal_CreateGameObject', 'void', ['pointer', 'pointer']);
-  const addComponent = engine('GameObject::Internal_AddComponentWithType', 'pointer', ['pointer', 'pointer']);
-  const getComponent = engine('GameObject::GetComponent', 'pointer', ['pointer', 'pointer']);
-  const setActive = engine('GameObject::SetActive', 'void', ['pointer', 'bool']);
-  const setParent = engine('Transform::SetParent', 'void', ['pointer', 'pointer', 'bool']);
-  const findChild = engine('Transform::FindRelativeTransformWithPath', 'pointer', ['pointer', 'pointer', 'bool']);
-  const setPose = engine('Transform::SetPositionAndRotation_Injected', 'void', ['pointer', 'pointer', 'pointer']);
-  const mainCamera = engine('Camera::get_main', 'pointer', []);
   const createFont = engine('Font::Internal_CreateDynamicFont', 'void', ['pointer', 'pointer', 'int']);
   const fontMaterial = engine('Font::get_material', 'pointer', ['pointer']);
-  const setMaterial = engine('Renderer::SetMaterial', 'void', ['pointer', 'pointer']);
-  const setFont = engine('TextMesh::set_font', 'void', ['pointer', 'pointer']);
-  const setFontSize = engine('TextMesh::set_fontSize', 'void', ['pointer', 'int']);
-  const setCharacterSize = engine('TextMesh::set_characterSize', 'void', ['pointer', 'float']);
-  const setAlignment = engine('TextMesh::set_alignment', 'void', ['pointer', 'int']);
-  const setAnchor = engine('TextMesh::set_anchor', 'void', ['pointer', 'int']);
-  const setRichText = engine('TextMesh::set_richText', 'void', ['pointer', 'bool']);
-  const setText = engine('TextMesh::set_text', 'void', ['pointer', 'pointer']);
-  const setColor = engine('TextMesh::set_color_Injected', 'void', ['pointer', 'pointer']);
-  const position = Memory.alloc(12), rotation = Memory.alloc(16), color = Memory.alloc(16);
-  [.98, .97, .90, 1].forEach((value, i) => color.add(i * 4).writeFloat(value));
-  let font, nextCreate = 0, cameraAt = -1, cameraReady = false;
+  let font;
 
-  function sharedFont() {
+  function getFont() {
     if (font) {
       if (unity.alive(font.asset) && unity.alive(font.material)) return font;
       unity.release(font.fontHandle);
@@ -75,7 +59,7 @@ function initializePresenceNameplates(bind, klass, _assembly, core, unity, visua
         createFont(asset, names, presenceNameplateFontSize);
         const material = fontMaterial(asset);
         if (material.isNull()) throw Error('昵称字体缺少材质');
-        font = { asset, material, fontHandle, materialHandle: unity.retain(material) };
+        font = { asset, material, textImage, fontHandle, materialHandle: unity.retain(material) };
         return font;
       } catch (error) {
         if (unity.alive(asset)) unity.destroy(asset);
@@ -87,8 +71,39 @@ function initializePresenceNameplates(bind, klass, _assembly, core, unity, visua
     }
   }
 
+  return getFont;
+}
+
+function initializePresenceNameplates(bind, klass, _assembly, core, unity, visual, nicknameFont) {
+  const { engine, goTransform, localString, typeOf } = visual;
+  const sharedFont = nicknameFont ?? initializePresenceNicknameFont(bind, klass, unity, visual);
+  const newObject = bind('object_new', 'pointer', ['pointer']);
+  const gameObjectClass = klass(core, 'UnityEngine', 'GameObject');
+  const rendererType = typeOf(klass(core, 'UnityEngine', 'MeshRenderer'));
+  const createObject = engine('GameObject::Internal_CreateGameObject', 'void', ['pointer', 'pointer']);
+  const addComponent = engine('GameObject::Internal_AddComponentWithType', 'pointer', ['pointer', 'pointer']);
+  const getComponent = engine('GameObject::GetComponent', 'pointer', ['pointer', 'pointer']);
+  const setActive = engine('GameObject::SetActive', 'void', ['pointer', 'bool']);
+  const setParent = engine('Transform::SetParent', 'void', ['pointer', 'pointer', 'bool']);
+  const findChild = engine('Transform::FindRelativeTransformWithPath', 'pointer', ['pointer', 'pointer', 'bool']);
+  const setPose = engine('Transform::SetPositionAndRotation_Injected', 'void', ['pointer', 'pointer', 'pointer']);
+  const mainCamera = engine('Camera::get_main', 'pointer', []);
+  const setMaterial = engine('Renderer::SetMaterial', 'void', ['pointer', 'pointer']);
+  const setFont = engine('TextMesh::set_font', 'void', ['pointer', 'pointer']);
+  const setFontSize = engine('TextMesh::set_fontSize', 'void', ['pointer', 'int']);
+  const setCharacterSize = engine('TextMesh::set_characterSize', 'void', ['pointer', 'float']);
+  const setAlignment = engine('TextMesh::set_alignment', 'void', ['pointer', 'int']);
+  const setAnchor = engine('TextMesh::set_anchor', 'void', ['pointer', 'int']);
+  const setRichText = engine('TextMesh::set_richText', 'void', ['pointer', 'bool']);
+  const setText = engine('TextMesh::set_text', 'void', ['pointer', 'pointer']);
+  const setColor = engine('TextMesh::set_color_Injected', 'void', ['pointer', 'pointer']);
+  const position = Memory.alloc(12), rotation = Memory.alloc(16), color = Memory.alloc(16);
+  [1, .32, .67, 1].forEach((value, i) => color.add(i * 4).writeFloat(value));
+  let textType, nextCreate = 0, cameraAt = -1, cameraReady = false;
+
   function create(actor, now) {
-    const { asset, material } = sharedFont();
+    const { asset, material, textImage } = sharedFont();
+    textType ??= typeOf(klass(textImage, 'UnityEngine', 'TextMesh'));
     const owner = unity.transform(actor.object);
     const head = findChild(owner, localString(presenceNameplateHead), 0);
     const object = newObject(gameObjectClass);
@@ -145,8 +160,7 @@ function initializePresenceNameplates(bind, klass, _assembly, core, unity, visua
     }
     if (nameplate.nickname !== nickname) {
       nameplate.nickname = nickname;
-      const clean = nickname.replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, ' ').trim();
-      nameplate.text = Array.from(clean).slice(0, 24).join('');
+      nameplate.text = presenceNickname(nickname);
       setText(nameplate.label, localString(nameplate.text));
     }
     if (!nameplate.text) {

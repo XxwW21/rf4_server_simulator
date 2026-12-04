@@ -1,4 +1,4 @@
-/* global Memory, NativeFunction, presenceMarineBoatAssets */
+/* global Memory, NativeFunction, Process, presenceMarineBoatAssets */
 
 function initializePresenceMarineBoats(bind, klass, assembly, core, unity, visual) {
   const { engine, typeOf, localString, nameOf, active, goTransform, arrayObjects, findAll } = visual;
@@ -30,9 +30,13 @@ function initializePresenceMarineBoats(bind, klass, assembly, core, unity, visua
   const modernHull = offset(modern, 'cicmhgacljm', 552);
   const modernTicket = offset(modern, 'ticketType', 168);
   const modernPlaces = offset(modern, 'boatPlaces', 80);
-  const modernStanding = offset(modern, '<dfbjdfnkhmm>k__BackingField', 232);
+  const modernPlaceIndex = offset(modern, 'ndebagfmadm', 448);
   const placeFisher = offset(place, 'fisher', 40);
+  const placeControl = offset(place, 'allowBoatControl', 48);
   const placeWheel = offset(place, 'rotatingWheelObject', 112);
+  const placeFPS = offset(place, 'boatFPS', 120);
+  const placePose = offset(place, 'boatPose', 168);
+  const fpsDomain = offset(type('BoatFPS'), 'oiikafedega', 56);
   const seatAnchorInfo = findMethod(place, Memory.allocUtf8String('mdggjjgblej'), 0);
   const seatAnchor = seatAnchorInfo.isNull() || seatAnchorInfo.readPointer().isNull() ? null :
     new NativeFunction(seatAnchorInfo.readPointer(), 'void', ['pointer', 'pointer', 'pointer']);
@@ -93,30 +97,44 @@ function initializePresenceMarineBoats(bind, klass, assembly, core, unity, visua
     }
   }
 
-  function modernRider(controller, fisher) {
-    let wheelAvailable = false;
-    for (const seat of arrayObjects(controller.add(modernPlaces).readPointer(), 16)) {
-      if (!unity.alive(seat)) continue;
-      const object = unity.gameObject(seat);
-      if (object.isNull() || !active(object)) continue;
-      const wheel = seat.add(placeWheel).readPointer();
-      const hasWheel = !wheel.isNull() && unity.alive(wheel);
-      wheelAvailable ||= hasWheel;
-      if (!seat.add(placeFisher).readPointer().equals(fisher)) continue;
-      const name = nameOf(object).toLowerCase();
-      const stance = hasWheel ? 'wheel' : /stand/.test(name) ? 'standing' :
-        /sit|^fisher_place$/.test(name) ? 'seated' : undefined;
-      let anchor;
-      if (seatAnchor) {
-        // IL2CPP Win64 uses a hidden result pointer for Vector3.
-        seatAnchor(position, seat, seatAnchorInfo);
-        anchor = readPosition();
-      }
-      return { anchor: anchor || positionOf(goTransform(object)), stance };
+  function riderPlace(seat) {
+    if (seat.isNull() || !unity.alive(seat)) return;
+    const object = unity.gameObject(seat);
+    if (object.isNull() || !active(object)) return;
+    const wheel = seat.add(placeWheel).readPointer();
+    const controlsWheel = seat.add(placeControl).readU8() === 1 && !wheel.isNull() && unity.alive(wheel);
+    const stance = controlsWheel ? 'wheel' : seat.add(placePose).readS32() === 0 ? 'standing' : 'seated';
+    const fps = seat.add(placeFPS).readPointer();
+    if (!fps.isNull() && unity.alive(fps) && !unity.alive(fps.add(fpsDomain).readPointer())) {
+      // Use Fisher's own position while the new walking domain initializes.
+      return { stance };
     }
+    let anchor;
+    if (seatAnchor) {
+      // The stock accessor includes BoatFPS's moving deck position. IL2CPP
+      // on Win64 writes the Vector3 through a hidden result pointer.
+      seatAnchor(position, seat, seatAnchorInfo);
+      anchor = readPosition();
+    }
+    return { anchor: anchor || positionOf(goTransform(object)), stance };
+  }
+
+  function modernRider(controller, fisher) {
+    const seats = controller.add(modernPlaces).readPointer();
+    if (seats.isNull()) return;
     if (controller.add(modernDriver).readPointer().equals(fisher)) {
-      const standing = controller.add(modernStanding).readU8() === 1;
-      return { stance: standing ? 'standing' : wheelAvailable ? 'wheel' : undefined };
+      // The controller keeps its rider through a station change, and the old
+      // place can retain the same Fisher. Use the current native array index.
+      const index = controller.add(modernPlaceIndex).readS32();
+      if (index >= 0 && index < seats.add(24).readU64().toNumber()) {
+        return riderPlace(seats.add(32 + index * Process.pointerSize).readPointer());
+      }
+      return;
+    }
+    for (const seat of arrayObjects(seats, 16)) {
+      if (!unity.alive(seat) || !seat.add(placeFisher).readPointer().equals(fisher)) continue;
+      const rider = riderPlace(seat);
+      if (rider) return rider;
     }
   }
 

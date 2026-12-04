@@ -3,10 +3,8 @@ package gateway
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"math"
 	"regexp"
-	"strings"
 	"sync"
 
 	"rf4server/internal/proto"
@@ -20,6 +18,7 @@ type presenceRodSelection struct {
 	waiting  bool
 	guid     string
 	model    string
+	guide    string
 	resolved bool
 	rig      presenceRigModels
 }
@@ -41,7 +40,7 @@ func (r *presenceRodSelection) request(payload []byte) {
 		r.mu.Unlock()
 	case env.Main == 17 && env.Sub == 8, env.Main == 13 && env.Sub == 4:
 		r.mu.Lock()
-		r.waiting, r.guid, r.model, r.resolved = false, "", "", false
+		r.waiting, r.guid, r.model, r.guide, r.resolved = false, "", "", "", false
 		r.rig = presenceRigModels{}
 		r.mu.Unlock()
 	}
@@ -71,7 +70,7 @@ func (r *presenceRodSelection) response(payload []byte) {
 		guid = ""
 	}
 	if r.guid != guid {
-		r.guid, r.model, r.resolved = guid, "", false
+		r.guid, r.model, r.guide, r.resolved = guid, "", "", false
 		r.rig = presenceRigModels{}
 	}
 }
@@ -79,30 +78,36 @@ func (r *presenceRodSelection) response(payload []byte) {
 var presenceRodModelName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,79}$`)
 var presenceRodBendHex = regexp.MustCompile(`^[0-9a-f]+$`)
 
-func (r *presenceRodSelection) heldModel(ctx context.Context, db *store.DB, uid int64) string {
+// The persisted cnolibojkao.f2 child contains the installed ring set.
+// knocoeggfdk.f3 is its numeric definition ID. An absent component uses the
+// stock rod default on the renderer.
+const presenceRodGuideJoin = ` LEFT JOIN item_def guide ON guide.category=5 AND guide.numeric_id=CASE
+	WHEN rod.wire_class='cnolibojkao' AND json_valid(rod.fields_json)
+		AND json_extract(rod.fields_json, '$[2].v.class')='knocoeggfdk'
+	THEN json_extract(rod.fields_json, '$[2].v.fields[3].v') END `
+
+func (r *presenceRodSelection) heldModels(ctx context.Context, db *store.DB, uid int64) (string, string) {
 	r.mu.Lock()
-	guid, model, resolved := r.guid, r.model, r.resolved
+	guid, model, guide, resolved := r.guid, r.model, r.guide, r.resolved
 	r.mu.Unlock()
 	if guid == "" || resolved {
-		return model
+		return model, guide
 	}
-	row, err := db.GetItemByGUID(ctx, guid)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return ""
+	err := db.SQL.QueryRowContext(ctx, `SELECT lower(COALESCE(rod.item_id,'')), lower(COALESCE(guide.item_id,''))
+		FROM item rod`+presenceRodGuideJoin+`WHERE rod.guid=? AND rod.uid=? AND rod.qty>0`, guid, uid).Scan(&model, &guide)
+	if err != nil && err != sql.ErrNoRows {
+		return "", ""
 	}
-	if row != nil && row.UID == uid {
-		candidate := strings.ToLower(row.ItemID)
-		if presenceRodModelName.MatchString(candidate) {
-			model = candidate
-		}
+	if !presenceRodModelName.MatchString(model) {
+		model, guide = "", ""
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.guid != guid {
-		return ""
+		return "", ""
 	}
-	r.model, r.resolved = model, true
-	return model
+	r.model, r.guide, r.resolved = model, guide, true
+	return model, guide
 }
 
 func (r *presenceRodSelection) stillHeld(model string) bool {
@@ -132,10 +137,15 @@ type presenceRodPose struct {
 	Rotation []float64 `json:"rotation"`
 	Skeleton uint32    `json:"skeleton,omitempty"`
 	Bend     string    `json:"bend,omitempty"`
+	Guide    string    `json:"guide,omitempty"`
 }
 
 func validPresenceHandPose(position, rotation []float64) bool {
-	return len(position) == 3 && math.Hypot(math.Hypot(position[0], position[1]), position[2]) <= 1.5 && validPresenceRotation(rotation)
+	return validPresenceHandPoseAtReach(position, rotation, 1.5)
+}
+
+func validPresenceHandPoseAtReach(position, rotation []float64, reach float64) bool {
+	return len(position) == 3 && math.Hypot(math.Hypot(position[0], position[1]), position[2]) <= reach && validPresenceRotation(rotation)
 }
 
 func validPresenceRotation(rotation []float64) bool {
@@ -150,7 +160,7 @@ func validPresenceRotation(rotation []float64) bool {
 }
 
 func (r *presenceRodPose) valid() bool {
-	if !presenceRodModelName.MatchString(r.Model) || !validPresenceHandPose(r.Position, r.Rotation) {
+	if r.Guide != "" || !presenceRodModelName.MatchString(r.Model) || !validPresenceHandPose(r.Position, r.Rotation) {
 		return false
 	}
 	// Each joint uses four signed 16-bit quaternion values, encoded as hex.

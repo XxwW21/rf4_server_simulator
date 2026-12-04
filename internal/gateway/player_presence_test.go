@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -46,22 +47,37 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 		}
 		lastSnapshot = response.Body.String()
 		var result struct {
-			SelfUID          int64            `json:"selfUid"`
-			Peers            []presencePeer   `json:"peers"`
-			FishingAnimation bool             `json:"fishingAnimation"`
-			FishingVisuals   bool             `json:"fishingVisuals"`
-			ToolDisplay      bool             `json:"toolDisplay"`
-			TackleDisplay    bool             `json:"tackleDisplay"`
-			GearDetails      bool             `json:"gearDetails"`
-			VehicleDisplay   bool             `json:"vehicleDisplay"`
-			ActiveFight      bool             `json:"activeFight"`
-			NativeAnimation  bool             `json:"nativeAnimation"`
-			SceneObjects     bool             `json:"sceneObjects"`
-			Aboard           bool             `json:"aboard"`
-			Objects          []presenceObject `json:"objects"`
+			SelfUID               int64            `json:"selfUid"`
+			Peers                 []presencePeer   `json:"peers"`
+			FishingAnimation      bool             `json:"fishingAnimation"`
+			FishingVisuals        bool             `json:"fishingVisuals"`
+			ToolDisplay           bool             `json:"toolDisplay"`
+			HandGearDisplay       bool             `json:"handGearDisplay"`
+			GroundbaitBallDisplay bool             `json:"groundbaitBallDisplay"`
+			RentalGaff            bool             `json:"rentalGaff"`
+			TackleDisplay         bool             `json:"tackleDisplay"`
+			GearDetails           bool             `json:"gearDetails"`
+			GroundRestDisplay     bool             `json:"groundRestDisplay"`
+			RackHeightDisplay     bool             `json:"rackHeightDisplay"`
+			PlacedReelDisplay     bool             `json:"placedReelDisplay"`
+			PlacedLineDisplay     bool             `json:"placedLineDisplay"`
+			BottomLeaderDisplay   bool             `json:"bottomLeaderDisplay"`
+			TerminalDisplay       bool             `json:"terminalDisplay"`
+			LureBranchesDisplay   bool             `json:"lureBranchesDisplay"`
+			LureBranchSlots       []string         `json:"lureBranchSlots"`
+			VehicleDisplay        bool             `json:"vehicleDisplay"`
+			ActiveFight           bool             `json:"activeFight"`
+			NativeAnimation       bool             `json:"nativeAnimation"`
+			SceneObjects          bool             `json:"sceneObjects"`
+			Aboard                bool             `json:"aboard"`
+			Objects               []presenceObject `json:"objects"`
 		}
-		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.Peers == nil || result.Objects == nil || !result.FishingAnimation || !result.NativeAnimation || !result.SceneObjects || !result.FishingVisuals || !result.ToolDisplay || !result.TackleDisplay || !result.GearDetails || !result.VehicleDisplay {
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.Peers == nil || result.Objects == nil || !result.FishingAnimation || !result.NativeAnimation || !result.SceneObjects || !result.FishingVisuals || !result.ToolDisplay || !result.HandGearDisplay || !result.GroundbaitBallDisplay || !result.RentalGaff || !result.TackleDisplay || !result.GearDetails || !result.GroundRestDisplay || !result.RackHeightDisplay || !result.PlacedReelDisplay || !result.PlacedLineDisplay || !result.BottomLeaderDisplay || !result.TerminalDisplay || !result.LureBranchesDisplay || !result.VehicleDisplay {
 			t.Fatalf("invalid presence reply: %s (%v)", response.Body.String(), err)
+		}
+		if !slices.Equal(result.LureBranchSlots, []string{"rootRing", "spinnerBlade", "swivelSpoon",
+			"spoonPointBlade", "swivelConnector", "hookRing1", "hookRing2", "hookRing3"}) {
+			t.Fatalf("unexpected lure branch advertisement: %v", result.LureBranchSlots)
 		}
 		objects, aboard, activeFight = result.Objects, result.Aboard, result.ActiveFight
 		return result.SelfUID, result.Peers
@@ -176,8 +192,12 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 	}
 	const rodGUID = "32000000000000000000000000000019"
 	const emptyGUID = "00000000000000000000000000000000"
+	if _, err := db.SQL.ExecContext(t.Context(), `INSERT INTO item_def(numeric_id,item_id,category) VALUES(998581,'rings_test',5)`); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.InsertItem(t.Context(), &store.Item{GUID: rodGUID, UID: secondUID, ItemID: "old_spinrod",
-		NumericID: 10019, Container: "backpack", Qty: 1, Durability: 1}); err != nil {
+		NumericID: 10019, Container: "backpack", Qty: 1, Durability: 1, WireClass: "cnolibojkao",
+		FieldsJSON: `[{}, {}, {"f":"val","v":{"t":"obj","class":"knocoeggfdk","fields":[{},{},{},{"f":"u32","v":998581}]}}]`}); err != nil {
 		t.Fatal(err)
 	}
 	ready := wiregen.MustMakeObj("lfnjkiffphn", map[int]*proto.Value{0: proto.Guid(rodGUID), 1: proto.U32(0), 2: proto.U32(0), 3: proto.Guid(emptyGUID)})
@@ -194,7 +214,8 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 		if len(peers) != 1 || (peers[0].Rod != nil) != wantRod {
 			t.Fatalf("expected held rod %v: %+v", wantRod, peers)
 		}
-		if wantRod && (peers[0].Rod.Model != "old_spinrod" || peers[0].Rod.Position[0] != 0.1 || peers[0].Rod.Skeleton != 42 || peers[0].Rod.Bend != bend) {
+		if wantRod && (peers[0].Rod.Model != "old_spinrod" || peers[0].Rod.Position[0] != 0.1 || peers[0].Rod.Skeleton != 42 ||
+			peers[0].Rod.Bend != bend || peers[0].Rod.Guide != "rings_test") {
 			t.Fatalf("wrong rod display: %+v", peers[0].Rod)
 		}
 	}
@@ -286,6 +307,71 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 		if sample := observe(); sample == nil || sample.Reel == nil || sample.Reel.Model != "spin_5821" {
 			t.Fatalf("replacement reel was not picked up: %+v", sample)
 		}
+		for _, part := range []struct {
+			guid, model string
+			slot        int64
+		}{
+			{"32000000000000000000000000000091", "pilkerlures_2692", 17},
+			{"32000000000000000000000000000092", "feeder_30027", 31},
+			{"32000000000000000000000000000093", "arsinker_30076", 29},
+			{"32000000000000000000000000000094", "c_hook_20712", 12},
+		} {
+			if err := db.InsertItem(t.Context(), &store.Item{GUID: part.guid, UID: secondUID, ItemID: part.model, Container: "backpack", Qty: 1}); err != nil {
+				t.Fatal(err)
+			}
+			mount(part.slot, part.guid)
+		}
+		const terminal = `,"terminal":[{"kind":"lure","model":"pilkerlures_2692","position":[11,1,3],"rotation":[0,0,0,1]},` +
+			`{"kind":"feeder","model":"feeder_30027","position":[27,-3,3],"rotation":[0,0,0,1]},` +
+			`{"kind":"sinker","model":"arsinker_30076","position":[27,-3.2,3],"rotation":[0,0,0,1]},` +
+			`{"kind":"hook","model":"c_hook_20712","position":[27,-3.3,3],"rotation":[0,0,0,1],"scale":[1,1,1]}]`
+		const readyLine = `,"fishingVisuals":true,"fishing":{"line":[[10,3,3],[11,1,3]]}`
+		newParts := strings.TrimSuffix(strings.Replace(parts, "spin_5820", "spin_5821", 1), "}") + terminal + "}"
+		const terminalFlag = `,"terminalDisplay":true`
+		call(http.MethodPost, "https", secondSecret, withTackle(held, newParts+readyLine), http.StatusBadRequest)
+		call(http.MethodPost, "https", secondSecret, withTackle(held, terminalFlag+newParts+readyLine), http.StatusOK)
+		_, newer := call(http.MethodPost, "https", firstSecret, withTackle(valid, terminalFlag+`,"fishingVisuals":true`), http.StatusOK)
+		if len(newer) != 1 || newer[0].Tackle == nil || len(newer[0].Tackle.Terminal) != 4 ||
+			newer[0].Fishing == nil || len(newer[0].Fishing.Line) != 2 {
+			t.Fatalf("held terminal tackle or ready line was not relayed: %+v", newer)
+		}
+		const branchFlag = `,"lureBranchesDisplay":true`
+		const lure = `"model":"pilkerlures_2692",`
+		const branch = `"branches":[{"slot":"spinnerBlade","position":[0,-0.105,0],"rotation":[0,0,0,1]},` +
+			`{"slot":"spoonPointBlade","position":[0.023,0,0],"rotation":[0,0,0,1]},` +
+			`{"slot":"swivelConnector","position":[0.03,0,0],"rotation":[0,0,0,1]},` +
+			`{"slot":"hookRing1","position":[0,-0.11,0],"rotation":[0,0,0,1]}],`
+		branched := strings.Replace(newParts, lure, lure+branch, 1)
+		call(http.MethodPost, "https", secondSecret, withTackle(held, terminalFlag+branchFlag+
+			strings.Replace(branched, "spinnerBlade", "hookRing99", 1)), http.StatusBadRequest)
+		call(http.MethodPost, "https", secondSecret, withTackle(held, terminalFlag+branchFlag+branched), http.StatusOK)
+		checkBranches := func(flags string, want int) {
+			t.Helper()
+			_, peers := call(http.MethodPost, "https", firstSecret, withTackle(valid, terminalFlag+flags), http.StatusOK)
+			if len(peers) != 1 || peers[0].Tackle == nil || len(peers[0].Tackle.Terminal) != 4 || len(peers[0].Tackle.Terminal[0].Branches) != want {
+				t.Fatalf("lure branch support changed the wrong terminal data: %s", lastSnapshot)
+			}
+		}
+		checkBranches("", 0)
+		checkBranches(branchFlag, 4)
+		call(http.MethodPost, "https", secondSecret, withTackle(held, terminalFlag+branched), http.StatusOK)
+		checkBranches(branchFlag, 0)
+		call(http.MethodPost, "https", secondSecret, withTackle(pose(playerPresenceScene, 10, 0), terminalFlag+newParts+readyLine), http.StatusOK)
+		_, transitioning := call(http.MethodPost, "https", firstSecret, withTackle(valid, terminalFlag+`,"fishingVisuals":true`), http.StatusOK)
+		if len(transitioning) != 1 || transitioning[0].Tackle == nil || len(transitioning[0].Tackle.Terminal) != 4 ||
+			transitioning[0].Tackle.Reel != nil || transitioning[0].Fishing == nil || len(transitioning[0].Fishing.Line) != 2 {
+			t.Fatalf("confirmed held rig lost its ready line and terminal parts during animation transition: %+v", transitioning)
+		}
+		call(http.MethodPost, "https", secondSecret, withTackle(held, terminalFlag+newParts+readyLine), http.StatusOK)
+		if sample := observe(); sample == nil || sample.Reel == nil || sample.Bobber == nil || len(sample.Terminal) != 0 {
+			t.Fatalf("previous launcher's held reel and float were altered: %+v", sample)
+		}
+		wrongModel := strings.Replace(newParts, "feeder_30027", "feeder_30028", 1)
+		call(http.MethodPost, "https", secondSecret, withTackle(held, terminalFlag+wrongModel), http.StatusOK)
+		_, newer = call(http.MethodPost, "https", firstSecret, withTackle(valid, terminalFlag), http.StatusOK)
+		if len(newer) != 1 || newer[0].Tackle == nil || len(newer[0].Tackle.Terminal) != 3 {
+			t.Fatalf("unmounted feeder was accepted or removed mounted parts: %+v", newer)
+		}
 		second.presenceRod.request(proto.BuildRequestEnvelope(110, 17, 8, nil))
 		if sample := observe(); sample != nil {
 			t.Fatalf("already published tackle remained visible after stowing: %+v", sample)
@@ -344,6 +430,33 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 		second.presenceFish.response(presenceFishTestRequest(t, 3, 14, 15, 1, proto.Guid(rodGUID), proto.Guid(presenceTestFish)))
 		if sample := observer(0); sample == nil || sample.Fish != nil {
 			t.Fatalf("ended fish was not removed from an already published pose: %+v", sample)
+		}
+		const leaderFlag = `,"bottomLeaderDisplay":true`
+		const bottomLeader = `,"bottomLeader":[[40,0,5],[40,-1.5,5]]`
+		const leaderLine = `,"fishing":{` + line + bottomLeader + `}`
+		call(http.MethodPost, "https", secondSecret, withFishing(held, leaderLine), http.StatusBadRequest)
+		for _, invalid := range []string{
+			strings.Replace(leaderLine, `[40,-1.5,5]`, `[40,-53,5]`, 1),
+			strings.Replace(leaderLine, `,[40,-1.5,5]`, "", 1),
+		} {
+			call(http.MethodPost, "https", secondSecret, withFishing(held, leaderFlag+invalid), http.StatusBadRequest)
+		}
+		call(http.MethodPost, "https", secondSecret, withFishing(held, leaderFlag+leaderLine), http.StatusOK)
+		if activeFight {
+			t.Fatal("displaying a bottom leader started a fish fight")
+		}
+		if sample := observer(0); sample == nil || len(sample.Line) != 3 || len(sample.BottomLeader) != 0 {
+			t.Fatalf("older fishing observer did not retain just the existing main line: %+v", sample)
+		}
+		_, leaderPeers := call(http.MethodPost, "https", firstSecret, withFishing(valid, leaderFlag), http.StatusOK)
+		if len(leaderPeers) != 1 || leaderPeers[0].Fishing == nil || len(leaderPeers[0].Fishing.BottomLeader) != 2 {
+			t.Fatalf("held bottom leader was lost or required a fish: %+v", leaderPeers)
+		}
+		call(http.MethodPost, "https", secondSecret, withFishing(held,
+			leaderFlag+strings.Replace(leaderLine, `[[40,0,5],[40,-1.5,5]]`, `[[44,0,5],[44,-1.5,5]]`, 1)), http.StatusOK)
+		_, leaderPeers = call(http.MethodPost, "https", firstSecret, withFishing(valid, leaderFlag), http.StatusOK)
+		if len(leaderPeers) != 1 || leaderPeers[0].Fishing == nil || len(leaderPeers[0].Fishing.BottomLeader) != 0 {
+			t.Fatalf("detached held bottom leader reached observer: %+v", leaderPeers)
 		}
 		call(http.MethodPost, "https", secondSecret, withFishing(held, ""), http.StatusOK)
 		if sample := observer(0); sample != nil {
@@ -410,6 +523,162 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 			t.Fatalf("stowed tool remained on the snapshot: %+v", shown)
 		}
 	}
+	{
+		const mix = "32000000000000000000000000000081"
+		const stick = "32000000000000000000000000000082"
+		const foreign = "32000000000000000000000000000083"
+		const loaded = "32000000000000000000000000000084"
+		const empty = "32000000000000000000000000000085"
+		if _, err := db.SQL.ExecContext(t.Context(), `INSERT INTO item_def(numeric_id,item_id,category)
+			VALUES(5517,'feedcompleted',46),(10947,'pva_stick',30)`); err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range []store.Item{
+			{GUID: mix, UID: secondUID, NumericID: 5517, Container: "backpack", Qty: 3},
+			{GUID: stick, UID: secondUID, NumericID: 10947, ItemID: "feedcompleted", Container: "backpack", Qty: 1},
+			{GUID: foreign, UID: firstUID, NumericID: 5517, Container: "backpack", Qty: 1},
+			{GUID: loaded, UID: secondUID, NumericID: 5517, Container: "rig", Qty: 1},
+			{GUID: empty, UID: secondUID, NumericID: 5517, Container: "backpack", Qty: 0},
+		} {
+			if err := db.InsertItem(t.Context(), &item); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const toolFlag = `,"toolDisplay":true`
+		const ballFlag = `,"groundbaitBallDisplay":true`
+		publish := func(flags, guid string, want int) {
+			t.Helper()
+			body := strings.TrimSuffix(pose(playerPresenceScene, 10, 0), "}") + flags +
+				fmt.Sprintf(`,"tool":{"model":"groundbait_ball","hand":"right","guid":%q,"position":[0.07,0,0],"rotation":[0,0,0,1]}}`, guid)
+			call(http.MethodPost, "https", secondSecret, body, want)
+		}
+		observe := func(flags string) *presenceToolPose {
+			t.Helper()
+			_, peers := call(http.MethodPost, "https", firstSecret, strings.TrimSuffix(valid, "}")+flags+"}", http.StatusOK)
+			if len(peers) != 1 || peers[0].UID != secondUID {
+				t.Fatalf("missing groundbait owner: %+v", peers)
+			}
+			return peers[0].Tool
+		}
+		publish(toolFlag, mix, http.StatusBadRequest)
+		publish(ballFlag, mix, http.StatusBadRequest)
+		publish(toolFlag+ballFlag, "", http.StatusBadRequest)
+		publish(toolFlag+ballFlag, mix, http.StatusOK)
+		if visual := observe(toolFlag + ballFlag); visual == nil || visual.Model != presenceGroundbaitBallModel || strings.Contains(lastSnapshot, mix) {
+			t.Fatalf("groundbait ball missing or source GUID exposed: %s", lastSnapshot)
+		}
+		if visual := observe(toolFlag); visual != nil {
+			t.Fatalf("old tool observer received a groundbait ball: %+v", visual)
+		}
+		for _, guid := range []string{stick, foreign, loaded, empty} {
+			publish(toolFlag+ballFlag, guid, http.StatusOK)
+			if visual := observe(toolFlag + ballFlag); visual != nil {
+				t.Fatalf("ineligible stack authorized a groundbait ball: %+v", visual)
+			}
+		}
+		if row, err := db.GetItemByGUID(t.Context(), mix); err != nil || row == nil || row.Qty != 3 {
+			t.Fatalf("visual publication mutated groundbait quantity: %+v %v", row, err)
+		}
+		publish(toolFlag+ballFlag, mix, http.StatusOK)
+		if visual := observe(toolFlag + ballFlag); visual == nil {
+			t.Fatal("groundbait ball was not visible before release")
+		}
+		post(secondSecret, 10, http.StatusOK)
+		if visual := observe(toolFlag + ballFlag); visual != nil {
+			t.Fatalf("released groundbait remained visible: %+v", visual)
+		}
+	}
+	{
+		const net2 = "32000000000000000000000000000071"
+		const net3 = "32000000000000000000000000000072"
+		const gaff = "32000000000000000000000000000073"
+		const rack = "32000000000000000000000000000074"
+		for _, item := range []store.Item{
+			{GUID: net2, UID: secondUID, NumericID: 5279, Container: "backpack", Qty: 1},
+			{GUID: net3, UID: secondUID, ItemID: "ef_land_net_3m", Container: "backpack", Qty: 1},
+			{GUID: gaff, UID: secondUID, NumericID: 12754, ItemID: "ef_land_net_2m", Container: "backpack", Qty: 1},
+			{GUID: rack, UID: secondUID, NumericID: 11664, Container: "backpack", Qty: 1},
+		} {
+			if err := db.InsertItem(t.Context(), &item); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const oldFlag = `,"toolDisplay":true`
+		const newFlag = oldFlag + `,"handGearDisplay":true`
+		withTool := func(model, guid, hand string) string {
+			return fmt.Sprintf(`,"tool":{"model":%q,"hand":%q,"guid":%q,"position":[0.25,0,0],"rotation":[0,0,0,1]}`, model, hand, guid)
+		}
+		publish := func(fields string, want int) {
+			t.Helper()
+			call(http.MethodPost, "https", secondSecret, strings.TrimSuffix(held, "}")+fields+"}", want)
+		}
+		observe := func(flags string) presencePeer {
+			t.Helper()
+			_, peers := call(http.MethodPost, "https", firstSecret, strings.TrimSuffix(valid, "}")+flags+"}", http.StatusOK)
+			if len(peers) != 1 || peers[0].UID != secondUID {
+				t.Fatalf("missing player with hand gear: %+v", peers)
+			}
+			return peers[0]
+		}
+		publish(oldFlag+withTool("ef_land_net_2m", net2, "left"), http.StatusBadRequest)
+		for _, tc := range []struct{ model, guid, hand string }{
+			{"ef_land_net_2m", net2, "left"}, {"ef_land_net_3m", net3, "left"},
+			{"sf_gaff", gaff, "left"}, {"rod_pod_03al", rack, "right"},
+		} {
+			publish(newFlag+withTool(tc.model, tc.guid, tc.hand), http.StatusOK)
+			peer := observe(newFlag)
+			if peer.Tool == nil || peer.Tool.Model != tc.model || peer.Tool.Hand != tc.hand ||
+				peer.Rod == nil || strings.Contains(lastSnapshot, tc.guid) {
+				t.Fatalf("hand gear missing, exposed a GUID or displaced the rod: %s", lastSnapshot)
+			}
+			if peer := observe(oldFlag); peer.Tool != nil || peer.Rod == nil {
+				t.Fatalf("older launcher received new hand gear or lost the rod: %+v", peer)
+			}
+		}
+		for model, guid := range map[string]string{"sf_gaff": gaff, "ef_land_net_3m": net3} {
+			body := newFlag + withTool(model, guid, "left")
+			publish(strings.Replace(body, "[0.25,0,0]", "[0.07,0,-2.0]", 1), http.StatusOK)
+			if peer := observe(newFlag); peer.Tool == nil || peer.Tool.Position[2] != -2 {
+				t.Fatalf("native sliding grip was not relayed: %+v", peer.Tool)
+			}
+			publish(strings.Replace(body, "[0.25,0,0]", "[0,0,-2.5]", 1), http.StatusBadRequest)
+		}
+		publish(strings.Replace(newFlag+withTool("ef_land_net_2m", net2, "left"), "[0.25,0,0]", "[0,0,-2]", 1), http.StatusBadRequest)
+		publish(newFlag+withTool("ef_land_net_2m", gaff, "left"), http.StatusOK)
+		if peer := observe(newFlag); peer.Tool != nil {
+			t.Fatalf("stale model name overrode catalog ownership: %+v", peer.Tool)
+		}
+		const placed = `,"objects":[{"id":17,"kind":"rodPod","model":"rod_pod_03al","position":[5,2,3],"rotation":[0,0,0,1]}]`
+		publish(newFlag+withTool("rod_pod_03al", rack, "right")+placed, http.StatusOK)
+		if peer := observe(newFlag); peer.Tool == nil || len(objects) != 0 {
+			t.Fatalf("a single rack was counted as both held and placed: %s", lastSnapshot)
+		}
+		publish(newFlag+placed, http.StatusOK)
+		if peer := observe(newFlag); peer.Tool != nil || len(objects) != 1 || objects[0].Model != "rod_pod_03al" {
+			t.Fatalf("rack did not transition from the hand to the ground: %s", lastSnapshot)
+		}
+		const heightFlag = `,"rackHeightDisplay":true`
+		adjusted := strings.Replace(placed, "}]", `,"rackHeight":[0.458,0.615]}]`, 1)
+		publish(newFlag+adjusted, http.StatusBadRequest)
+		publish(newFlag+heightFlag+adjusted, http.StatusOK)
+		observe(newFlag + heightFlag)
+		if len(objects) != 1 || len(objects[0].RackHeight) != 2 || objects[0].RackHeight[0] != .458 || objects[0].RackHeight[1] != .615 {
+			t.Fatalf("placed rack did not relay both native heights: %s", lastSnapshot)
+		}
+		observe(newFlag)
+		if len(objects) != 1 || len(objects[0].RackHeight) != 0 {
+			t.Fatalf("older observer did not receive the base rack only: %s", lastSnapshot)
+		}
+		publish(newFlag+heightFlag+strings.Replace(adjusted, `"model":"rod_pod_03al"`, `"model":"rod_pod_03g"`, 1), http.StatusOK)
+		observe(newFlag + heightFlag)
+		if len(objects) != 0 {
+			t.Fatalf("height field let an unowned rack through: %s", lastSnapshot)
+		}
+		publish(newFlag, http.StatusOK)
+		if peer := observe(newFlag); peer.Tool != nil || len(objects) != 0 {
+			t.Fatalf("stowed gear remained visible: %s", lastSnapshot)
+		}
+	}
 	sendHeld(strings.Replace(held, `"model":"old_spinrod"`, `"model":"surv_rod"`, 1), false)
 	sendHeld(held, true)
 	if _, peers := post(firstSecret, 60, http.StatusOK); len(peers) != 1 || peers[0].Rod == nil || peers[0].Rod.Bend != "" || peers[0].Rod.Skeleton != 0 {
@@ -432,8 +701,21 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 		}
 		publisher := pose(playerPresenceScene, 10, 0)
 		observer := placedPose(valid)
+		withSupports := func(body string) string {
+			return strings.TrimSuffix(body, "}") + `,"groundRestDisplay":true}`
+		}
+		const rest = `,"groundRest":{"position":[7.5,0.8,3],"rotation":[0,0,0,1]}}`
+		groundWithSupports := strings.TrimSuffix(ground, "}") + rest
 		legacyGround := strings.Replace(placedPose(publisher, ground), `,"gearDetails":true`, "", 1)
 		call(http.MethodPost, "https", secondSecret, legacyGround, http.StatusBadRequest)
+		call(http.MethodPost, "https", secondSecret, placedPose(publisher, groundWithSupports), http.StatusBadRequest)
+		for _, invalid := range []string{
+			strings.Replace(groundWithSupports, "[7.5,0.8,3]", "[50,0.8,3]", 1),
+			strings.Replace(groundWithSupports, rest, strings.Replace(rest, "[0,0,0,1]", "[0,0,0,0]", 1), 1),
+			`{"id":53,"kind":"rodPod","model":"rod_pod","position":[8,1,3],"rotation":[0,0,0,1]` + rest,
+		} {
+			call(http.MethodPost, "https", secondSecret, withSupports(placedPose(publisher, invalid)), http.StatusBadRequest)
+		}
 		call(http.MethodPost, "https", secondSecret, placedPose(publisher, ground, strings.Replace(mounted, `"id":51`, `"id":52`, 1)), http.StatusOK)
 		call(http.MethodPost, "https", firstSecret, observer, http.StatusOK)
 		if len(objects) != 1 || objects[0].GUID != "" || objects[0].Position[1] != 1 || objects[0].OwnerUID != secondUID {
@@ -443,12 +725,132 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 		if len(objects) != 0 {
 			t.Fatalf("old observer received a placed rod: %+v", objects)
 		}
-		call(http.MethodPost, "https", secondSecret, placedPose(publisher, mounted), http.StatusOK)
+		call(http.MethodPost, "https", secondSecret, withSupports(placedPose(publisher, groundWithSupports)), http.StatusOK)
+		call(http.MethodPost, "https", firstSecret, withSupports(observer), http.StatusOK)
+		if len(objects) != 1 || objects[0].GroundRest == nil || objects[0].GroundRest.Position[0] != 7.5 || objects[0].GUID != "" {
+			t.Fatalf("stock supports did not follow the authorized rod: %+v", objects)
+		}
 		call(http.MethodPost, "https", firstSecret, observer, http.StatusOK)
-		if len(objects) != 1 || objects[0].ID != 51 || objects[0].Position[1] != 1.8 {
+		if len(objects) != 1 || objects[0].GroundRest != nil {
+			t.Fatalf("previous launcher should retain just the rod: %+v", objects)
+		}
+		withAttachments := func(body string) string {
+			return strings.TrimSuffix(withSupports(body), "}") + `,"placedReelDisplay":true,"terminalDisplay":true}`
+		}
+		const attachments = `,"reel":{"model":"spin_5821","position":[0,0.15,0.28],"rotation":[0,0,0,1]},` +
+			`"terminal":[{"kind":"feeder","model":"feeder_30027","position":[56,-4,3],"rotation":[0,0,0,1]}]}`
+		groundRig := strings.TrimSuffix(groundWithSupports, "}") + attachments
+		rackRig := strings.TrimSuffix(mounted, "}") + attachments
+		call(http.MethodPost, "https", secondSecret, withSupports(placedPose(publisher, groundRig)), http.StatusBadRequest)
+		call(http.MethodPost, "https", secondSecret, withAttachments(placedPose(publisher, groundRig)), http.StatusOK)
+		call(http.MethodPost, "https", firstSecret, withAttachments(observer), http.StatusOK)
+		if len(objects) != 1 || objects[0].Reel == nil || objects[0].Reel.Model != "spin_5821" ||
+			len(objects[0].Terminal) != 1 || objects[0].GroundRest == nil || objects[0].GUID != "" {
+			t.Fatalf("expected mounted reel/feeder and ground supports together: %+v", objects)
+		}
+		withLureBranches := func(body string) string {
+			return strings.TrimSuffix(withAttachments(body), "}") + `,"lureBranchesDisplay":true}`
+		}
+		branchedGround := strings.Replace(groundRig, `"kind":"feeder","model":"feeder_30027",`,
+			`"kind":"lure","model":"pilkerlures_2692","branches":[{"slot":"rootRing","position":[0,0,0],"rotation":[0,0,0,1]},`+
+				`{"slot":"spoonPointBlade","position":[0.03,0,0],"rotation":[0,0,0,1]},`+
+				`{"slot":"swivelConnector","position":[0.021,0,0],"rotation":[0,0,0,1]},`+
+				`{"slot":"hookRing1","position":[0,-0.11,0],"rotation":[0,0,0,1]}],`, 1)
+		call(http.MethodPost, "https", secondSecret, withLureBranches(placedPose(publisher, branchedGround)), http.StatusOK)
+		for _, observerMode := range []struct {
+			body string
+			want int
+		}{{withAttachments(observer), 0}, {withLureBranches(observer), 4}} {
+			call(http.MethodPost, "https", firstSecret, observerMode.body, http.StatusOK)
+			if len(objects) != 1 || len(objects[0].Terminal) != 1 || objects[0].Terminal[0].Model != "pilkerlures_2692" ||
+				len(objects[0].Terminal[0].Branches) != observerMode.want {
+				t.Fatalf("placed branch visibility did not retain the base lure: %s", lastSnapshot)
+			}
+		}
+		call(http.MethodPost, "https", firstSecret, observer, http.StatusOK)
+		if len(objects) != 1 || objects[0].Reel != nil || len(objects[0].Terminal) != 0 {
+			t.Fatalf("old observer received placed attachments: %+v", objects)
+		}
+		call(http.MethodPost, "https", secondSecret, withAttachments(placedPose(publisher,
+			strings.Replace(rackRig, "spin_5821", "spin_5820", 1))), http.StatusOK)
+		call(http.MethodPost, "https", firstSecret, withAttachments(observer), http.StatusOK)
+		if len(objects) != 1 || objects[0].Reel != nil || len(objects[0].Terminal) != 1 {
+			t.Fatalf("an unmounted reel was visible, or the mounted feeder disappeared: %+v", objects)
+		}
+		call(http.MethodPost, "https", secondSecret, withAttachments(placedPose(publisher, rackRig)), http.StatusOK)
+		call(http.MethodPost, "https", firstSecret, withAttachments(observer), http.StatusOK)
+		if len(objects) != 1 || objects[0].ID != 51 || objects[0].Position[1] != 1.8 ||
+			objects[0].GroundRest != nil || objects[0].Reel == nil {
 			t.Fatalf("rod moved to rack did not keep its exact mounted pose: %+v", objects)
 		}
-		call(http.MethodPost, "https", firstSecret, placedPose(valid, ground), http.StatusOK)
+		const secondRod = "320000000000000000000000000000d1"
+		if err := db.InsertItem(t.Context(), &store.Item{GUID: secondRod, UID: secondUID, ItemID: "old_spinrod",
+			NumericID: 10019, Container: "backpack", Qty: 1}); err != nil {
+			t.Fatal(err)
+		}
+		withPlacedLines := func(body string) string {
+			return strings.TrimSuffix(withAttachments(body), "}") + `,"placedLineDisplay":true,"fishingVisuals":true}`
+		}
+		const groundLine = `,"fishing":{"line":[[9,2,3],[33,0,3]],"belowFloat":[[33,0,3],[33,-1,3]]}}`
+		const rackLine = `,"fishing":{"line":[[9,2.8,3],[35,-4,3]]}}`
+		groundFishing := strings.TrimSuffix(groundRig, "}") + groundLine
+		rackFishing := strings.TrimSuffix(strings.NewReplacer(rodGUID, secondRod, `"id":51`, `"id":52`).Replace(mounted), "}") + rackLine
+		call(http.MethodPost, "https", secondSecret, withAttachments(placedPose(publisher, groundFishing)), http.StatusBadRequest)
+		for _, invalid := range []string{
+			strings.Replace(groundFishing, "[9,2,3]", "[37,2,3]", 1),
+			strings.Replace(groundFishing, "[33,-1,3]", "[33,-53,3]", 1),
+			strings.Replace(groundFishing, "fishing\":{", "fishing\":{\"fish\":{},", 1),
+		} {
+			call(http.MethodPost, "https", secondSecret, withPlacedLines(placedPose(publisher, invalid)), http.StatusBadRequest)
+		}
+		call(http.MethodPost, "https", secondSecret, withPlacedLines(placedPose(publisher, groundFishing, rackFishing)), http.StatusOK)
+		checkPlacedLines := func(body string, groundEnd float64) {
+			t.Helper()
+			call(http.MethodPost, "https", firstSecret, withPlacedLines(body), http.StatusOK)
+			if len(objects) != 2 || objects[0].ID != 51 || objects[0].Guide != "rings_test" ||
+				objects[0].Fishing == nil || objects[0].Fishing.Line[1][0] != groundEnd ||
+				len(objects[0].Fishing.BelowFloat) != 2 || objects[1].ID != 52 || objects[1].Fishing == nil ||
+				objects[1].Fishing.Line[1][0] != 35 || len(objects[1].Fishing.BelowFloat) != 0 ||
+				strings.Contains(lastSnapshot, rodGUID) || strings.Contains(lastSnapshot, secondRod) {
+				t.Fatalf("placed lines did not follow their respective rods: %s", lastSnapshot)
+			}
+		}
+		checkPlacedLines(observer, 33)
+		call(http.MethodPost, "https", secondSecret, withPlacedLines(placedPose(publisher,
+			strings.Replace(groundFishing, "[33,0,3]", "[34,0,3]", 1), rackFishing)), http.StatusOK)
+		checkPlacedLines(observer, 34)
+		withBottomLeader := func(body string) string {
+			return strings.TrimSuffix(withPlacedLines(body), "}") + `,"bottomLeaderDisplay":true}`
+		}
+		placedLeader := func(object string, start int) string {
+			return strings.TrimSuffix(object, "}}") + fmt.Sprintf(`,"bottomLeader":[[%d,0,3],[%d,-1.5,3]]}}`, start, start)
+		}
+		call(http.MethodPost, "https", secondSecret, withPlacedLines(placedPose(publisher, placedLeader(groundFishing, 33))), http.StatusBadRequest)
+		call(http.MethodPost, "https", secondSecret,
+			withBottomLeader(placedPose(publisher, placedLeader(groundFishing, 33), placedLeader(rackFishing, 35))), http.StatusOK)
+		call(http.MethodPost, "https", firstSecret, withBottomLeader(observer), http.StatusOK)
+		if len(objects) != 2 || objects[0].Fishing == nil || len(objects[0].Fishing.BottomLeader) != 2 ||
+			objects[1].Fishing == nil || len(objects[1].Fishing.BottomLeader) != 0 {
+			t.Fatalf("placed bottom leader did not follow only the rod with mounted bottom tackle: %s", lastSnapshot)
+		}
+		checkPlacedLines(observer, 33)
+		if len(objects[0].Fishing.BottomLeader) != 0 {
+			t.Fatalf("old placed-line observer received bottom leader: %s", lastSnapshot)
+		}
+		call(http.MethodPost, "https", firstSecret, withAttachments(observer), http.StatusOK)
+		if len(objects) != 2 || objects[0].Fishing != nil || objects[1].Fishing != nil {
+			t.Fatalf("older observer received placed lines: %s", lastSnapshot)
+		}
+		call(http.MethodPost, "https", firstSecret, withPlacedLines(placedPose(pose(playerPresenceScene, -65, 0))), http.StatusOK)
+		if len(objects) != 2 || objects[0].Fishing != nil || objects[1].Fishing != nil {
+			t.Fatalf("distant observer should retain the rods only: %s", lastSnapshot)
+		}
+		call(http.MethodPost, "https", secondSecret, withPlacedLines(placedPose(publisher, rackFishing)), http.StatusOK)
+		call(http.MethodPost, "https", firstSecret, withPlacedLines(observer), http.StatusOK)
+		if len(objects) != 1 || objects[0].ID != 52 || objects[0].Fishing == nil {
+			t.Fatalf("picking up one rod also removed the other line: %s", lastSnapshot)
+		}
+		call(http.MethodPost, "https", firstSecret, withSupports(placedPose(valid, groundWithSupports)), http.StatusOK)
 		call(http.MethodPost, "https", secondSecret, placedPose(publisher), http.StatusOK)
 		if len(objects) != 0 {
 			t.Fatalf("another player's rod was accepted: %+v", objects)
@@ -634,11 +1036,49 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 		setLocation(secondUID, playerPresenceNorthSea, "")
 		publishVehicle(playerPresenceNorthSea, "sb_tour25_ticket", "wheel", 11, http.StatusOK)
 		checkVehicle(playerPresenceNorthSea, "sb_tour25_ticket", "wheel", true)
+		const toolFlags = `,"toolDisplay":true,"handGearDisplay":true`
+		const seaHull = `,"objects":[{"id":72,"kind":"vehicle","model":"sb_tour25_ticket","stance":"standing","position":[11,2,3],"rotation":[0,0,0,1]}]`
+		const unknownGUID = "46000000000000000000000000000079"
+		publishRentalTool := func(level, model, guid, objects string, want int) {
+			t.Helper()
+			body := strings.TrimSuffix(pose(level, 10, 0), "}") + toolFlags + `,"vehicleDisplay":true` +
+				fmt.Sprintf(`,"tool":{"model":%q,"guid":%q,"hand":"left","position":[0.07,0,-2.004],"rotation":[0,0,0,1]}`, model, guid) +
+				objects + "}"
+			call(http.MethodPost, "https", secondSecret, body, want, level, "1")
+		}
+		checkRentalTool := func(level string, expected bool) {
+			t.Helper()
+			body := strings.TrimSuffix(pose(level, 0, 0), "}") + toolFlags + `,"vehicleDisplay":true}`
+			_, peers := call(http.MethodPost, "https", firstSecret, body, http.StatusOK, level, "1")
+			if len(peers) != 1 || (peers[0].Tool != nil) != expected || strings.Contains(lastSnapshot, unknownGUID) {
+				t.Fatalf("wrong rental gaff visibility or leaked GUID: %s", lastSnapshot)
+			}
+			if expected && (peers[0].Tool.Model != presenceSeaGaffModel || peers[0].Tool.Position[2] != -2.004) {
+				t.Fatalf("wrong native rental gaff pose: %+v", peers[0].Tool)
+			}
+		}
+		for _, guid := range []string{"", unknownGUID} {
+			publishRentalTool(playerPresenceNorthSea, presenceSeaGaffModel, guid, seaHull, http.StatusOK)
+			checkRentalTool(playerPresenceNorthSea, true)
+		}
+		publishRentalTool(playerPresenceNorthSea, "ef_land_net_3m", unknownGUID, seaHull, http.StatusOK)
+		checkRentalTool(playerPresenceNorthSea, false)
+		publishRentalTool(playerPresenceNorthSea, presenceSeaGaffModel, "", "", http.StatusOK)
+		checkRentalTool(playerPresenceNorthSea, false)
+		publishRentalTool(playerPresenceNorthSea, presenceSeaGaffModel, "", strings.Replace(seaHull, "[11,2,3]", "[50,2,3]", 1), http.StatusOK)
+		checkRentalTool(playerPresenceNorthSea, false)
+		publishRentalTool(playerPresenceNorthSea, presenceSeaGaffModel, "", seaHull, http.StatusOK)
+		checkRentalTool(playerPresenceNorthSea, true)
 		second.presenceBoat.request(proto.BuildRequestEnvelope(74, 3, 10, []byte{0x0f}))
 		checkVehicle(playerPresenceNorthSea, "", "", true)
+		checkRentalTool(playerPresenceNorthSea, false)
+		publishRentalTool(playerPresenceNorthSea, presenceSeaGaffModel, "", seaHull, http.StatusOK)
+		checkRentalTool(playerPresenceNorthSea, false)
 		second.presenceBoat.request(proto.BuildRequestEnvelope(75, 3, 10, []byte{0x0e}))
 		setLocation(firstUID, pond, "")
 		setLocation(secondUID, pond, "")
+		publishRentalTool(pond, presenceSeaGaffModel, "", seaHull, http.StatusOK)
+		checkRentalTool(pond, false)
 		publishVehicle(pond, "us_boat_01", "wheel", 10, http.StatusOK)
 		checkVehicle(pond, "", "", true)
 		if _, err := db.SQL.ExecContext(t.Context(), "UPDATE profile SET name=? WHERE uid=?", "湖畔钓友", secondUID); err != nil {

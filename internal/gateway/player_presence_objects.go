@@ -24,13 +24,24 @@ var presenceRodPodModels = map[string]int64{
 }
 
 type presenceObjectPose struct {
-	ID       uint32    `json:"id"`
-	Kind     string    `json:"kind"`
-	Model    string    `json:"model"`
+	ID         uint32                  `json:"id"`
+	Kind       string                  `json:"kind"`
+	Model      string                  `json:"model"`
+	Position   []float64               `json:"position"`
+	Rotation   []float64               `json:"rotation"`
+	GUID       string                  `json:"guid,omitempty"`
+	Stance     string                  `json:"stance,omitempty"`
+	GroundRest *presenceGroundRestPose `json:"groundRest,omitempty"`
+	RackHeight []float64               `json:"rackHeight,omitempty"`
+	Reel       *presenceTacklePose     `json:"reel,omitempty"`
+	Terminal   []presenceTerminalPart  `json:"terminal,omitempty"`
+	Fishing    *presenceFishingLines   `json:"fishing,omitempty"`
+	Guide      string                  `json:"guide,omitempty"`
+}
+
+type presenceGroundRestPose struct {
 	Position []float64 `json:"position"`
 	Rotation []float64 `json:"rotation"`
-	GUID     string    `json:"guid,omitempty"`
-	Stance   string    `json:"stance,omitempty"`
 }
 
 type presenceObject struct {
@@ -39,7 +50,7 @@ type presenceObject struct {
 }
 
 func (o presenceObjectPose) valid() bool {
-	if o.ID == 0 || len(o.Position) != 3 || len(o.Rotation) != 4 {
+	if o.ID == 0 || o.Guide != "" || !validPresenceObjectTransform(o.Position, o.Rotation) {
 		return false
 	}
 	switch o.Kind {
@@ -66,19 +77,63 @@ func (o presenceObjectPose) valid() bool {
 	if o.Kind != "setRod" && o.GUID != "" {
 		return false
 	}
-	if o.Kind != "vehicle" && o.Stance != "" {
+	if len(o.RackHeight) != 0 {
+		if o.Kind != "rodPod" || len(o.RackHeight) != 2 {
+			return false
+		}
+		// Stock standNear/standFar local Y limits, with 1 mm for sampling.
+		minHeight, maxHeight := .458, .615
+		if o.Model == "rod_pod" {
+			minHeight, maxHeight = .601, .834
+		}
+		for _, height := range o.RackHeight {
+			if !(height >= minHeight && height <= maxHeight) {
+				return false
+			}
+		}
+	}
+	if o.Reel != nil && (o.Kind != "setRod" || !o.Reel.validReel()) {
 		return false
 	}
-	for _, v := range o.Position {
-		if math.Abs(v) > 100_000 {
+	if len(o.Terminal) != 0 {
+		origin := presencePeer{X: o.Position[0], Y: o.Position[1], Z: o.Position[2]}
+		if o.Kind != "setRod" || !validTerminalParts(o.Terminal, origin, playerPresenceMaxPlacedTerminalParts) {
 			return false
 		}
 	}
-	var length float64
-	for _, v := range o.Rotation {
-		length += v * v
+	if o.Fishing != nil && (o.Kind != "setRod" || !o.Fishing.validPlaced(o.Position)) {
+		return false
 	}
-	return length >= 0.96 && length <= 1.04
+	if o.Kind != "vehicle" && o.Stance != "" {
+		return false
+	}
+	if rest := o.GroundRest; rest != nil {
+		if o.Kind != "setRod" || !validPresenceObjectTransform(rest.Position, rest.Rotation) {
+			return false
+		}
+		// The two supports belong to this placed rod and share its visibility.
+		var distance float64
+		for i, v := range rest.Position {
+			delta := v - o.Position[i]
+			distance += delta * delta
+		}
+		if distance > 25 {
+			return false
+		}
+	}
+	return true
+}
+
+func validPresenceObjectTransform(position, rotation []float64) bool {
+	if len(position) != 3 || !validPresenceRotation(rotation) {
+		return false
+	}
+	for _, v := range position {
+		if !(math.Abs(v) <= 100_000) {
+			return false
+		}
+	}
+	return true
 }
 
 func presenceDistanceSquared(ax, az, bx, bz float64) float64 {
@@ -154,6 +209,7 @@ func ownedPresenceObjects(ctx context.Context, db *store.DB, session *clientSess
 	var models []string
 	seenModel := make(map[string]bool)
 	var rods []any
+	hasPlacedReel := false
 	for _, object := range pose.Objects {
 		if object.Kind == "rodPod" && presenceRodPodModels[object.Model] != 0 && !seenModel[object.Model] {
 			models = append(models, object.Model)
@@ -161,12 +217,19 @@ func ownedPresenceObjects(ctx context.Context, db *store.DB, session *clientSess
 		}
 		if object.Kind == "setRod" {
 			rods = append(rods, object.GUID)
+			hasPlacedReel = hasPlacedReel || object.Reel != nil
 		}
 	}
-	ownedRods := make(map[string]string, len(rods))
+	type placedRodModels struct{ rod, reel, guide string }
+	ownedRods := make(map[string]placedRodModels, len(rods))
 	if len(rods) > 0 {
-		args := append([]any{session.userid}, rods...)
-		query := `SELECT guid, lower(item_id) FROM item WHERE uid=? AND qty>0 AND guid IN (?` +
+		args := append([]any{hasPlacedReel, presenceReelSlot, session.userid}, rods...)
+		query := `SELECT rod.guid, lower(rod.item_id), CASE WHEN ? THEN COALESCE((
+				SELECT lower(part.item_id)
+				FROM rig_component rc JOIN item part ON part.guid = rc.guid
+				WHERE rc.rig_guid = rod.guid AND rc.slot = ? AND part.uid = rod.uid AND part.qty > 0
+				ORDER BY rc.ordinal LIMIT 1), '') ELSE '' END, lower(COALESCE(guide.item_id,''))
+			FROM item rod` + presenceRodGuideJoin + `WHERE rod.uid=? AND rod.qty>0 AND rod.guid IN (?` +
 			strings.Repeat(",?", len(rods)-1) + `)`
 		rows, err := db.SQL.QueryContext(ctx, query, args...)
 		if err != nil {
@@ -174,15 +237,27 @@ func ownedPresenceObjects(ctx context.Context, db *store.DB, session *clientSess
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var guid, model string
-			if err := rows.Scan(&guid, &model); err != nil {
+			var guid string
+			var models placedRodModels
+			if err := rows.Scan(&guid, &models.rod, &models.reel, &models.guide); err != nil {
 				return err
 			}
-			ownedRods[guid] = model
+			ownedRods[guid] = models
 		}
 		if err := rows.Err(); err != nil {
 			return err
 		}
+	}
+	var terminalRods []any
+	for _, object := range pose.Objects {
+		if (len(object.Terminal) != 0 || object.Fishing != nil && len(object.Fishing.BottomLeader) != 0) &&
+			ownedRods[object.GUID].rod == object.Model {
+			terminalRods = append(terminalRods, object.GUID)
+		}
+	}
+	terminals, err := readPlacedTerminalModels(ctx, db, session.userid, terminalRods)
+	if err != nil {
+		return err
 	}
 	owned := make(map[string]int)
 	if len(models) > 0 {
@@ -215,6 +290,9 @@ func ownedPresenceObjects(ctx context.Context, db *store.DB, session *clientSess
 			return err
 		}
 	}
+	if pose.Tool != nil && presenceRodPodModels[pose.Tool.Model] != 0 {
+		owned[pose.Tool.Model]--
+	}
 	vehicleAccepted := false
 	filtered := pose.Objects[:0]
 	for _, object := range pose.Objects {
@@ -224,9 +302,21 @@ func ownedPresenceObjects(ctx context.Context, db *store.DB, session *clientSess
 				vehicleAccepted = true
 			}
 		} else if object.Kind == "setRod" {
-			if ownedRods[object.GUID] == object.Model {
+			if models := ownedRods[object.GUID]; models.rod == object.Model {
 				delete(ownedRods, object.GUID)
+				mounted := terminals[object.GUID]
+				object.Terminal = mounted.filter(object.Terminal)
+				if object.Fishing != nil {
+					object.Fishing.bindBottomLeader(mounted, object.Terminal)
+					if object.Fishing.empty() {
+						object.Fishing = nil
+					}
+				}
 				object.GUID = ""
+				object.Guide = models.guide
+				if object.Reel != nil && object.Reel.Model != models.reel {
+					object.Reel = nil
+				}
 				filtered = append(filtered, object)
 			}
 		} else if owned[object.Model] > 0 {

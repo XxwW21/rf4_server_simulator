@@ -11,7 +11,6 @@ function installPlayerPresence(settings) {
   const imageName = bind('image_get_name', 'pointer', ['pointer']);
   const findClass = bind('class_from_name', 'pointer', ['pointer', 'pointer', 'pointer']);
   const findMethod = bind('class_get_method_from_name', 'pointer', ['pointer', 'pointer', 'int']);
-  const invoke = bind('runtime_invoke', 'pointer', ['pointer', 'pointer', 'pointer', 'pointer']);
   const newObject = bind('object_new', 'pointer', ['pointer']);
   const newHandle = bind('gchandle_new', 'uint', ['pointer', 'bool']);
   // Frida's native bool uses an integer at the JavaScript boundary.
@@ -21,13 +20,20 @@ function installPlayerPresence(settings) {
   let unity, local, lastFetch = 0, mainThread, pending, polling = false, disabled = false, rendering = false;
   let animationAllowed = false, nativeAnimationAllowed = false, animationInitialized = false, animationSamplingFailed = false;
   let rodAllowed = false, rodInitialized = false, rodSamplingFailed = false, heldModel;
-  let toolsAllowed = false, toolsInitialized = false, toolSamplingFailed = false;
-  let tackleAllowed = false, tackleInitialized = false;
-  let gearDetails = false, placedRodsInitialized = false, placedRodsFailed = false;
+  let toolsAllowed = false, handGearAllowed = false, landingGripAllowed = false, rentalGaffAllowed = false;
+  let groundbaitBallAllowed = false, lureBranchesAllowed = false, lureBranchSlots;
+  let toolsInitialized = false, toolSamplingFailed = false;
+  let tackleAllowed = false, tackleInitialized = false, terminalAllowed = false, terminalInitialized = false;
+  let gearDetails = false, groundRestAllowed = false, placedReelAllowed = false, placedLineAllowed = false;
+  let rackHeightAllowed = false;
+  let placedRodsInitialized = false, placedRodsFailed = false;
   let vehicleAllowed = false, vehiclesInitialized = false;
   let nameplatesInitialized = false;
+  let mapMarkersAllowed = false, mapMarkersFailed = false, nextMapRequest = 0, markerScene;
+  const emptyMapMarkers = [];
+  let mapMarkers = emptyMapMarkers;
   let objectsAllowed = false, objectsInitialized = false, objectSamplingFailed = false, objectRenderingFailed = false;
-  let fishingAllowed = false, fishingInitialized = false, fishingSamplingFailed = false, activeFight = false;
+  let fishingAllowed = false, bottomLeaderAllowed = false, fishingInitialized = false, fishingSamplingFailed = false, activeFight = false;
   let aboard = false;
   let nextSampleAt = 0, nextRenderAt = 0, lastSent, retryAt = 0, neighbors = false, remoteScene, sceneGeneration = 0;
   let nextTimingLog = 0;
@@ -35,6 +41,7 @@ function installPlayerPresence(settings) {
   const tackleParts = [
     ['reels', 'reel', '渔轮', initializePresenceReels],
     ['bobbers', 'bobber', '浮子', initializePresenceBobbers],
+    ['terminal', 'terminal', '钓组末端', initializePresenceTerminalTackle],
   ];
   const position = Memory.alloc(12);
   const rotation = Memory.alloc(16);
@@ -98,8 +105,8 @@ function installPlayerPresence(settings) {
     const enableCollision = engine('Collider::set_enabled', 'void', ['pointer', 'bool']);
     // TeamMate.Update in the pinned build uses this native Animator speed setter.
     const setMoveSpeed = new NativeFunction(game.base.add(0xb79d70), 'void', ['pointer', 'float', 'pointer']);
-    const createInfo = methodInfo(teammate, 'dcekhfpjehi', 0);
-    const exception = Memory.alloc(Process.pointerSize);
+    const gameObjectType = typeObject(classType(klass(core, 'UnityEngine', 'GameObject')));
+    const createTeammate = initializePresenceTeammateFactory(bind, teammate, methodInfo, engine, gameObjectType, retain);
     const objectScene = engine('GameObject::get_scene_Injected', 'void', ['pointer', 'pointer']);
     const activeScene = engine('SceneManagement.SceneManager::GetActiveScene_Injected', 'void', ['pointer']);
     const sceneCount = engine('SceneManagement.SceneManager::get_sceneCount', 'int', []);
@@ -145,12 +152,7 @@ function installPlayerPresence(settings) {
         }
         return waterway;
       },
-      create() {
-        exception.writePointer(ptr(0));
-        const actor = invoke(createInfo, ptr(0), ptr(0), exception);
-        if (!exception.readPointer().isNull()) throw Error('原生队友组件创建失败');
-        return actor;
-      },
+      create: createTeammate,
       show(actor) {
         // TeamMate creates the stock meshes with rendering disabled. Keep
         // inactive outfit variants hidden while enabling the selected outfit.
@@ -201,16 +203,23 @@ function installPlayerPresence(settings) {
         if (!api.visuals) api.visuals = initializePresenceVisuals(bind, klass, core, api, settings.gameData);
         return api.visuals;
       };
-      api.initializeRods = () => initializePresenceRods(klass, assembly, core, api, visuals());
+      api.initializeRods = () => initializePresenceRods(bind, klass, assembly, core, api, visuals());
       api.initializeTools = () => initializePresenceTools(bind, klass, assembly, api, visuals());
       api.initializeTacklePart = initializePart => initializePart(bind, klass, assembly, core, api, visuals());
       api.initializeObjects = () => initializePresenceObjects(bind, klass, assembly, api, visuals());
       api.initializeVehicles = initializer => initializer(bind, klass, assembly, core, api, visuals());
       api.initializePlacedRods = () => initializePresencePlacedRods(bind, klass, assembly, api, visuals());
+      api.initializeGroundStakes = () => initializePresenceGroundStakes(klass, core, api, visuals());
       if (!animationImage.isNull()) {
         api.initializeFishing = () => initializePresenceFishing(bind, klass, assembly, core, animationImage, api, visuals());
       }
-      api.initializeNameplates = () => initializePresenceNameplates(bind, klass, assembly, core, api, visuals());
+      let getNicknameFont;
+      const nicknameFont = () => {
+        getNicknameFont ??= initializePresenceNicknameFont(bind, klass, api, visuals());
+        return getNicknameFont();
+      };
+      api.initializeNameplates = () => initializePresenceNameplates(bind, klass, assembly, core, api, visuals(), nicknameFont);
+      api.initializeMapMarkers = () => initializePresenceMapMarkers(bind, klass, assembly, core, api, visuals(), nicknameFont);
     }
     unity = api;
   }
@@ -220,6 +229,7 @@ function installPlayerPresence(settings) {
     if (unity.fishing) unity.fishing.dispose(actor);
     if (unity.reels) unity.reels.dispose(actor);
     if (unity.bobbers) unity.bobbers.dispose(actor);
+    if (unity.terminal) unity.terminal.dispose(actor);
     if (unity.rods) unity.rods.dispose(actor);
     if (unity.tools) unity.tools.dispose(actor);
     if (unity.alive(actor.object)) unity.destroy(unity.gameObject(actor.object));
@@ -251,7 +261,7 @@ function installPlayerPresence(settings) {
       if (!actor) {
         if (createdActor) continue;
         createdActor = true;
-        const object = unity.create();
+        const object = unity.create(local?.level);
         if (object.isNull()) continue;
         actor = { object, handle: retain(object), at: now };
         actors.set(peer.uid, actor);
@@ -299,7 +309,7 @@ function installPlayerPresence(settings) {
       }
       if (unity.tools && !actor.toolFailed) {
         try {
-          unity.tools.apply(actor, peer.tool, now);
+          unity.tools.apply(actor, peer.tool);
         } catch (error) {
           actor.toolFailed = true;
           unity.tools.dispose(actor);
@@ -351,7 +361,8 @@ function installPlayerPresence(settings) {
         actor.speed = undefined;
         continue;
       }
-      const speed = !actor.aboard && now - actor.at < 250 ? actor.motion.speed : 0;
+      const walking = !actor.aboard || presenceBoatWalkableDeck(actor.boat, actor.boatStance);
+      const speed = walking && now - actor.at < 250 ? actor.motion.speed : 0;
       if (actor.speed !== speed && unity.alive(actor.object)) {
         unity.moveSpeed(actor.object, speed);
         actor.speed = speed;
@@ -365,10 +376,18 @@ function installPlayerPresence(settings) {
     retryAt = lastFetch = 0;
     remoteScene = heldModel = undefined;
     aboard = neighbors = activeFight = false;
-    animationAllowed = nativeAnimationAllowed = rodAllowed = toolsAllowed = objectsAllowed = fishingAllowed = false;
-    tackleAllowed = false;
-    gearDetails = false;
+    animationAllowed = nativeAnimationAllowed = rodAllowed = toolsAllowed = handGearAllowed = objectsAllowed = fishingAllowed = false;
+    bottomLeaderAllowed = false;
+    landingGripAllowed = rentalGaffAllowed = groundbaitBallAllowed = lureBranchesAllowed = false;
+    lureBranchSlots = undefined;
+    tackleAllowed = terminalAllowed = false;
+    gearDetails = groundRestAllowed = placedReelAllowed = placedLineAllowed = rackHeightAllowed = false;
     vehicleAllowed = false;
+    mapMarkersAllowed = false;
+    mapMarkers = emptyMapMarkers;
+    markerScene = undefined;
+    nextMapRequest = 0;
+    unity.mapMarkers?.clear();
     unity.marineBoats?.clearSources();
     unity.landVehicles?.clear?.();
     if (unity.fishing) unity.fishing.clearSource();
@@ -376,6 +395,7 @@ function installPlayerPresence(settings) {
     if (unity.tools) unity.tools.clearSource();
     unity.reels?.clearSource?.();
     unity.bobbers?.clearSource?.();
+    unity.terminal?.clearSource?.();
     unity.placedRods?.clear();
     if (unity.objects) {
       unity.objects.receive([], now);
@@ -432,15 +452,18 @@ function installPlayerPresence(settings) {
             console.error('同图手持工具同步不可用: ' + error.message);
           }
         }
-        if (tackleAllowed && !tackleInitialized && unity.initializeTacklePart) {
-          tackleInitialized = true;
+        if (((tackleAllowed || placedReelAllowed) && !tackleInitialized || terminalAllowed && !terminalInitialized) &&
+            unity.initializeTacklePart) {
           for (const [module, , label, initializePart] of tackleParts) {
+            if (module === 'terminal' ? !terminalAllowed || terminalInitialized : tackleInitialized) continue;
             try {
               unity[module] = unity.initializeTacklePart(initializePart);
             } catch (error) {
               console.error('同图' + label + '同步不可用: ' + error.message);
             }
           }
+          tackleInitialized ||= tackleAllowed || placedReelAllowed;
+          terminalInitialized ||= terminalAllowed;
         }
         if (objectsAllowed && !objectsInitialized) {
           objectsInitialized = true;
@@ -506,7 +529,7 @@ function installPlayerPresence(settings) {
         let objects;
         if (objectsAllowed && unity.objects && !objectSamplingFailed) {
           try {
-            const sample = unity.objects.sample(aboard, this.fisher, now, vehicleAllowed);
+            const sample = unity.objects.sample(aboard, this.fisher, now, vehicleAllowed, rackHeightAllowed);
             objects = sample.objects;
             if (sample.boatAnchor) [x, y, z] = sample.boatAnchor;
           } catch (error) {
@@ -517,27 +540,22 @@ function installPlayerPresence(settings) {
         }
         if (gearDetails && objects && unity.placedRods && !placedRodsFailed) {
           try {
-            objects.push(...unity.placedRods.sample(this.fisher));
+            objects.push(...unity.placedRods.sample(this.fisher, {
+              groundRest: groundRestAllowed, reel: placedReelAllowed, terminal: terminalAllowed, fishing: placedLineAllowed,
+              bottomLeader: bottomLeaderAllowed, lureBranches: lureBranchesAllowed, lureBranchSlots,
+            }));
           } catch (error) {
             placedRodsFailed = true;
             unity.placedRods.clear();
             console.error('同图摆放钓竿采集失败: ' + error.message);
           }
         }
-        let fishing;
-        if (fishingAllowed && neighbors && unity.fishing && !fishingSamplingFailed && (animation?.parameters?.flags & 1)) {
-          try {
-            fishing = unity.fishing.sample(this.fisher, { x, y, z }, now, activeFight, gearDetails);
-          } catch (error) {
-            fishingSamplingFailed = true;
-            unity.fishing.clearSource();
-            console.error('同图搏鱼采集失败: ' + error.message);
-          }
-        }
         let tool;
         if (toolsAllowed && unity.tools && !toolSamplingFailed) {
           try {
-            tool = unity.tools.sample(this.fisher);
+            const rentalGaff = rentalGaffAllowed && aboard && level === presenceNorthSea &&
+              objects?.some(object => object.kind === 'vehicle' && object.model === 'sb_tour25_ticket');
+            tool = unity.tools.sample(this.fisher, handGearAllowed, landingGripAllowed, rentalGaff, groundbaitBallAllowed);
           } catch (error) {
             toolSamplingFailed = true;
             console.error('同图手持工具采集失败: ' + error.message);
@@ -547,14 +565,19 @@ function installPlayerPresence(settings) {
         if (tackleAllowed) {
           for (const [module, part, label] of tackleParts) {
             const visual = unity[module];
-            if (!visual || visual.samplingFailed) continue;
+            if (!visual || visual.samplingFailed || part === 'terminal' && !terminalAllowed) continue;
             try {
-              if (!neighbors || !(animation?.parameters?.flags & 1)) {
+              if (!neighbors || (part !== 'terminal' && !(animation?.parameters?.flags & 1))) {
                 visual.clearSource?.();
                 continue;
               }
-              const sample = part === 'reel' ? visual.sample(this.fisher, rod, heldModel, now) : visual.sample(this.fisher, gearDetails);
-              if (sample && (part !== 'bobber' ||
+              const sample = part === 'reel' ? visual.sample(this.fisher, rod, heldModel, now) :
+                visual.sample(this.fisher, gearDetails, lureBranchesAllowed, lureBranchSlots);
+              if (part === 'terminal') {
+                const parts = sample?.filter(piece => Math.hypot(piece.position[0] - x,
+                  piece.position[1] - y, piece.position[2] - z) <= 500);
+                if (parts?.length) tackle.terminal = parts.slice(0, 8);
+              } else if (sample && (part !== 'bobber' ||
                   Math.hypot(sample.position[0] - x, sample.position[1] - y, sample.position[2] - z) <= 500)) tackle[part] = sample;
             } catch (error) {
               visual.samplingFailed = true;
@@ -563,10 +586,22 @@ function installPlayerPresence(settings) {
             }
           }
         }
+        let fishing;
+        if (fishingAllowed && neighbors && unity.fishing && !fishingSamplingFailed &&
+            ((animation?.parameters?.flags & 1) || tackle.terminal)) {
+          try {
+            const endParts = tackle.bobber ? [...(tackle.terminal ?? []), tackle.bobber] : tackle.terminal;
+            fishing = unity.fishing.sample(this.fisher, { x, y, z }, now, activeFight, gearDetails, endParts, bottomLeaderAllowed);
+          } catch (error) {
+            fishingSamplingFailed = true;
+            unity.fishing.clearSource();
+            console.error('同图鱼线采集失败: ' + error.message);
+          }
+        }
         const pose = {
           scene: level === 'level_001_lake' ? 'loc1_01' : level, x, y, z, yaw,
           animation, nativeAnimation, rod, tool, objects, fishing,
-          tackle: tackle.reel || tackle.bobber ? tackle : undefined,
+          tackle: tackle.reel || tackle.bobber || tackle.terminal ? tackle : undefined,
         };
         local = { fisher: this.fisher, level, sceneHandle: scene.handle, at: now,
           pose: level === presenceNorthSea ? presenceMapPose(pose, unity.canonicalPosition) : pose };
@@ -598,6 +633,7 @@ function installPlayerPresence(settings) {
           if (actors.size) draw([], now);
           if (unity.objects) unity.objects.receive([], now);
           pending = null;
+          mapMarkers = emptyMapMarkers;
         } else if (pending) {
           const snapshot = pending;
           pending = null;
@@ -617,6 +653,16 @@ function installPlayerPresence(settings) {
             }
           }
         }
+        if (local && !mapMarkersFailed && unity.initializeMapMarkers && (mapMarkers.length || unity.mapMarkers)) {
+          try {
+            unity.mapMarkers ??= unity.initializeMapMarkers();
+            unity.mapMarkers.frame(mapMarkers, { ...local, now });
+          } catch (error) {
+            mapMarkersFailed = true;
+            unity.mapMarkers?.clear();
+            console.error('同图地图标记显示失败: ' + error.message);
+          }
+        }
         if (unity.objects && !objectRenderingFailed) {
           try {
             unity.objects.frame(now);
@@ -627,15 +673,28 @@ function installPlayerPresence(settings) {
           }
         }
         if (actors.size) displayMotion(now);
-        if (unity.bobbers) {
+        if (unity.tools) {
           for (const actor of actors.values()) {
-            if (actor.bobbersFailed) continue;
+            if (!actor.toolSample || actor.toolFailed) continue;
             try {
-              unity.bobbers.frame(actor, now);
+              unity.tools.frame(actor, now);
             } catch (error) {
-              actor.bobbersFailed = true;
-              unity.bobbers.dispose(actor);
-              console.error('同图浮子更新失败: ' + error.message);
+              actor.toolFailed = true;
+              unity.tools.dispose(actor);
+              console.error('同图手持工具更新失败: ' + error.message);
+            }
+          }
+        }
+        for (const [module, , label] of tackleParts) {
+          if (!unity[module]?.frame) continue;
+          for (const actor of actors.values()) {
+            if (actor[module + 'Failed']) continue;
+            try {
+              unity[module].frame(actor, now);
+            } catch (error) {
+              actor[module + 'Failed'] = true;
+              unity[module].dispose(actor);
+              console.error('同图' + label + '更新失败: ' + error.message);
             }
           }
         }
@@ -671,15 +730,65 @@ function installPlayerPresence(settings) {
     if (!neighbors && lastSent && now - lastSent.at < 500) {
       const previous = lastSent.pose;
       const turn = Math.abs((pose.yaw - previous.yaw + 540) % 360 - 180);
-      if (Math.hypot(pose.x - previous.x, pose.y - previous.y, pose.z - previous.z) < 0.15 && turn < 2) return;
+      const sameTool = pose.tool?.model === previous.tool?.model && pose.tool?.hand === previous.tool?.hand;
+      if (sameTool && Math.hypot(pose.x - previous.x, pose.y - previous.y, pose.z - previous.z) < 0.15 && turn < 2) return;
     }
     lastSent = { at: now, pose };
+    const tool = toolsAllowed && unity.tools?.accepts(pose.tool, handGearAllowed, landingGripAllowed, rentalGaffAllowed, groundbaitBallAllowed)
+      ? pose.tool : undefined;
+    const negotiatedFishing = sample => {
+      if (!sample?.bottomLeader || bottomLeaderAllowed) return sample;
+      const { line, belowFloat, fish } = sample;
+      if (line || belowFloat || fish) return { line, belowFloat, fish };
+    };
+    const negotiatedTerminal = parts => {
+      if (!terminalAllowed) return;
+      const supported = branch => lureBranchesAllowed &&
+        (presenceLegacyLureBranchSlots.has(branch.slot) || lureBranchSlots?.has(branch.slot));
+      if (!parts?.some(part => part.branches?.some(branch => !supported(branch)))) return parts;
+      return parts.map(part => {
+        const branches = part.branches?.filter(supported);
+        return { ...part, branches: branches?.length ? branches : undefined };
+      });
+    };
+    const objects = pose.objects?.map(object => {
+      const terminal = negotiatedTerminal(object.terminal);
+      if ((!groundRestAllowed && object.groundRest) || (!placedReelAllowed && object.reel) ||
+          terminal !== object.terminal || (!placedLineAllowed && object.fishing) ||
+          (!bottomLeaderAllowed && object.fishing?.bottomLeader) || (!rackHeightAllowed && object.rackHeight)) {
+        return { ...object, groundRest: groundRestAllowed ? object.groundRest : undefined,
+          reel: placedReelAllowed ? object.reel : undefined, terminal,
+          fishing: placedLineAllowed ? negotiatedFishing(object.fishing) : undefined,
+          rackHeight: rackHeightAllowed ? object.rackHeight : undefined };
+      }
+      return object;
+    });
+    let tackle = tackleAllowed ? pose.tackle : undefined;
+    if (tackle?.terminal) {
+      const terminal = negotiatedTerminal(tackle.terminal);
+      if (terminal !== tackle.terminal) {
+        tackle = tackle.reel || tackle.bobber || terminal ? { ...tackle, terminal } : undefined;
+      }
+    }
+    const requestMapMarkers = mapMarkersAllowed && !mapMarkersFailed && unity.initializeMapMarkers && now >= nextMapRequest;
+    if (requestMapMarkers) nextMapRequest = now + presenceMapMarkerInterval;
     const presence = { ...pose, nativeAnimation: nativeAnimationAllowed ? pose.nativeAnimation : undefined,
-      toolDisplay: toolsAllowed && unity.tools ? true : undefined, tool: toolsAllowed ? pose.tool : undefined,
+      mapMarkers: requestMapMarkers ? true : undefined,
+      toolDisplay: toolsAllowed && unity.tools ? true : undefined, tool,
+      handGearDisplay: handGearAllowed && unity.tools ? true : undefined,
+      groundbaitBallDisplay: groundbaitBallAllowed && unity.tools ? true : undefined,
       gearDetails: gearDetails ? true : undefined,
+      groundRestDisplay: groundRestAllowed && unity.objects ? true : undefined, objects,
+      rackHeightDisplay: rackHeightAllowed && unity.objects ? true : undefined,
+      placedReelDisplay: placedReelAllowed && unity.reels ? true : undefined,
+      placedLineDisplay: placedLineAllowed && unity.fishing ? true : undefined,
+      bottomLeaderDisplay: bottomLeaderAllowed && unity.fishing ? true : undefined,
+      terminalDisplay: terminalAllowed && unity.terminal ? true : undefined,
+      lureBranchesDisplay: lureBranchesAllowed && unity.terminal ? true : undefined,
       vehicleDisplay: vehicleAllowed && (unity.marineBoats || unity.landVehicles) ? true : undefined,
-      tackleDisplay: tackleAllowed && (unity.reels || unity.bobbers) ? true : undefined, tackle: tackleAllowed ? pose.tackle : undefined,
-      fishingVisuals: fishingAllowed && unity.fishing ? true : undefined, fishing: fishingAllowed ? pose.fishing : undefined };
+      tackleDisplay: tackleAllowed && (unity.reels || unity.bobbers || unity.terminal) ? true : undefined, tackle,
+      fishingVisuals: fishingAllowed && unity.fishing ? true : undefined,
+      fishing: fishingAllowed ? negotiatedFishing(pose.fishing) : undefined };
     const request = JSON.stringify({ key: settings.key, presenceLevel: level, presenceWorld: level === presenceNorthSea, presence }) + '\n';
     polling = true;
     let conn;
@@ -704,11 +813,24 @@ function installPlayerPresence(settings) {
           nativeAnimationAllowed = snapshot.nativeAnimation === true;
           if (snapshot.rodDisplay === true) rodAllowed = true;
           toolsAllowed = snapshot.toolDisplay === true;
+          handGearAllowed = toolsAllowed && snapshot.handGearDisplay === true;
+          groundbaitBallAllowed = toolsAllowed && snapshot.groundbaitBallDisplay === true;
+          landingGripAllowed = handGearAllowed && snapshot.landingGrip === true;
+          rentalGaffAllowed = handGearAllowed && snapshot.rentalGaff === true;
           tackleAllowed = snapshot.tackleDisplay === true;
           gearDetails = snapshot.gearDetails === true;
+          groundRestAllowed = gearDetails && snapshot.groundRestDisplay === true;
+          placedReelAllowed = gearDetails && snapshot.placedReelDisplay === true;
+          terminalAllowed = tackleAllowed && snapshot.terminalDisplay === true;
+          lureBranchesAllowed = terminalAllowed && snapshot.lureBranchesDisplay === true;
+          lureBranchSlots = lureBranchesAllowed && Array.isArray(snapshot.lureBranchSlots) ?
+            new Set(snapshot.lureBranchSlots) : undefined;
           vehicleAllowed = snapshot.vehicleDisplay === true;
           if (snapshot.sceneObjects === true) objectsAllowed = true;
+          rackHeightAllowed = snapshot.sceneObjects === true && snapshot.rackHeightDisplay === true;
           fishingAllowed = snapshot.fishingVisuals === true;
+          bottomLeaderAllowed = fishingAllowed && snapshot.bottomLeaderDisplay === true;
+          placedLineAllowed = gearDetails && fishingAllowed && snapshot.placedLineDisplay === true;
           activeFight = snapshot.activeFight === true;
           aboard = snapshot.aboard === true;
           heldModel = typeof snapshot.heldRod === 'string' ? snapshot.heldRod : undefined;
@@ -717,6 +839,14 @@ function installPlayerPresence(settings) {
             objects: Array.isArray(snapshot.objects) ? snapshot.objects.slice(0, 24) : [],
             scene: snapshot.scene,
           };
+          mapMarkersAllowed = snapshot.mapMarkers === true;
+          if (pending.scene !== markerScene) {
+            markerScene = pending.scene;
+            mapMarkers = emptyMapMarkers;
+            nextMapRequest = 0;
+          }
+          if (!mapMarkersAllowed) mapMarkers = pending.peers;
+          else if (Array.isArray(snapshot.markers)) mapMarkers = snapshot.markers;
           neighbors = pending.peers.length > 0 || pending.objects.length > 0;
           if (snapshot.unavailable) retryAt = Date.now() + 1000;
           lastFetch = Date.now();
@@ -733,4 +863,32 @@ function installPlayerPresence(settings) {
   }
 
   setInterval(poll, 125);
+}
+
+function initializePresenceTeammateFactory(bind, teammate, methodInfo, engine, gameObjectType, retain) {
+  const createDefault = methodInfo(teammate, 'dcekhfpjehi', 0);
+  const createFromPrefab = methodInfo(teammate, 'dcekhfpjehi', 1);
+  const load = engine('ResourcesAPIInternal::Load', 'pointer', ['pointer', 'pointer']);
+  const newString = bind('string_new', 'pointer', ['pointer']);
+  const invoke = bind('runtime_invoke', 'pointer', ['pointer', 'pointer', 'pointer', 'pointer']);
+  const exception = Memory.alloc(Process.pointerSize);
+  const args = Memory.alloc(Process.pointerSize);
+  const seaPrefabPath = Memory.allocUtf8String('characters/pers_m_1_sea');
+  const nil = ptr(0);
+  let seaPrefab;
+
+  return level => {
+    if (level === presenceNorthSea && !seaPrefab) {
+      seaPrefab = load(newString(seaPrefabPath), gameObjectType);
+      if (seaPrefab.isNull()) throw Error('缺少挪威海原版角色模型');
+      // Keep the stock prefab across scene unloads. Only its TeamMate clones are rendered.
+      retain(seaPrefab);
+      args.writePointer(seaPrefab);
+    }
+    const sea = level === presenceNorthSea;
+    exception.writePointer(nil);
+    const actor = invoke(sea ? createFromPrefab : createDefault, nil, sea ? args : nil, exception);
+    if (!exception.readPointer().isNull()) throw Error('原生队友组件创建失败');
+    return actor;
+  };
 }

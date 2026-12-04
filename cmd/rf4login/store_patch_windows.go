@@ -93,10 +93,12 @@ func prepareStorePatch(gamePath string) (*storePatch, error) {
 		"player_presence_patch.js", "player_presence_motion.js", "player_presence_animation.js",
 		"player_presence_visuals.js", "player_presence_rods.js", "player_presence_objects.js",
 		"player_presence_nameplates.js",
+		"player_presence_map_markers.js", "player_presence_minimap.js", "player_presence_paper_map.js",
 		"player_presence_marine_boats.js", "player_presence_land_vehicles.js",
-		"player_presence_placed_rods.js",
+		"player_presence_placed_rods.js", "player_presence_ground_stakes.js",
 		"player_presence_fishing.js", "player_presence_fishing_source.js",
-		"player_presence_tools.js", "player_presence_reels.js", "player_presence_bobbers.js",
+		"player_presence_tools.js", "player_presence_held_rack.js", "player_presence_landing_tools.js",
+		"player_presence_reels.js", "player_presence_bobbers.js", "player_presence_terminal.js",
 	} {
 		source, err := storePatchAssets.ReadFile(name)
 		if err != nil {
@@ -106,8 +108,10 @@ func prepareStorePatch(gamePath string) (*storePatch, error) {
 	}
 	for _, entry := range []struct{ name, variable string }{
 		{"player_presence_rod_assets.json", "presenceRodAssets"},
+		{"player_presence_rod_guide_assets.json", "presenceRodGuideAssets"},
 		{"player_presence_fish_assets.json", "presenceFishAssets"},
 		{"player_presence_reel_assets.json", "presenceReelAssets"},
+		{"player_presence_terminal_assets.json", "presenceTerminalAssets"},
 		{"player_presence_marine_boat_assets.json", "presenceMarineBoatAssets"},
 	} {
 		catalog, err := storePatchAssets.ReadFile(entry.name)
@@ -265,7 +269,7 @@ func (b *storeBridge) handle(ctx context.Context, conn net.Conn) {
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	reader := bufio.NewReaderSize(conn, 8192)
+	reader := bufio.NewReaderSize(conn, 16*1024)
 	line, err := reader.ReadSlice('\n')
 	if err != nil {
 		return

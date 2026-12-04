@@ -1,4 +1,4 @@
-/* global Interceptor, NativeCallback, NativeFunction, Memory, Process, ptr */
+/* global Interceptor, NativeCallback, NativeFunction, Memory, Process, ptr, presenceBoatWalkableDeck */
 
 const presenceIdleState = 376969373;
 // Full-path state IDs and parameter IDs in the pinned stock pers_m1 controller.
@@ -57,7 +57,7 @@ function isPresenceNativeAnimation(sample) {
     [sample.boatPose, sample.boxingAction].every(value => Number.isInteger(value) && value >= -128 && value <= 127);
 }
 
-function presenceBoatLegs(layer, stance) {
+function presenceBoatLegs(layer, stance, walkableDeck) {
   const idle = { state: presenceLegsIdle, phase: 0 };
   const tiller = { state: presenceTillerLegs, phase: 0 };
   const desired = layer?.next || layer;
@@ -65,6 +65,7 @@ function presenceBoatLegs(layer, stance) {
   if (stance === 'wheel') return desired?.state === presenceWheelLegs ? layer : { state: presenceWheelLegs, phase: 0 };
   if (stance === 'seated') return desired?.state === presenceTillerLegs ? layer : tiller;
   if (stance === 'standing' && (desired?.state === presenceTillerLegs || desired?.state === presenceWheelLegs)) return idle;
+  if (walkableDeck) return layer || idle;
   if (!layer) return stance === 'standing' ? idle : tiller;
   if (presenceGroundGaits.has(layer.state)) {
     return layer.next && !presenceGroundGaits.has(layer.next.state) ? layer.next : idle;
@@ -82,7 +83,7 @@ function presenceBoatUpper(sample, native, aboard, stance) {
   if (stance === 'seated' || !native && !stance) {
     return desired?.state === presenceTillerUpper ? upper : { state: presenceTillerUpper, phase: 0 };
   }
-  if (stance === 'standing' && desired?.state === presenceTillerUpper) return null;
+  if (stance === 'standing' && (desired?.state === presenceTillerUpper || desired?.state === presenceWheelUpper)) return null;
   return upper;
 }
 
@@ -232,13 +233,18 @@ function initializePresenceAnimation(bind, klass, assembly, animationImage, unit
       boxingAction: boundedInt(getInt(binding.object, presenceBoxingParam | 0)) };
   }
 
-  function applyControls(binding, native, aboard, stance, now) {
+  function applyControls(binding, native, aboard, stance, walkableDeck, walkSpeed, now) {
     if (!native && !aboard && !binding.controls) return;
     const floats = native?.floats || presenceDefaultFloats;
     const weights = native?.weights || presenceDefaultWeights;
     const flags = (native?.flags || 0) | (aboard ? 1 : 0);
+    // The replica's pers_m1 controller uses 1 for wheel. A local cabin place may use 4.
     const boatPose = stance === 'driving' ? 2 : stance === 'wheel' ? 1 : stance === 'seated' ? 3 : stance === 'standing' ? 0 : native?.boatPose ?? (aboard ? 3 : 0);
     const boxingAction = native?.boxingAction ?? -1;
+    // A fixed seat stays still through hull movement. A deck rider can walk
+    // relative to the hull. The outer renderer handles movement without native data.
+    let moveSpeed = aboard ? 0 : floats[0];
+    if (walkableDeck) moveSpeed = native ? (floats[0] > .02 ? floats[0] : walkSpeed) : undefined;
     const previous = binding.controls;
     const dt = Math.min(.3, Math.max(.032, (now - (previous?.at ?? now)) / 1000));
 
@@ -251,16 +257,16 @@ function initializePresenceAnimation(bind, klass, assembly, animationImage, unit
       if (!previous || previous.weights[i] !== weight) setWeight(binding.object, i + 1, weight);
     }
     for (const [i, hash] of presenceAnimatorFloats.entries()) {
-      // The boat translates independently of the character's own walk input.
-      const value = i === 0 && aboard ? 0 : floats[i];
-      const previousValue = i === 0 && previous?.aboard ? 0 : previous?.floats[i];
+      const value = i === 0 ? moveSpeed : floats[i];
+      if (value === undefined) continue;
+      const previousValue = i === 0 ? previous?.moveSpeed : previous?.floats[i];
       if (native && previous && presenceDampedFloats.has(i) && !(i === 0 && value === 0)) {
         if (Math.abs(getFloat(binding.object, hash | 0) - value) > .02) dampFloat(binding.object, hash | 0, value, .085, dt);
       } else if (previousValue !== value) {
         setFloat(binding.object, hash | 0, value);
       }
     }
-    binding.controls = native || aboard ? { floats, weights, flags, boatPose, boxingAction, aboard, at: now } : null;
+    binding.controls = native || aboard ? { floats, weights, flags, boatPose, boxingAction, moveSpeed, at: now } : null;
   }
 
   function driveLayer(binding, slot, sample, now) {
@@ -337,14 +343,20 @@ function initializePresenceAnimation(bind, klass, assembly, animationImage, unit
       const native = sample && binding.full && isPresenceNativeAnimation(nativeSample) ? nativeSample : null;
       const active = !!sample || aboard;
       const stance = actor.boatStance;
+      const walkableDeck = presenceBoatWalkableDeck(actor.boat, stance);
+      const walkSpeed = walkableDeck ? actor.motion?.speed || 0 : 0;
       const resetLayers = binding.controls && !native && !aboard;
       binding.active = active;
       applyParameters(binding, sample?.parameters || presenceEmptyParameters);
       if (binding.full) {
-        applyControls(binding, native, aboard, stance, now);
+        applyControls(binding, native, aboard, stance, walkableDeck, walkSpeed, now);
         const lower = native?.layers[0];
         const arm = native?.layers[2];
-        if (lower || aboard || resetLayers) driveLayer(binding, 0, aboard ? presenceBoatLegs(lower, stance) : lower || { state: presenceLegsIdle, phase: 0 }, now);
+        const useDeckGait = walkableDeck && (presenceGroundGaits.has(lower?.state) || presenceGroundGaits.has(lower?.next?.state));
+        const deckWalkFallback = walkableDeck && (!lower || walkSpeed > .02 && !useDeckGait);
+        if (!deckWalkFallback && (lower || aboard || resetLayers)) {
+          driveLayer(binding, 0, aboard ? presenceBoatLegs(lower, stance, walkableDeck) : lower || { state: presenceLegsIdle, phase: 0 }, now);
+        }
         if (arm || resetLayers) driveLayer(binding, 2, arm || { state: presenceArmIdle, phase: 0 }, now);
       }
       const upper = presenceBoatUpper(sample, native, aboard, stance);

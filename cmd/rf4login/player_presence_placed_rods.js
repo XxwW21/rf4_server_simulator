@@ -24,6 +24,8 @@ function initializePresencePlacedRods(bind, klass, assembly, unity, visual) {
   const restOffset = field(setClass, 'phjkbmcbmim', 48);
   const rodOffset = field(setClass, 'okncibgkfdd', 56);
   const mountedOffset = field(restClass, 'manndckkhde', 32);
+  const restTransformOffset = field(restClass, 'cicmhgacljm', 80);
+  const deleteOnPickupOffset = field(restClass, 'deleteAfterDisconnect', 96);
   const assetOffset = field(rodClass, 'ojpccnjbebl', 40);
   const guidMethod = methods(setClass, Memory.allocUtf8String('pchlpdepaai'), 0);
   if (guidMethod.isNull()) throw Error('摆放钓竿物品编号接口变更');
@@ -42,7 +44,21 @@ function initializePresencePlacedRods(bind, klass, assembly, unity, visual) {
 
   const isType = (object, type) => !object.isNull() && assignable(type, classOf(object)) && unity.alive(object);
 
-  function sample(fisher) {
+  function groundRestPose(rest) {
+    // The stock ground rest is a disposable base controller. Rack slots and
+    // boat mounts are separate subclasses and already have their own meshes.
+    if (!classOf(rest).equals(restClass) || rest.add(deleteOnPickupOffset).readU8() !== 1) return;
+    const object = unity.gameObject(rest);
+    if (object.isNull() || !visual.active(object)) return;
+    const model = visual.nameOf(object).replace(/^_PREVIEW_/i, '').replace(/(?:\s*\(Clone\))+$/i, '');
+    if (model !== 'prefab_rogatulya_01') return;
+    const transform = rest.add(restTransformOffset).readPointer();
+    if (!transform.isNull() && unity.alive(transform)) return unity.objects.worldPose(transform);
+  }
+
+  function sample(fisher, options = {}) {
+    const { groundRest: showGroundRest, reel: showReel, terminal: showTerminal, fishing: showFishing,
+      bottomLeader, lureBranches, lureBranchSlots } = options;
     const result = [];
     const seen = new Set();
     const list = fisher.add(setsOffset).readPointer();
@@ -71,18 +87,33 @@ function initializePresencePlacedRods(bind, klass, assembly, unity, visual) {
             .map(candidate => visual.nameOf(candidate).replace(/(?:\s*\(Clone\))+$/i, '').toLowerCase())
             .find(candidate => presenceRodEntries().has(candidate));
           if (!model) continue;
-          const pose = unity.objects.worldPose(visual.goTransform(object));
+          const transform = visual.goTransform(object);
+          const pose = unity.objects.worldPose(transform);
           if (!pose) continue;
           const key = set.toString();
-          let published = objectIDs.get(key);
-          if (!published || published.model !== model) {
+          let source = objectIDs.get(key);
+          if (!source || source.published.model !== model || !source.object.equals(object)) {
             const guid = guidOf(set);
             if (!guid) continue;
-            published = { id: unity.objects.nextObjectID(), kind: 'setRod', model, guid };
-            objectIDs.set(key, published);
+            source = { object, published: { id: unity.objects.nextObjectID(), kind: 'setRod', model, guid } };
+            objectIDs.set(key, source);
           }
           seen.add(key);
-          result.push({ ...published, ...pose });
+          const groundRest = showGroundRest ? groundRestPose(rest) : undefined;
+          const reel = showReel ? unity.reels?.sampleMounted(set, transform) : undefined;
+          const terminal = showTerminal ? unity.terminal?.sampleSet(set, lureBranches, lureBranchSlots) : undefined;
+          let fishing;
+          if (showFishing && unity.fishing && !source.fishingFailed) {
+            try {
+              if (unity.rods && source.tip === undefined) source.tip = unity.rods.tipTransform(object) ?? null;
+              fishing = unity.fishing.samplePlaced(set, pose.position, unity.rods?.tipPosition(source.tip), terminal, bottomLeader);
+            } catch (error) {
+              source.fishingFailed = true;
+              console.error('同图摆放竿鱼线采集失败: ' + error.message);
+            }
+          }
+          result.push({ ...source.published, ...pose, groundRest: groundRest || undefined, reel, fishing,
+            terminal: terminal?.length ? terminal.slice(0, 4) : undefined });
         }
       }
     }

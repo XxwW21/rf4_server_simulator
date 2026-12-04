@@ -3,6 +3,11 @@
 const presenceLineLimit = 8;
 const presenceLineDrawPoints = 14;
 const presenceFishingBlendMs = 125;
+const presenceLineSections = [
+  { sample: 'line', state: 'remoteLine', display: 'fishingLine' },
+  { sample: 'belowFloat', state: 'remoteBelowFloat', display: 'belowFloatLine', submerged: true },
+  { sample: 'bottomLeader', state: 'remoteBottomLeader', display: 'bottomLeaderLine', submerged: true },
+];
 
 const presenceVector = (value, size) => Array.isArray(value) && value.length === size && value.every(Number.isFinite);
 
@@ -44,6 +49,24 @@ function attachPresenceLine(points, tip) {
     const weight = 1 - t * t * (3 - 2 * t);
     return point.map((v, c) => v + weight * offset[c]);
   });
+}
+
+function presenceGuideLineOnly(points, guides) {
+  const tolerance = .45;
+  if (presenceLineDistance(points[0], guides.at(-1)) > tolerance ||
+      presenceLineDistance(points.at(-1), guides[0]) > tolerance) return false;
+  // The native ready-to-cast renderer can send the guide path from tip to reel.
+  // Recognize that shape so the remote line does not turn back through the rod.
+  return points.every(point => guides.some((start, i) => {
+    if (i === 0) return false;
+    const end = guides[i - 1];
+    const delta = end.map((v, axis) => v - start[axis]);
+    const lengthSquared = delta.reduce((sum, value) => sum + value * value, 0);
+    if (lengthSquared < 1e-8) return presenceLineDistance(point, start) <= tolerance;
+    const projection = delta.reduce((sum, v, axis) => sum + v * (point[axis] - start[axis]), 0) / lengthSquared;
+    const t = Math.max(0, Math.min(1, projection));
+    return presenceLineDistance(point, start.map((v, axis) => v + delta[axis] * t)) <= tolerance;
+  }));
 }
 
 function presenceLineWidth(camera, endpoint) {
@@ -242,16 +265,10 @@ function initializePresenceFishing(bind, klass, assembly, core, animation, unity
     return { player, name, handle: unity.retain(name) };
   }
 
-  function removeLine(actor) {
-    if (actor.fishingLine) lines.dispose(actor.fishingLine);
-    actor.fishingLine = null;
-    actor.remoteLine = null;
-  }
-
-  function removeBelowFloat(actor) {
-    if (actor.belowFloatLine) lines.dispose(actor.belowFloatLine);
-    actor.belowFloatLine = null;
-    actor.remoteBelowFloat = null;
+  function disposeLine(actor, section) {
+    if (actor[section.display]) lines.dispose(actor[section.display]);
+    actor[section.display] = null;
+    actor[section.state] = null;
   }
 
   function removeFish(actor) {
@@ -263,9 +280,12 @@ function initializePresenceFishing(bind, klass, assembly, core, animation, unity
     actor.remoteFish = null;
   }
 
+  function disposeLines(actor) {
+    for (const section of presenceLineSections) disposeLine(actor, section);
+  }
+
   function dispose(actor) {
-    removeLine(actor);
-    removeBelowFloat(actor);
+    disposeLines(actor);
     removeFish(actor);
   }
 
@@ -273,17 +293,21 @@ function initializePresenceFishing(bind, klass, assembly, core, animation, unity
     if (Array.isArray(points) && points.length >= 2 && points.length <= presenceLineLimit &&
         points.every(point => presenceVector(point, 3))) {
       if (last?.source.length === points.length && points.every((point, i) => point.every((v, j) => v === last.source[i][j]))) return last;
-      return { source: points, points: resamplePresenceLine(points), from: last?.shown, at: now,
+      return { source: points, points: resamplePresenceLine(points), from: last?.guideOnly ? undefined : last?.shown, at: now,
         duration: last ? Math.min(200, Math.max(100, now - last.at)) : 0 };
     }
     return null;
   }
 
+  function applyLines(actor, sample, now) {
+    for (const section of presenceLineSections) {
+      actor[section.state] = receiveLine(actor[section.state], sample?.[section.sample], now);
+      if (!actor[section.state] && actor[section.display]) disposeLine(actor, section);
+    }
+  }
+
   function apply(actor, sample, now) {
-    actor.remoteLine = receiveLine(actor.remoteLine, sample?.line, now);
-    if (!actor.remoteLine && actor.fishingLine) removeLine(actor);
-    actor.remoteBelowFloat = receiveLine(actor.remoteBelowFloat, sample?.belowFloat, now);
-    if (!actor.remoteBelowFloat && actor.belowFloatLine) removeBelowFloat(actor);
+    applyLines(actor, sample, now);
     const fish = sample?.fish;
     if (!fish || typeof fish.id !== 'string' || !presenceVector(fish.position, 3) || !presenceVector(fish.rotation, 4) ||
         !Number.isFinite(fish.scale) || fish.scale < .02 || fish.scale > 24) {
@@ -302,36 +326,68 @@ function initializePresenceFishing(bind, klass, assembly, core, animation, unity
     }
   }
 
-  function lineFrame(actor, now, belowFloat) {
-    const state = belowFloat ? actor.remoteBelowFloat : actor.remoteLine;
+  function lineFrame(actor, now, section, rod, localTip, placed) {
+    const state = actor[section.state];
     if (!state) return;
-    const key = belowFloat ? 'belowFloatLine' : 'fishingLine';
-    const localTip = belowFloat ? null : unity.rods?.tip(actor);
-    const tip = localTip ? unity.canonicalPosition?.(localTip) ?? localTip : null;
-    if (!belowFloat && !presenceVector(tip, 3)) {
-      if (actor[key]) {
-        lines.dispose(actor[key]);
-        actor[key] = null;
-      }
-      state.tip = state.shown = null;
-      return;
-    }
-    let display = actor[key];
-    if (!display) {
-      display = actor[key] = lines.create(now, belowFloat);
-      if (!display) return;
-    }
     const { from, points, at, duration } = state;
     const t = duration === 0 ? 1 : Math.max(0, Math.min(1, (now - at) / duration));
     const current = !from || t >= 1 ? points :
       points.map((point, i) => point.map((v, j) => from[i][j] + (v - from[i][j]) * t));
-    lines.widths(display, tip ?? current[0], current.at(-1), now);
+    let guides, tip, guideOnly = false;
+    if (!section.submerged) {
+      const toCanonical = point => unity.canonicalPosition?.(point) ?? point;
+      const reel = unity.rods?.reelLineStart?.(actor.reel);
+      const next = current[1];
+      const outgoing = state.guideOnly ? undefined : unity.localPosition?.(next) ?? next;
+      const guidePoints = unity.rods?.guideLinePoints?.(rod, reel, outgoing);
+      guides = guidePoints?.length ? guidePoints.map(toCanonical) : [];
+      if (guides.length && presenceGuideLineOnly(state.source, guides)) {
+        guideOnly = true;
+        if (outgoing) {
+          const ready = unity.rods.guideLinePoints(rod, reel);
+          if (ready.length) guides = ready.map(toCanonical);
+        }
+      }
+      tip = guides.at(-1) ?? (localTip ? toCanonical(localTip) : null);
+      if (placed && (!presenceVector(tip, 3) || presenceLineDistance(tip, points[0]) > 6)) {
+        guides = [];
+        tip = points[0];
+        guideOnly = false;
+      }
+      if (!presenceVector(tip, 3)) {
+        if (actor[section.display]) lines.dispose(actor[section.display]);
+        actor[section.display] = state.tip = state.shown = state.guides = null;
+        return;
+      }
+    }
+    let display = actor[section.display];
+    if (!display) {
+      display = actor[section.display] = lines.create(now, section.submerged);
+      if (!display) return;
+    }
+    lines.widths(display, guides?.[0] ?? tip ?? current[0], guideOnly ? tip : current.at(-1), now);
     const revision = unity.worldRevision?.() ?? 0;
-    if (state.revision === revision && state.shown === current && (belowFloat || state.tip && presenceLineDistance(tip, state.tip) < .0001)) return;
-    lines.render(display, belowFloat ? current : attachPresenceLine(current, tip));
+    if (state.revision === revision && state.shown === current &&
+        (section.submerged || state.tip && state.guideOnly === guideOnly && presenceLineDistance(tip, state.tip) < .0001 &&
+          guides.length === state.guides.length && guides.every((point, i) => presenceLineDistance(point, state.guides[i]) < .0001))) return;
+    let path = current;
+    if (!section.submerged) {
+      if (guideOnly) path = guides;
+      else {
+        path = attachPresenceLine(current, tip);
+        if (guides.length) path = [...guides, ...path.slice(1)];
+      }
+    }
+    lines.render(display, path);
     state.revision = revision;
     state.tip = tip;
+    state.guides = guides;
+    state.guideOnly = guideOnly;
     state.shown = current;
+  }
+
+  function frameLines(actor, now, rod, tip, placed) {
+    for (const section of presenceLineSections) lineFrame(actor, now, section, rod, tip, placed);
   }
 
   function fishFrame(actor, now) {
@@ -379,11 +435,17 @@ function initializePresenceFishing(bind, klass, assembly, core, animation, unity
 
   return {
     sample: source.sample,
+    samplePlaced: source.samplePlaced,
     clearSource: source.clear,
     apply,
+    applyLines,
+    disposeLines,
+    hasLines: actor => presenceLineSections.some(section => actor[section.state]),
+    framePlaced(display, now, tip) {
+      frameLines(display, now, display, tip, true);
+    },
     frame(actor, now) {
-      lineFrame(actor, now, false);
-      lineFrame(actor, now, true);
+      frameLines(actor, now, actor.rod, unity.rods?.tip(actor), false);
       fishFrame(actor, now);
     },
     dispose,

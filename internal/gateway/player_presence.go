@@ -92,27 +92,38 @@ type presenceSample struct {
 }
 
 type presencePeer struct {
-	UID             int64                    `json:"uid"`
-	Name            string                   `json:"name"`
-	X               float64                  `json:"x"`
-	Y               float64                  `json:"y"`
-	Z               float64                  `json:"z"`
-	Yaw             float64                  `json:"yaw"`
-	Animation       *presenceAnimation       `json:"animation,omitempty"`
-	NativeAnimation *presenceNativeAnimation `json:"nativeAnimation,omitempty"`
-	Aboard          bool                     `json:"aboard,omitempty"`
-	VehicleStance   string                   `json:"vehicleStance,omitempty"`
-	Rod             *presenceRodPose         `json:"rod,omitempty"`
-	Tool            *presenceToolPose        `json:"tool,omitempty"`
-	ToolDisplay     bool                     `json:"-"`
-	Tackle          *presenceTackle          `json:"tackle,omitempty"`
-	TackleDisplay   bool                     `json:"-"`
-	GearDetails     bool                     `json:"-"`
-	VehicleDisplay  bool                     `json:"-"`
-	toolGUID        string
-	Fishing         *presenceFishing     `json:"fishing,omitempty"`
-	FishingVisuals  bool                 `json:"-"`
-	Objects         []presenceObjectPose `json:"-"`
+	UID                   int64                    `json:"uid"`
+	Name                  string                   `json:"name"`
+	X                     float64                  `json:"x"`
+	Y                     float64                  `json:"y"`
+	Z                     float64                  `json:"z"`
+	Yaw                   float64                  `json:"yaw"`
+	Animation             *presenceAnimation       `json:"animation,omitempty"`
+	NativeAnimation       *presenceNativeAnimation `json:"nativeAnimation,omitempty"`
+	Aboard                bool                     `json:"aboard,omitempty"`
+	VehicleStance         string                   `json:"vehicleStance,omitempty"`
+	Rod                   *presenceRodPose         `json:"rod,omitempty"`
+	Tool                  *presenceToolPose        `json:"tool,omitempty"`
+	ToolDisplay           bool                     `json:"-"`
+	HandGearDisplay       bool                     `json:"-"`
+	GroundbaitBallDisplay bool                     `json:"-"`
+	Tackle                *presenceTackle          `json:"tackle,omitempty"`
+	TackleDisplay         bool                     `json:"-"`
+	GearDetails           bool                     `json:"-"`
+	GroundRestDisplay     bool                     `json:"-"`
+	RackHeightDisplay     bool                     `json:"-"`
+	PlacedReelDisplay     bool                     `json:"-"`
+	PlacedLineDisplay     bool                     `json:"-"`
+	BottomLeaderDisplay   bool                     `json:"-"`
+	TerminalDisplay       bool                     `json:"-"`
+	LureBranchesDisplay   bool                     `json:"-"`
+	VehicleDisplay        bool                     `json:"-"`
+	MapMarkers            bool                     `json:"-"`
+	toolGUID              string
+	rentalGaff            bool
+	Fishing               *presenceFishing     `json:"fishing,omitempty"`
+	FishingVisuals        bool                 `json:"-"`
+	Objects               []presenceObjectPose `json:"-"`
 }
 
 // This sample drives the observer's upper-body layer. The client checks the
@@ -184,29 +195,39 @@ func (p *playerPresence) gameSession(id presenceIdentity) *clientSession {
 
 func decodePresencePose(w http.ResponseWriter, r *http.Request) (presencePeer, string, error) {
 	var body struct {
-		Scene           string                   `json:"scene"`
-		X               *float64                 `json:"x"`
-		Y               *float64                 `json:"y"`
-		Z               *float64                 `json:"z"`
-		Yaw             *float64                 `json:"yaw"`
-		Rod             *presenceRodPose         `json:"rod"`
-		Tool            *presenceToolInput       `json:"tool"`
-		ToolDisplay     bool                     `json:"toolDisplay"`
-		Tackle          *presenceTackle          `json:"tackle"`
-		TackleDisplay   bool                     `json:"tackleDisplay"`
-		GearDetails     bool                     `json:"gearDetails"`
-		VehicleDisplay  bool                     `json:"vehicleDisplay"`
-		Fishing         *presenceFishingInput    `json:"fishing"`
-		FishingVisuals  bool                     `json:"fishingVisuals"`
-		Objects         []presenceObjectPose     `json:"objects"`
-		NativeAnimation *presenceNativeAnimation `json:"nativeAnimation"`
-		Animation       *struct {
+		Scene                 string                   `json:"scene"`
+		X                     *float64                 `json:"x"`
+		Y                     *float64                 `json:"y"`
+		Z                     *float64                 `json:"z"`
+		Yaw                   *float64                 `json:"yaw"`
+		Rod                   *presenceRodPose         `json:"rod"`
+		Tool                  *presenceToolInput       `json:"tool"`
+		ToolDisplay           bool                     `json:"toolDisplay"`
+		HandGearDisplay       bool                     `json:"handGearDisplay"`
+		GroundbaitBallDisplay bool                     `json:"groundbaitBallDisplay"`
+		Tackle                *presenceTackle          `json:"tackle"`
+		TackleDisplay         bool                     `json:"tackleDisplay"`
+		GearDetails           bool                     `json:"gearDetails"`
+		GroundRestDisplay     bool                     `json:"groundRestDisplay"`
+		RackHeightDisplay     bool                     `json:"rackHeightDisplay"`
+		PlacedReelDisplay     bool                     `json:"placedReelDisplay"`
+		PlacedLineDisplay     bool                     `json:"placedLineDisplay"`
+		BottomLeaderDisplay   bool                     `json:"bottomLeaderDisplay"`
+		TerminalDisplay       bool                     `json:"terminalDisplay"`
+		LureBranchesDisplay   bool                     `json:"lureBranchesDisplay"`
+		VehicleDisplay        bool                     `json:"vehicleDisplay"`
+		MapMarkers            bool                     `json:"mapMarkers"`
+		Fishing               *presenceFishingInput    `json:"fishing"`
+		FishingVisuals        bool                     `json:"fishingVisuals"`
+		Objects               []presenceObjectPose     `json:"objects"`
+		NativeAnimation       *presenceNativeAnimation `json:"nativeAnimation"`
+		Animation             *struct {
 			State      uint32                      `json:"state"`
 			Phase      *float64                    `json:"phase"`
 			Parameters presenceAnimationParameters `json:"parameters"`
 		} `json:"animation"`
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 6144))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 12*1024))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&body); err != nil {
 		return presencePeer{}, "", err
@@ -221,15 +242,26 @@ func decodePresencePose(w http.ResponseWriter, r *http.Request) (presencePeer, s
 		return presencePeer{}, "", errors.New("pose out of range")
 	}
 	yaw := math.Mod(*body.Yaw+360, 360)
-	pose := presencePeer{X: *body.X, Y: *body.Y, Z: *body.Z, Yaw: yaw, FishingVisuals: body.FishingVisuals, ToolDisplay: body.ToolDisplay, TackleDisplay: body.TackleDisplay, GearDetails: body.GearDetails, VehicleDisplay: body.VehicleDisplay}
+	pose := presencePeer{X: *body.X, Y: *body.Y, Z: *body.Z, Yaw: yaw,
+		FishingVisuals: body.FishingVisuals, ToolDisplay: body.ToolDisplay, HandGearDisplay: body.HandGearDisplay,
+		GroundbaitBallDisplay: body.GroundbaitBallDisplay,
+		TackleDisplay:         body.TackleDisplay, GearDetails: body.GearDetails, GroundRestDisplay: body.GroundRestDisplay,
+		RackHeightDisplay: body.RackHeightDisplay,
+		PlacedReelDisplay: body.PlacedReelDisplay, PlacedLineDisplay: body.PlacedLineDisplay, TerminalDisplay: body.TerminalDisplay,
+		LureBranchesDisplay: body.LureBranchesDisplay,
+		BottomLeaderDisplay: body.BottomLeaderDisplay,
+		VehicleDisplay:      body.VehicleDisplay, MapMarkers: body.MapMarkers}
 	if tackle := body.Tackle; tackle != nil {
+		if !pose.LureBranchesDisplay {
+			tackle.Terminal = terminalPartsWithoutBranches(tackle.Terminal)
+		}
 		if !body.TackleDisplay || !tackle.valid(pose) {
 			return presencePeer{}, "", errors.New("invalid tackle visual sample")
 		}
 		pose.Tackle = tackle
 	}
 	if tool := body.Tool; tool != nil {
-		if !body.ToolDisplay || !tool.valid() {
+		if !toolSupported(tool.Model, body.ToolDisplay, body.HandGearDisplay, body.GroundbaitBallDisplay) || !tool.valid() {
 			return presencePeer{}, "", errors.New("invalid held tool pose")
 		}
 		pose.Tool, pose.toolGUID = &tool.presenceToolPose, tool.GUID
@@ -238,7 +270,7 @@ func decodePresencePose(w http.ResponseWriter, r *http.Request) (presencePeer, s
 		if !body.FishingVisuals || !f.valid(pose) {
 			return presencePeer{}, "", errors.New("invalid fishing visual sample")
 		}
-		pose.Fishing = &presenceFishing{Line: f.Line, BelowFloat: f.BelowFloat, fish: f.Fish}
+		pose.Fishing = &presenceFishing{presenceFishingLines: f.presenceFishingLines, fish: f.Fish}
 	}
 	if a := body.Animation; a != nil {
 		if a.State == 0 || a.Phase == nil || *a.Phase < 0 || *a.Phase > 1 || a.Parameters.Flags >= 1<<9 {
@@ -262,8 +294,18 @@ func decodePresencePose(w http.ResponseWriter, r *http.Request) (presencePeer, s
 		return presencePeer{}, "", errors.New("too many scene objects")
 	}
 	seen := make(map[uint32]bool, len(body.Objects))
-	for _, object := range body.Objects {
-		if !object.valid() || seen[object.ID] || object.Kind == "setRod" && !body.GearDetails || object.Kind == "vehicle" && !body.VehicleDisplay {
+	for i := range body.Objects {
+		object := &body.Objects[i]
+		if !pose.LureBranchesDisplay {
+			object.Terminal = terminalPartsWithoutBranches(object.Terminal)
+		}
+		if !object.valid() || seen[object.ID] || object.Kind == "setRod" && !body.GearDetails ||
+			object.GroundRest != nil && !body.GroundRestDisplay || object.Reel != nil && !body.PlacedReelDisplay ||
+			len(object.RackHeight) != 0 && !body.RackHeightDisplay ||
+			object.Fishing != nil && (!body.PlacedLineDisplay || !body.FishingVisuals ||
+				!body.BottomLeaderDisplay && len(object.Fishing.BottomLeader) != 0) ||
+			len(object.Terminal) != 0 && !body.TerminalDisplay ||
+			object.Kind == "vehicle" && !body.VehicleDisplay {
 			return presencePeer{}, "", errors.New("invalid scene object")
 		}
 		seen[object.ID] = true
@@ -293,7 +335,7 @@ func (p *playerPresence) publish(session *clientSession, scope presenceScope, po
 	return p.spatial.nearby(scope, pose, now), true
 }
 
-func (p *playerPresence) visible(ctx context.Context, scope presenceScope, samples []*presenceSample, origin presencePeer, now time.Time) ([]presencePeer, []presenceObject, error) {
+func (p *playerPresence) visible(ctx context.Context, scope presenceScope, samples, markerSamples []*presenceSample, origin presencePeer, now time.Time) ([]presencePeer, []presenceObject, []presenceMapMarker, error) {
 	avatars := make([]*presenceSample, 0, len(samples))
 	type objectCandidate struct {
 		presenceObject
@@ -340,15 +382,22 @@ func (p *playerPresence) visible(ctx context.Context, scope presenceScope, sampl
 	objects = objects[:min(len(objects), playerPresenceMaxObjects)]
 	peers := make([]presencePeer, 0, len(avatars))
 	visibleObjects := make([]presenceObject, 0, len(objects))
-	owners := make(map[int64]bool, len(avatars)+len(objects))
+	var markers []presenceMapMarker
+	if markerSamples != nil {
+		markers = make([]presenceMapMarker, 0, min(len(markerSamples), playerPresenceMaxMarkers))
+	}
+	owners := make(map[int64]bool, len(avatars)+len(objects)+len(markerSamples))
 	for _, sample := range avatars {
 		owners[sample.pose.UID] = true
 	}
 	for _, object := range objects {
 		owners[object.OwnerUID] = true
 	}
+	for _, sample := range markerSamples {
+		owners[sample.pose.UID] = true
+	}
 	if len(owners) == 0 {
-		return peers, visibleObjects, nil
+		return peers, visibleObjects, markers, nil
 	}
 	args := make([]any, 0, 3+len(owners))
 	args = append(args, now.Unix(), scope.level, scope.scene)
@@ -361,25 +410,26 @@ func (p *playerPresence) visible(ctx context.Context, scope presenceScope, sampl
 		strings.Repeat("?,", len(owners)-1) + "?)"
 	rows, err := p.db.SQL.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer rows.Close()
 	eligible := make(map[int64]presenceIdentity, len(owners))
 	for rows.Next() {
 		id, err := scanPresenceIdentity(rows)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		eligible[id.uid] = id
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	stillVisible := func(uid int64, session *clientSession) bool {
 		id, ok := eligible[uid]
 		return ok && id.matches(session) && p.current(session)
 	}
 	bentRods, fishingRigs := 0, 0
+	terminalPartsLeft := playerPresenceMaxVisibleTerminalParts
 	for _, sample := range avatars {
 		if stillVisible(sample.pose.UID, sample.session) {
 			pose := sample.pose
@@ -393,6 +443,8 @@ func (p *playerPresence) visible(ctx context.Context, scope presenceScope, sampl
 					}
 				}
 			}
+			rentalGaffAvailable := pose.rentalGaff &&
+				(pose.Aboard || !origin.VehicleDisplay && p.rentalStatus(sample.session, scope.level, now))
 			distance := presenceDistanceSquared(pose.X, pose.Z, origin.X, origin.Z)
 			if origin.NativeAnimation == nil || distance > playerPresenceAnimatorRange*playerPresenceAnimatorRange {
 				pose.NativeAnimation = nil
@@ -400,13 +452,27 @@ func (p *playerPresence) visible(ctx context.Context, scope presenceScope, sampl
 			if pose.Rod != nil && !sample.session.presenceRod.stillHeld(pose.Rod.Model) {
 				pose.Rod = nil
 			}
-			if !origin.ToolDisplay {
+			if pose.Tool != nil && (!toolSupported(pose.Tool.Model, origin.ToolDisplay, origin.HandGearDisplay, origin.GroundbaitBallDisplay) ||
+				pose.rentalGaff && !rentalGaffAvailable) {
 				pose.Tool = nil
 			}
 			if pose.Tackle != nil && (!origin.TackleDisplay || !sample.session.presenceRod.stillHolding(pose.Tackle.rodGUID)) {
 				pose.Tackle = nil
 			} else if pose.Tackle != nil && !origin.GearDetails {
 				pose.Tackle = pose.Tackle.withoutRenderPose()
+			}
+			if pose.Tackle != nil && len(pose.Tackle.Terminal) != 0 {
+				if !origin.TerminalDisplay || distance > playerPresenceFishingRange*playerPresenceFishingRange ||
+					len(pose.Tackle.Terminal) > terminalPartsLeft {
+					pose.Tackle = pose.Tackle.withoutTerminal()
+				} else {
+					terminalPartsLeft -= len(pose.Tackle.Terminal)
+					if !origin.LureBranchesDisplay {
+						tackle := *pose.Tackle
+						tackle.Terminal = terminalPartsWithoutBranches(tackle.Terminal)
+						pose.Tackle = &tackle
+					}
+				}
 			}
 			if pose.Rod != nil && pose.Rod.Bend != "" {
 				near := distance <= playerPresenceBendDistance*playerPresenceBendDistance
@@ -429,12 +495,50 @@ func (p *playerPresence) visible(ctx context.Context, scope presenceScope, sampl
 			peers = append(peers, pose)
 		}
 	}
+	placedLines := 0
 	for _, object := range objects {
 		if stillVisible(object.OwnerUID, object.session) {
+			if !origin.GroundRestDisplay {
+				object.GroundRest = nil
+			}
+			if !origin.RackHeightDisplay {
+				object.RackHeight = nil
+			}
+			if !origin.PlacedReelDisplay {
+				object.Reel = nil
+			}
+			if object.Fishing != nil {
+				if !origin.BottomLeaderDisplay && len(object.Fishing.BottomLeader) != 0 {
+					withoutLeader := *object.Fishing
+					withoutLeader.BottomLeader = nil
+					object.Fishing = &withoutLeader
+				}
+				if !origin.PlacedLineDisplay || !origin.FishingVisuals || placedLines >= playerPresenceMaxPlacedLines ||
+					object.Fishing.empty() || object.distanceSquared(origin) > playerPresenceFishingRange*playerPresenceFishingRange {
+					object.Fishing = nil
+				} else {
+					placedLines++
+				}
+			}
+			if !origin.TerminalDisplay || len(object.Terminal) > terminalPartsLeft {
+				object.Terminal = nil
+			} else if !origin.LureBranchesDisplay {
+				object.Terminal = terminalPartsWithoutBranches(object.Terminal)
+			}
+			terminalPartsLeft -= len(object.Terminal)
 			visibleObjects = append(visibleObjects, object.presenceObject)
 		}
 	}
-	return peers, visibleObjects, nil
+	for _, sample := range markerSamples {
+		pose := sample.pose
+		if stillVisible(pose.UID, sample.session) {
+			markers = append(markers, presenceMapMarker{UID: pose.UID, Name: eligible[pose.UID].name, X: pose.X, Z: pose.Z})
+			if len(markers) == playerPresenceMaxMarkers {
+				break
+			}
+		}
+	}
+	return peers, visibleObjects, markers, nil
 }
 
 func (p *playerPresence) serve(w http.ResponseWriter, r *http.Request) {
@@ -496,29 +600,26 @@ func (p *playerPresence) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pose.UID, pose.Name = id.uid, id.name
-	selfRod := session.presenceRod.heldModel(r.Context(), p.db, id.uid)
-	if pose.Rod != nil && (pose.Rod.Model != selfRod || pose.Animation == nil || pose.Animation.Parameters.Flags&1 == 0) {
-		pose.Rod = nil
+	selfRod, rodGuide := session.presenceRod.heldModels(r.Context(), p.db, id.uid)
+	if pose.Rod != nil {
+		if pose.Rod.Model != selfRod || pose.Animation == nil || pose.Animation.Parameters.Flags&1 == 0 {
+			pose.Rod = nil
+		} else {
+			pose.Rod.Guide = rodGuide
+		}
 	}
-	if pose.Tool != nil {
-		owned, err := ownsPresenceTool(r.Context(), p.db, id.uid, pose.toolGUID, pose.Tool.Model)
-		if err != nil {
-			fail(http.StatusInternalServerError, "手持工具同步暂时不可用")
-			return
-		}
-		if !owned {
-			pose.Tool = nil
-		}
-		pose.toolGUID = ""
+	rented := p.rentalStatus(session, level, now)
+	if err := pose.bindTool(r.Context(), p.db, level, rented); err != nil {
+		fail(http.StatusInternalServerError, "手持工具同步暂时不可用")
+		return
 	}
 	var activeFight bool
 	rodGUID := session.presenceRod.heldGUID(selfRod)
 	pose.bindTackle(r.Context(), p.db, session, rodGUID, now)
 	if pose.FishingVisuals {
-		pose.bindFishing(session, rodGUID)
+		pose.bindFishing(r.Context(), p.db, session, rodGUID, now)
 		activeFight = session.presenceFish.active(rodGUID)
 	}
-	rented := p.rentalStatus(session, level, now)
 	if err := ownedPresenceObjects(r.Context(), p.db, session, &pose, level, rented); err != nil {
 		fail(http.StatusInternalServerError, "场景物品同步暂时不可用")
 		return
@@ -528,30 +629,58 @@ func (p *playerPresence) serve(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusConflict, "当前游戏会话已断开")
 		return
 	}
-	peers, objects, err := p.visible(r.Context(), scope, samples, pose, now)
+	var markerSamples []*presenceSample
+	if pose.MapMarkers {
+		p.mu.Lock()
+		markerSamples = p.spatial.mapMarkerCandidates(session, scope, pose, now)
+		p.mu.Unlock()
+	}
+	peers, objects, markers, err := p.visible(r.Context(), scope, samples, markerSamples, pose, now)
 	if err != nil {
 		fail(http.StatusInternalServerError, "角色同步暂时不可用")
 		return
 	}
+	var markerSnapshot *[]presenceMapMarker
+	if markers != nil {
+		markerSnapshot = &markers
+	}
 	payload, err := json.Marshal(struct {
-		SelfUID          int64            `json:"selfUid"`
-		Peers            []presencePeer   `json:"peers"`
-		FishingAnimation bool             `json:"fishingAnimation"`
-		FishingVisuals   bool             `json:"fishingVisuals"`
-		ActiveFight      bool             `json:"activeFight,omitempty"`
-		NativeAnimation  bool             `json:"nativeAnimation"`
-		HeldRod          string           `json:"heldRod,omitempty"`
-		RodDisplay       bool             `json:"rodDisplay"`
-		ToolDisplay      bool             `json:"toolDisplay"`
-		TackleDisplay    bool             `json:"tackleDisplay"`
-		GearDetails      bool             `json:"gearDetails"`
-		VehicleDisplay   bool             `json:"vehicleDisplay"`
-		SceneObjects     bool             `json:"sceneObjects"`
-		Objects          []presenceObject `json:"objects"`
-		Aboard           bool             `json:"aboard,omitempty"`
-		Scene            string           `json:"scene"`
-	}{SelfUID: pose.UID, Peers: peers, FishingAnimation: true, FishingVisuals: true, NativeAnimation: true, HeldRod: selfRod, RodDisplay: true, ToolDisplay: true, TackleDisplay: true, GearDetails: true, VehicleDisplay: true,
-		ActiveFight:  activeFight,
+		SelfUID               int64            `json:"selfUid"`
+		Peers                 []presencePeer   `json:"peers"`
+		FishingAnimation      bool             `json:"fishingAnimation"`
+		FishingVisuals        bool             `json:"fishingVisuals"`
+		ActiveFight           bool             `json:"activeFight,omitempty"`
+		NativeAnimation       bool             `json:"nativeAnimation"`
+		HeldRod               string           `json:"heldRod,omitempty"`
+		RodDisplay            bool             `json:"rodDisplay"`
+		ToolDisplay           bool             `json:"toolDisplay"`
+		HandGearDisplay       bool             `json:"handGearDisplay"`
+		GroundbaitBallDisplay bool             `json:"groundbaitBallDisplay"`
+		LandingGrip           bool             `json:"landingGrip"`
+		RentalGaff            bool             `json:"rentalGaff"`
+		TackleDisplay         bool             `json:"tackleDisplay"`
+		GearDetails           bool             `json:"gearDetails"`
+		GroundRestDisplay     bool             `json:"groundRestDisplay"`
+		RackHeightDisplay     bool             `json:"rackHeightDisplay"`
+		PlacedReelDisplay     bool             `json:"placedReelDisplay"`
+		PlacedLineDisplay     bool             `json:"placedLineDisplay"`
+		BottomLeaderDisplay   bool             `json:"bottomLeaderDisplay"`
+		TerminalDisplay       bool             `json:"terminalDisplay"`
+		LureBranchesDisplay   bool             `json:"lureBranchesDisplay"`
+		LureBranchSlots       []string         `json:"lureBranchSlots"`
+		VehicleDisplay        bool             `json:"vehicleDisplay"`
+		SceneObjects          bool             `json:"sceneObjects"`
+		Objects               []presenceObject `json:"objects"`
+		Aboard                bool             `json:"aboard,omitempty"`
+		Scene                 string           `json:"scene"`
+
+		MapMarkers bool                 `json:"mapMarkers"`
+		Markers    *[]presenceMapMarker `json:"markers,omitempty"`
+	}{SelfUID: pose.UID, Peers: peers, FishingAnimation: true, FishingVisuals: true, NativeAnimation: true, HeldRod: selfRod, RodDisplay: true, ToolDisplay: true, HandGearDisplay: true, TackleDisplay: true, GearDetails: true, VehicleDisplay: true,
+		ActiveFight: activeFight, MapMarkers: true, Markers: markerSnapshot, GroundRestDisplay: true, RackHeightDisplay: true,
+		PlacedReelDisplay: true, PlacedLineDisplay: true,
+		TerminalDisplay: true, LureBranchesDisplay: true, LureBranchSlots: presenceLureBranchSlots,
+		BottomLeaderDisplay: true, LandingGrip: true, RentalGaff: true, GroundbaitBallDisplay: true,
 		SceneObjects: true, Objects: objects, Aboard: rented, Scene: id.scene})
 	if err != nil {
 		fail(http.StatusInternalServerError, "角色同步暂时不可用")

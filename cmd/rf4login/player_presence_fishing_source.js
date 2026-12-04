@@ -36,6 +36,9 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
   const rigConnector = field(setClass, 'imdaclihign', 144);
   const mainRope = field(gameClass('RigConnector'), 'hpcdhapdomc', 176);
   const ropeRenderer = field(gameClass('RopeRenderer'), 'hpcdhapdomc', 56);
+  const reelSet = gameClass('RodReelRigFishingSet');
+  // The stock ready-to-cast renderer is updated separately from the cast rope.
+  const readyLine = field(reelSet, 'cdclcibllhf', 752);
   const leader = field(gameClass('RopeRenderer'), 'bdnpimldlpn', 32);
   const leaderRenderer = field(gameClass('FishingLeaderRenderer'), 'bflgkicccjk', 80);
   const activeRig = field(setClass, 'bgjdabgkbla', 72);
@@ -48,6 +51,18 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
   const chainLine = field(chainClass, 'nnklcldocde', 120);
   const chainExtra = field(chainClass, 'pohnokienfk', 96);
   const chainLeader = field(chainClass, 'bdnpimldlpn', 56);
+  const bottomHook = field(gameClass('RigBottomBase'), 'jcaicghmlon', 216);
+  const bottomLayouts = [
+    ['RigBottomSimple', [['dkoobmhhckf', 256]], [], [['hjlkkblllgn', 248], ['onkgdmakkil', 272]]],
+    ['RigBottomPaternoster', [], [['ilfdfbdajnf', 272]], [['onkgdmakkil', 256], ['hjlkkblllgn', 312]]],
+    ['RigBottomInline', [], [['ilfdfbdajnf', 272]], [['hjlkkblllgn', 256], ['onkgdmakkil', 296]]],
+    ['RigBottomCarpBase', [['eilfaceiagd', 280]], [['ilfdfbdajnf', 248]], []],
+    ['RigBottomLiveFish', [['dkoobmhhckf', 312], ['eiolcpbbhmp', 328]], [], []],
+  ].map(([name, ropes, chains, weights]) => {
+    const type = gameClass(name);
+    const readers = entries => entries.map(([key, offset]) => field(type, key, offset));
+    return { type, ropes: readers(ropes), chains: readers(chains), weights: readers(weights) };
+  });
   const fishOwner = field(fishClass, '<nidcmfmejjm>k__BackingField', 224);
   const fishBody = field(fishClass, 'fkelgllngpj', 96);
   const fishState = field(fishClass, 'coffdfkgfaa', 80);
@@ -85,14 +100,13 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
     return points;
   }
 
-  function sampleLine(set, origin) {
+  function sampleLine(set, origin, tip) {
     const connector = rigConnector(set);
     if (connector.isNull() || !unity.alive(connector)) return;
     const rope = mainRope(connector);
     if (rope.isNull() || !unity.alive(rope)) return;
     const points = readLine(ropeRenderer(rope), origin, 8);
     if (!points) return;
-    const tip = unity.rods?.sourceTip();
     if (tip && Math.min(separation(points[0], tip), separation(points.at(-1), tip)) < 2) {
       if (separation(points.at(-1), tip) < separation(points[0], tip)) points.reverse();
     } else if (distance(points[0], origin) > 24 && distance(points.at(-1), origin) <= 24) {
@@ -113,6 +127,31 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
       }
     }
     return points;
+  }
+
+  function sampleReadyLine(set, origin, tip, terminal) {
+    const pointNearTip = tip && distance(tip, origin) <= 24 ? tip : null;
+    let endpoint, nearest = 8;
+    for (const part of terminal ?? []) {
+      if (!pointNearTip) break;
+      const meters = separation(part.position, pointNearTip);
+      if (meters >= .05 && meters < nearest && distance(part.position, origin) <= 500) {
+        nearest = meters;
+        endpoint = part.position;
+      }
+    }
+    if (isAssignable(reelSet, objectClass(set))) {
+      const points = readLine(readyLine(set), origin, 8);
+      if (points) {
+        const from = point => pointNearTip ? separation(point, pointNearTip) : distance(point, origin);
+        if (from(points.at(-1)) < from(points[0])) points.reverse();
+        if (from(points[0]) <= (pointNearTip ? 2 : 24) && (!endpoint || separation(points.at(-1), endpoint) < .4) &&
+            points.some(point => separation(point, points[0]) > .04)) return points;
+      }
+    }
+    // A visible hanging part supplies the endpoint when only the guides
+    // render locally. Keep this fallback short and tied to the rod tip.
+    if (endpoint) return [pointNearTip, endpoint];
   }
 
   function sampleBelowFloat(set, origin) {
@@ -148,6 +187,94 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
     if (result.length < 2 || result.some(point => separation(point, anchor) > 50)) return;
     if (result.length <= 8) return result;
     return Array.from({ length: 8 }, (_, i) => result[Math.round(i * (result.length - 1) / 7)]);
+  }
+
+  function componentPosition(component) {
+    if (component.isNull() || !unity.alive(component)) return;
+    const object = unity.gameObject(component);
+    if (object.isNull() || !active(object)) return;
+    unity.getPosition(goTransform(object), position);
+    const xyz = read(position, 3);
+    if (xyz.every(Number.isFinite)) return xyz;
+  }
+
+  function startOnPolyline(points, anchors, reach) {
+    let start;
+    for (let i = 0; i < points.length - 1; ++i) {
+      const a = points[i], b = points[i + 1];
+      const direction = b.map((value, axis) => value - a[axis]);
+      const lengthSquared = direction.reduce((sum, value) => sum + value * value, 0);
+      if (lengthSquared <= .000025) continue;
+      for (const anchor of anchors) {
+        const projection = direction.reduce((sum, value, axis) => sum + value * (anchor[axis] - a[axis]), 0);
+        const amount = Math.min(1, Math.max(0, projection / lengthSquared));
+        const point = a.map((value, axis) => value + amount * direction[axis]);
+        const gap = separation(point, anchor);
+        if (gap > reach || gap >= (start?.gap ?? Infinity) || separation(point, points.at(-1)) < .02) continue;
+        start = { index: i + 1, point, gap };
+      }
+    }
+    if (!start) return;
+    const result = points.slice(start.index);
+    if (separation(start.point, result[0]) > .005) result.unshift(start.point);
+    if (result.length < 2 || result.some(point => separation(point, result[0]) > 50)) return;
+    if (result.length <= 8) return result;
+    return Array.from({ length: 8 }, (_, i) => result[Math.round(i * (result.length - 1) / 7)]);
+  }
+
+  function sampleBottomLeader(set, origin, line, terminal) {
+    const rig = activeRig(set);
+    if (rig.isNull() || !unity.alive(rig)) return;
+    const type = objectClass(rig);
+    const layout = bottomLayouts.find(layout => isAssignable(layout.type, type));
+    if (!layout) return;
+    const hook = componentPosition(bottomHook(rig));
+    if (!hook) return;
+
+    const sections = [];
+    const add = renderer => {
+      const points = readLine(renderer, origin, 8);
+      if (points?.some(point => separation(point, points[0]) > .005)) sections.push(points);
+    };
+    const addLeader = component => {
+      if (!component.isNull() && unity.alive(component)) add(leaderRenderer(component));
+    };
+    for (const get of layout.ropes) {
+      const rope = get(rig);
+      if (rope.isNull() || !unity.alive(rope)) continue;
+      add(ropeRenderer(rope));
+      addLeader(leader(rope));
+    }
+    for (const get of layout.chains) {
+      const chain = get(rig);
+      if (chain.isNull() || !unity.alive(chain)) continue;
+      add(chainLine(chain));
+      add(chainExtra(chain));
+      addLeader(chainLeader(chain));
+    }
+
+    // Follow the stock sections back from the hook. Some chain renderers
+    // split the line at the knot or at the boundary of the leader material.
+    const points = [];
+    let end = hook;
+    while (sections.length) {
+      for (const section of sections) {
+        if (separation(end, section[0]) < separation(end, section.at(-1))) section.reverse();
+      }
+      sections.sort((a, b) => separation(a.at(-1), end) - separation(b.at(-1), end));
+      const next = sections.shift();
+      const gap = separation(next.at(-1), end);
+      if (gap > (points.length ? .12 : .45)) break;
+      if (points.length && gap < .005) next.pop();
+      points.unshift(...next);
+      end = points[0];
+    }
+    if (points.length < 2) return;
+    const anchors = layout.weights.map(get => componentPosition(get(rig))).filter(Boolean);
+    for (const part of terminal ?? []) {
+      if (part.kind === 'sinker' || part.kind === 'feeder') anchors.push(part.position);
+    }
+    return startOnPolyline(points, anchors, .4) || (line && startOnPolyline(points, [line.at(-1)], .35));
   }
 
   function bodyOf(fish, set) {
@@ -192,8 +319,15 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
     return { id, position: xyz, rotation: quaternion, scale: scale[0], body: model };
   }
 
+  function sampleLines(set, origin, tip, gearDetails, terminal, bottomLeaderAllowed) {
+    const line = sampleLine(set, origin, tip) || sampleReadyLine(set, origin, tip, terminal);
+    const belowFloat = gearDetails ? sampleBelowFloat(set, origin) : undefined;
+    const bottomLeader = bottomLeaderAllowed ? sampleBottomLeader(set, origin, line, terminal) : undefined;
+    if (line || belowFloat || bottomLeader) return { line, belowFloat, bottomLeader };
+  }
+
   return {
-    sample(fisher, origin, now, activeFight, gearDetails) {
+    sample(fisher, origin, now, activeFight, gearDetails, terminal, bottomLeaderAllowed = false) {
       const set = heldSet(fisher);
       if (set.isNull() || !isAssignable(setClass, objectClass(set))) {
         clear();
@@ -201,15 +335,18 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
       }
       if (!previousSet?.equals(set)) clear();
       previousSet = set;
-      const line = sampleLine(set, origin);
-      const belowFloat = gearDetails ? sampleBelowFloat(set, origin) : undefined;
+      const lines = sampleLines(set, origin, unity.rods?.sourceTip(), gearDetails, terminal, bottomLeaderAllowed);
       if (!activeFight && found) {
         unity.release(found.handle);
         found = null;
         searchAt = 0;
       }
       const fish = activeFight ? sampleFish(set, origin, now) : undefined;
-      if (line || belowFloat || fish) return { line, belowFloat, fish };
+      if (lines || fish) return { ...lines, fish };
+    },
+    samplePlaced(set, position, tip, terminal, bottomLeaderAllowed = false) {
+      const [x, y, z] = position;
+      return sampleLines(set, { x, y, z }, tip, true, terminal, bottomLeaderAllowed);
     },
     clear,
   };

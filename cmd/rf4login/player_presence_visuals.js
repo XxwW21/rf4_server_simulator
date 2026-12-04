@@ -58,11 +58,11 @@ function initializePresenceVisuals(bind, klass, core, unity, dataPath) {
     return findChild(unity.transform(owner), localString(presenceHandPath(left ? 'Left' : 'Right')), 0);
   }
 
-  function poseInHand(transform, hand) {
+  function poseInHand(transform, hand, reach = 1.5) {
     unity.getPosition(transform, position);
     inversePoint(hand, position, handRotation);
     const offset = [0, 4, 8].map(i => handRotation.add(i).readFloat());
-    if (!offset.every(Number.isFinite) || Math.hypot(...offset) > 1.5) return null;
+    if (!offset.every(Number.isFinite) || Math.hypot(...offset) > reach) return null;
     unity.getRotation(transform, rotation);
     unity.getRotation(hand, handRotation);
     const [x, y, z, w] = [0, 4, 8, 12].map(i => rotation.add(i).readFloat());
@@ -166,7 +166,7 @@ function initializePresenceVisuals(bind, klass, core, unity, dataPath) {
     assets.set(key, { object, handle: unity.retain(object) });
   }
 
-  function cloneDisplay(asset, parent, label, hiddenNames, now, keepAnimation = false) {
+  function cloneDisplay(asset, parent, label, hiddenNames, now, keepAnimation = false, prepare) {
     if (now < nextClone) return null;
     nextClone = now + 33;
     const holder = newObject(gameObjectClass);
@@ -178,6 +178,7 @@ function initializePresenceVisuals(bind, klass, core, unity, dataPath) {
       if (parent) setParent(goTransform(holder), parent, 0);
       const clone = cloneUnder(asset, goTransform(holder), 0);
       if (clone.isNull()) throw Error('Unable to create remote visual');
+      prepare?.(clone);
       // Keep the inactive hierarchy until Unity has removed scripts and physics.
       const all = components(clone, componentType, 0, 1, 1, 0, ptr(0));
       for (const part of arrayObjects(all, 2048)) {
@@ -297,5 +298,7 @@ function initializePresenceVisuals(bind, klass, core, unity, dataPath) {
   }
 
   return { engine, typeOf, localString, arrayObjects, nameOf, findAll, findObject: name => findObject(localString(name)), active,
-    components, goTransform, setLocalPose, handOf, poseInHand, prefab, advanceAssets, cloneDisplay, cloneMeshBranches, activate, dispose };
+    components, goTransform, setLocalPose, handOf, poseInHand, prefab,
+    assetLoadFailed: (entry, now) => (loadFailures.get(entry.asset) ?? 0) > now,
+    advanceAssets, cloneDisplay, cloneMeshBranches, activate, dispose };
 }

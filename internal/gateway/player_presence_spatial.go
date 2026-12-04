@@ -19,9 +19,10 @@ type presenceCellKey struct {
 }
 
 type presenceEntry struct {
-	sample    *presenceSample
-	cellKeys  [1 + playerPresenceMaxOwnedObjects]presenceCell
-	cellCount int
+	sample         *presenceSample
+	cellKeys       [1 + playerPresenceMaxOwnedObjects]presenceCell
+	cellCount      int
+	nextMapRefresh time.Time
 }
 
 func cellAt(x, z float64) presenceCell {
@@ -31,13 +32,15 @@ func cellAt(x, z float64) presenceCell {
 type presenceSpatial struct {
 	live      map[int64]presenceEntry
 	cells     map[presenceCellKey]map[int64]struct{}
+	scopes    map[presenceScope]map[int64]struct{}
 	nextSweep time.Time
 }
 
 func newPresenceSpatial() presenceSpatial {
 	return presenceSpatial{
-		live:  make(map[int64]presenceEntry),
-		cells: make(map[presenceCellKey]map[int64]struct{}),
+		live:   make(map[int64]presenceEntry),
+		cells:  make(map[presenceCellKey]map[int64]struct{}),
+		scopes: make(map[presenceScope]map[int64]struct{}),
 	}
 }
 
@@ -58,8 +61,21 @@ func (g *presenceSpatial) store(sample presenceSample) {
 		}
 	}
 	entry.cellCount = len(keys)
-	if old.sample == nil || old.sample.scope != sample.scope || !slices.Equal(old.cellKeys[:old.cellCount], keys) {
-		g.remove(uid)
+	sameScope := old.sample != nil && old.sample.scope == sample.scope
+	if sameScope && old.sample.session == sample.session {
+		entry.nextMapRefresh = old.nextMapRefresh
+	}
+	if !sameScope {
+		if old.sample != nil {
+			g.removeFromScope(uid, old.sample.scope)
+		}
+		if g.scopes[sample.scope] == nil {
+			g.scopes[sample.scope] = make(map[int64]struct{})
+		}
+		g.scopes[sample.scope][uid] = struct{}{}
+	}
+	if !sameScope || !slices.Equal(old.cellKeys[:old.cellCount], keys) {
+		g.removeCells(uid, old)
 		for _, cell := range keys {
 			key := presenceCellKey{sample.scope, cell}
 			if g.cells[key] == nil {
@@ -77,6 +93,19 @@ func (g *presenceSpatial) remove(uid int64) {
 		return
 	}
 	delete(g.live, uid)
+	g.removeFromScope(uid, old.sample.scope)
+	g.removeCells(uid, old)
+}
+
+func (g *presenceSpatial) removeFromScope(uid int64, scope presenceScope) {
+	members := g.scopes[scope]
+	delete(members, uid)
+	if len(members) == 0 {
+		delete(g.scopes, scope)
+	}
+}
+
+func (g *presenceSpatial) removeCells(uid int64, old presenceEntry) {
 	for _, cell := range old.cellKeys[:old.cellCount] {
 		key := presenceCellKey{old.sample.scope, cell}
 		members := g.cells[key]

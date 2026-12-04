@@ -41,16 +41,25 @@ function presenceYaw([x, y, z, w]) {
 
 function presenceMapPose(pose, toCanonical) {
   [pose.x, pose.y, pose.z] = toCanonical([pose.x, pose.y, pose.z]);
-  for (const object of pose.objects ?? []) object.position = toCanonical(object.position);
+  for (const object of pose.objects ?? []) {
+    object.position = toCanonical(object.position);
+    if (object.groundRest) object.groundRest.position = toCanonical(object.groundRest.position);
+    if (object.fishing?.line) object.fishing.line = object.fishing.line.map(toCanonical);
+    if (object.fishing?.belowFloat) object.fishing.belowFloat = object.fishing.belowFloat.map(toCanonical);
+    if (object.fishing?.bottomLeader) object.fishing.bottomLeader = object.fishing.bottomLeader.map(toCanonical);
+    for (const part of object.terminal ?? []) part.position = toCanonical(part.position);
+  }
   const fishing = pose.fishing;
   if (fishing?.line) fishing.line = fishing.line.map(toCanonical);
   if (fishing?.belowFloat) fishing.belowFloat = fishing.belowFloat.map(toCanonical);
+  if (fishing?.bottomLeader) fishing.bottomLeader = fishing.bottomLeader.map(toCanonical);
   if (fishing?.fish) fishing.fish.position = toCanonical(fishing.fish.position);
   const bobber = pose.tackle?.bobber;
   if (bobber) {
     bobber.position = toCanonical(bobber.position);
     if (bobber.render) bobber.render.position = toCanonical(bobber.render.position);
   }
+  for (const part of pose.tackle?.terminal ?? []) part.position = toCanonical(part.position);
   return pose;
 }
 
@@ -81,6 +90,10 @@ function presenceRentalBoatStance(pose, model) {
   if (Math.hypot(pose.x - .035, pose.y + .730645, pose.z + 1.616) < .6) return 'seated';
   if (Math.hypot(pose.x - .001, pose.y + .093, pose.z + .231) < .6) return 'standing';
   return null;
+}
+
+function presenceBoatWalkableDeck(boat, stance) {
+  return stance === 'standing' && (boat?.model === 'sb_tour25_ticket' || boat?.model === 'altea_ab_520_ticket');
 }
 
 function updatePresenceMotion(actor, peer, now) {

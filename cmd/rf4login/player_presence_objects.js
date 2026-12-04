@@ -12,6 +12,13 @@ const presenceRackAssets = new Map([
 ]);
 const presenceLakeBoat = 'wood_boat_rent';
 const presenceRackHidden = new Set(['fakerod']);
+function validPresenceRackHeight(model, value) {
+  if (!Array.isArray(value) || value.length !== 2) return false;
+  // Stock local Y ranges, with tolerance for the two stands' default offsets.
+  const min = model === 'rod_pod' ? .601 : .458;
+  const max = model === 'rod_pod' ? .834 : .615;
+  return value.every(height => Number.isFinite(height) && height >= min && height <= max);
+}
 const presenceBoatMeshes = [
   ['p_wood_boat/wood_boat_separated', 'p_wood_boat/wood_boat'],
   ['motor_place/dtk_omotor_ob/dtk_omotor_ob_rig'],
@@ -32,10 +39,14 @@ function initializePresenceObjects(bind, klass, assembly, unity, visual) {
   const objectClass = bind('object_get_class', 'pointer', ['pointer']);
   const findField = bind('class_get_field_from_name', 'pointer', ['pointer', 'pointer']);
   const fieldOffset = bind('field_get_offset', 'uint64', ['pointer']);
+  const getComponent = engine('GameObject::GetComponent', 'pointer', ['pointer', 'pointer']);
   const setPose = engine('Transform::SetPositionAndRotation_Injected', 'void', ['pointer', 'pointer', 'pointer']);
+  const getLocalPosition = engine('Transform::get_localPosition_Injected', 'void', ['pointer', 'pointer']);
+  const setLocalPosition = engine('Transform::set_localPosition_Injected', 'void', ['pointer', 'pointer']);
   const position = Memory.alloc(12), rotation = Memory.alloc(16);
   const racks = new Map(), displays = new Map();
   let boat, boatTemplate, vehicle, nextID = 0, rackScanAt = 0, templateScanAt = 0;
+  let groundStakes, groundStakesFailed = false;
 
   function offset(type, field, expected) {
     const info = findField(type, Memory.allocUtf8String(field));
@@ -45,6 +56,7 @@ function initializePresenceObjects(bind, klass, assembly, unity, visual) {
 
   const rackModeOffset = offset(rodPod, 'mode', 160);
   const rackItemOffset = offset(rodPod, '<nfjcgaalamm>k__BackingField', 168);
+  const rackStandOffsets = [offset(rodPod, 'standNear', 112), offset(rodPod, 'standFar', 176)];
 
   // The legacy rental BoatController owns both the occupied hull and its
   // native rider anchors. Other Boat classes must not be read with this layout.
@@ -145,6 +157,24 @@ function initializePresenceObjects(bind, klass, assembly, unity, visual) {
     }
   }
 
+  function rackStands(component) {
+    if (component.isNull() || !unity.alive(component)) return null;
+    const stands = rackStandOffsets.map(offset => component.add(offset).readPointer());
+    return stands.every(stand => !stand.isNull() && unity.alive(stand)) ? stands : null;
+  }
+
+  function readRackHeight(stands) {
+    if (!stands?.every(stand => unity.alive(stand))) return;
+    return stands.map(stand => {
+      getLocalPosition(stand, position);
+      return Math.round(position.add(4).readFloat() * 10000) / 10000;
+    });
+  }
+
+  function sameRackHeight(a, b) {
+    return a === b || (!!a && !!b && a[0] === b[0] && a[1] === b[1]);
+  }
+
   function worldPose(transform) {
     if (transform.isNull()) return null;
     unity.getPosition(transform, position);
@@ -174,6 +204,7 @@ function initializePresenceObjects(bind, klass, assembly, unity, visual) {
       return source && visual.cloneMeshBranches(source, presenceBoatMeshes, 'Remote wooden boat', now);
     }
     if (sample.kind === 'setRod') {
+      if (unity.rods?.createPlacedDisplay) return unity.rods.createPlacedDisplay(sample.model, now, sample.guide);
       const source = visual.prefab(presenceRodEntries().get(sample.model), now);
       return source && visual.cloneDisplay(source, null, 'Remote rested rod', undefined, now);
     }
@@ -182,7 +213,34 @@ function initializePresenceObjects(bind, klass, assembly, unity, visual) {
     }
     const asset = 'assets/gfx/rod_pods/' + presenceRackAssets.get(sample.model);
     const source = visual.prefab({ bundle: 'props', asset }, now);
-    return source && visual.cloneDisplay(source, null, 'Remote rodPod', presenceRackHidden, now);
+    if (!source) return null;
+    let stands;
+    const display = visual.cloneDisplay(source, null, 'Remote rodPod', presenceRackHidden, now, false, clone => {
+      // Keep only the native stand transforms after the stock script is stripped.
+      stands = rackStands(getComponent(clone, rackType));
+    });
+    if (display && stands) {
+      const initialHeight = readRackHeight(stands);
+      if (initialHeight) {
+        display.rackStands = stands;
+        display.defaultRackHeight = initialHeight;
+        display.shownRackHeight = initialHeight;
+      }
+    }
+    return display;
+  }
+
+  function applyRackHeight(display, height) {
+    if (!display.rackStands) return;
+    const target = validPresenceRackHeight(display.last.model, height) ? height : display.defaultRackHeight;
+    if (sameRackHeight(target, display.shownRackHeight)) return;
+    display.rackStands.forEach((stand, i) => {
+      if (!unity.alive(stand)) return;
+      getLocalPosition(stand, position);
+      position.add(4).writeFloat(target[i]);
+      setLocalPosition(stand, position);
+    });
+    display.shownRackHeight = target;
   }
 
   function applyPose(display, pose) {
@@ -193,6 +251,116 @@ function initializePresenceObjects(bind, klass, assembly, unity, visual) {
     visual.activate(display);
   }
 
+  function disposeDisplay(display) {
+    if (display.reel) unity.reels?.dispose(display);
+    if (display.terminalParts || display.terminal) unity.terminal?.dispose(display);
+    if (unity.fishing?.hasLines(display)) unity.fishing.disposeLines(display);
+    if (display.groundRest) visual.dispose(display.groundRest);
+    visual.dispose(display);
+  }
+
+  function samePose(a, b) {
+    return a === b || (!!a && !!b && a.position.every((v, i) => v === b.position[i]) &&
+      a.rotation.every((v, i) => v === b.rotation[i]));
+  }
+
+  function samePartPose(a, b) {
+    return samePose(a, b) && (a.scale === b.scale || a.scale?.every((value, axis) => value === b.scale?.[axis]));
+  }
+
+  function sameLureBranches(a, b) {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    return a.every((part, i) => part.slot === b[i].slot && samePartPose(part, b[i]));
+  }
+
+  function sameTerminal(a, b) {
+    if (a === b) return true;
+    if (a?.length !== b?.length || !a || !b) return false;
+    return a.every((part, i) => {
+      const other = b[i];
+      return part.kind === other.kind && part.model === other.model && samePartPose(part, other) &&
+        sameLureBranches(part.branches, other.branches);
+    });
+  }
+
+  function drawGroundRest(display, now, revision) {
+    const pose = display.last.groundRest;
+    let rest = display.groundRest;
+    if (rest && (!pose || !unity.alive(rest.holder))) {
+      visual.dispose(rest);
+      display.groundRest = rest = null;
+    }
+    if (!pose || groundStakesFailed) return;
+    try {
+      groundStakes ??= unity.initializeGroundStakes?.();
+      if (!rest) {
+        rest = groundStakes?.createDisplay(now);
+        if (!rest) return;
+        display.groundRest = rest;
+      }
+      if (!rest.visible || !samePose(rest.shown, pose) || rest.revision !== revision) {
+        applyPose(rest, pose);
+        rest.shown = pose;
+        rest.revision = revision;
+      }
+    } catch (error) {
+      groundStakesFailed = true;
+      if (rest) visual.dispose(rest);
+      display.groundRest = null;
+      console.error('同图地插显示失败: ' + error.message);
+    }
+  }
+
+  function drawPlacedReel(display, now) {
+    if (!unity.reels || display.reelFailed) return;
+    const sample = display.last.reel;
+    if (!sample && !display.reel) return;
+    try {
+      unity.reels.apply(display, sample, now, display);
+    } catch (error) {
+      display.reelFailed = true;
+      unity.reels.dispose(display);
+      console.error('同图摆放渔轮显示失败: ' + error.message);
+    }
+  }
+
+  function drawPlacedTerminal(display, now) {
+    if (!unity.terminal || !display.visible || display.terminalFailed) return;
+    const parts = display.last.terminal;
+    if (!parts?.length && !display.terminalParts?.length) return;
+    try {
+      if (parts !== display.terminalParts) {
+        unity.terminal.apply(display, parts ?? [], now);
+        display.terminalParts = parts;
+      }
+      unity.terminal.frame(display, now);
+    } catch (error) {
+      display.terminalFailed = true;
+      unity.terminal.dispose(display);
+      console.error('同图摆放钓组末端显示失败: ' + error.message);
+    }
+  }
+
+  function drawPlacedFishing(display, now) {
+    if (!unity.fishing || !display.visible || display.fishingFailed) return;
+    if (!display.fishingSample && !unity.fishing.hasLines(display)) return;
+    try {
+      if (display.fishingSample !== display.appliedFishing) {
+        unity.fishing.applyLines(display, display.fishingSample, now);
+        display.appliedFishing = display.fishingSample;
+      }
+      if (unity.rods && display.lineTip === undefined) {
+        display.lineTip = display.tip ?? unity.rods.tipTransform(display.clone) ?? null;
+      }
+      unity.fishing.framePlaced(display, now, unity.rods?.tipPosition(display.lineTip));
+    } catch (error) {
+      display.fishingFailed = true;
+      unity.fishing.disposeLines(display);
+      console.error('同图摆放竿鱼线显示失败: ' + error.message);
+    }
+  }
+
   function receive(objects, now) {
     const seen = new Set();
     for (const sample of objects) {
@@ -200,8 +368,9 @@ function initializePresenceObjects(bind, klass, assembly, unity, visual) {
       const key = sample.ownerUid + ':' + sample.id;
       seen.add(key);
       let display = displays.get(key);
-      if (display && (display.last.model !== sample.model || !unity.alive(display.holder))) {
-        visual.dispose(display);
+      if (display && (display.last.model !== sample.model || display.last.guide !== sample.guide ||
+          !unity.alive(display.holder))) {
+        disposeDisplay(display);
         displays.delete(key);
         display = null;
       }
@@ -210,8 +379,11 @@ function initializePresenceObjects(bind, klass, assembly, unity, visual) {
         if (!display) continue;
         display.shown = sample;
         displays.set(key, display);
-      } else if (sample.position.every((v, i) => v === display.source.position[i]) &&
-          sample.rotation.every((v, i) => v === display.source.rotation[i])) {
+      }
+      display.fishingSample = sample.fishing;
+      if (display.source && samePose(sample, display.source) && samePose(sample.groundRest, display.source.groundRest) &&
+          sample.reel?.model === display.source.reel?.model && samePose(sample.reel, display.source.reel) &&
+          sameTerminal(sample.terminal, display.source.terminal) && sameRackHeight(sample.rackHeight, display.source.rackHeight)) {
         continue;
       }
       display.last = sample;
@@ -221,16 +393,20 @@ function initializePresenceObjects(bind, klass, assembly, unity, visual) {
     }
     for (const [key, display] of displays) {
       if (seen.has(key)) continue;
-      visual.dispose(display);
+      disposeDisplay(display);
       displays.delete(key);
     }
   }
 
   function frame(now) {
     const revision = unity.worldRevision?.() ?? 0;
-    for (const display of displays.values()) {
+    for (const [key, display] of displays) {
       const { from, last, at } = display;
-      if (!unity.alive(display.holder)) continue;
+      if (!unity.alive(display.holder)) {
+        disposeDisplay(display);
+        displays.delete(key);
+        continue;
+      }
       let pose = last;
       if ((last.kind === 'boat' || last.kind === 'vehicle') && now - at < 125 && from !== last) {
         const delta = last.position.map((v, i) => v - from.position[i]);
@@ -243,14 +419,21 @@ function initializePresenceObjects(bind, klass, assembly, unity, visual) {
           pose = { position: from.position.map((v, i) => v + delta[i] * t), rotation: q.map(v => v / norm) };
         }
       }
+      if (last.kind === 'rodPod') applyRackHeight(display, last.rackHeight);
       if (pose !== display.shown || !display.visible || display.revision !== revision) applyPose(display, pose);
       display.revision = revision;
       display.shown = pose;
+      if (last.kind === 'setRod') {
+        drawGroundRest(display, now, revision);
+        drawPlacedReel(display, now);
+        drawPlacedTerminal(display, now);
+        drawPlacedFishing(display, now);
+      }
     }
   }
 
   return {
-    sample(aboard, fisher, now, withVehicles) {
+    sample(aboard, fisher, now, withVehicles, withRackHeight) {
       if (now - rackScanAt >= 750) {
         rackScanAt = now;
         scanRacks();
@@ -259,7 +442,13 @@ function initializePresenceObjects(bind, klass, assembly, unity, visual) {
       for (const rack of racks.values()) {
         if (!unity.alive(rack.component) || !active(rack.object) || !placed(rack.component)) continue;
         const pose = readPose(rack);
-        if (pose) objects.push(pose);
+        if (!pose) continue;
+        if (withRackHeight) {
+          rack.stands ??= rackStands(rack.component);
+          const height = readRackHeight(rack.stands);
+          if (validPresenceRackHeight(rack.model, height)) pose.rackHeight = height;
+        }
+        objects.push(pose);
       }
       const rider = aboard ? occupiedBoat(fisher) : null;
       if (rider) {

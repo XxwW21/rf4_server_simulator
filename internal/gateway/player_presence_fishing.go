@@ -1,13 +1,22 @@
 package gateway
 
-import "math"
+import (
+	"context"
+	"math"
+	"time"
+
+	"rf4server/internal/store"
+)
 
 const (
-	playerPresenceFishingRange   = 60
-	playerPresenceMaxFishing     = 6
-	playerPresenceMaxLinePoints  = 8
-	playerPresenceMaxCastRange   = 500
-	playerPresenceMaxTipDistance = 24
+	playerPresenceFishingRange             = 60
+	playerPresenceMaxFishing               = 6
+	playerPresenceMaxPlacedLines           = 4
+	playerPresenceMaxLinePoints            = 8
+	playerPresenceMaxCastRange             = 500
+	playerPresenceMaxTipDistance           = 24
+	playerPresenceMaxBottomLeaderLength    = 52
+	playerPresenceBottomLeaderJoinDistance = 2
 )
 
 type presenceFishTransform struct {
@@ -18,18 +27,22 @@ type presenceFishTransform struct {
 	ID       string    `json:"id"`
 }
 
+type presenceFishingLines struct {
+	Line         [][]float64 `json:"line,omitempty"`
+	BelowFloat   [][]float64 `json:"belowFloat,omitempty"`
+	BottomLeader [][]float64 `json:"bottomLeader,omitempty"`
+}
+
 type presenceFishingInput struct {
-	Line       [][]float64            `json:"line,omitempty"`
-	BelowFloat [][]float64            `json:"belowFloat,omitempty"`
-	Fish       *presenceFishTransform `json:"fish,omitempty"`
+	presenceFishingLines
+	Fish *presenceFishTransform `json:"fish,omitempty"`
 }
 
 type presenceFishing struct {
-	Line       [][]float64         `json:"line,omitempty"`
-	BelowFloat [][]float64         `json:"belowFloat,omitempty"`
-	Fish       *presenceFishVisual `json:"fish,omitempty"`
-	rod        string
-	fish       *presenceFishTransform
+	presenceFishingLines
+	Fish *presenceFishVisual `json:"fish,omitempty"`
+	rod  string
+	fish *presenceFishTransform
 }
 
 type presenceFishVisual struct {
@@ -52,9 +65,8 @@ func validFishingPoint(point []float64, pose presencePeer, maxDistance float64) 
 	return dx*dx+dy*dy+dz*dz <= maxDistance*maxDistance
 }
 
-func (input presenceFishingInput) valid(pose presencePeer) bool {
-	if len(input.Line) > playerPresenceMaxLinePoints || len(input.Line) == 1 ||
-		len(input.Line) == 0 && len(input.BelowFloat) == 0 && input.Fish == nil {
+func (input presenceFishingLines) valid(pose presencePeer) bool {
+	if len(input.Line) > playerPresenceMaxLinePoints || len(input.Line) == 1 {
 		return false
 	}
 	if len(input.BelowFloat) > playerPresenceMaxLinePoints || len(input.BelowFloat) == 1 || !pose.GearDetails && len(input.BelowFloat) != 0 {
@@ -74,6 +86,34 @@ func (input presenceFishingInput) valid(pose presencePeer) bool {
 			return false
 		}
 	}
+	if len(input.BottomLeader) == 1 || len(input.BottomLeader) > playerPresenceMaxLinePoints {
+		return false
+	}
+	length := 0.0
+	for i, point := range input.BottomLeader {
+		if !validFishingPoint(point, pose, playerPresenceMaxCastRange) {
+			return false
+		}
+		if i > 0 {
+			prev := input.BottomLeader[i-1]
+			length += math.Hypot(math.Hypot(point[0]-prev[0], point[1]-prev[1]), point[2]-prev[2])
+		}
+	}
+	if length > playerPresenceMaxBottomLeaderLength {
+		return false
+	}
+	return true
+}
+
+func (input presenceFishingLines) empty() bool {
+	return len(input.Line) == 0 && len(input.BelowFloat) == 0 && len(input.BottomLeader) == 0
+}
+
+func (input presenceFishingInput) valid(pose presencePeer) bool {
+	if !input.presenceFishingLines.valid(pose) ||
+		!pose.BottomLeaderDisplay && len(input.BottomLeader) != 0 || input.empty() && input.Fish == nil {
+		return false
+	}
 	if fish := input.Fish; fish != nil {
 		if !validFishingPoint(fish.Position, pose, playerPresenceMaxCastRange) || len(fish.Rotation) != 4 ||
 			!(fish.Scale >= .02 && fish.Scale <= 24) || !presenceFishGUID.MatchString(fish.ID) ||
@@ -89,13 +129,51 @@ func (input presenceFishingInput) valid(pose presencePeer) bool {
 	return true
 }
 
-func (p *presencePeer) bindFishing(owner *clientSession, rodGUID string) {
+func (input presenceFishingLines) validPlaced(position []float64) bool {
+	origin := presencePeer{X: position[0], Y: position[1], Z: position[2], GearDetails: true}
+	if input.empty() || !input.valid(origin) {
+		return false
+	}
+	if len(input.BelowFloat) != 0 {
+		point := input.BelowFloat[0]
+		anchor := presencePeer{X: point[0], Y: point[1], Z: point[2]}
+		for _, point := range input.BelowFloat[1:] {
+			if !validFishingPoint(point, anchor, 52) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (input *presenceFishingLines) bindBottomLeader(mounted presenceMountedTerminals, terminal []presenceTerminalPart) {
+	if len(input.BottomLeader) == 0 {
+		return
+	}
+	if mounted.hasBottomWeight() {
+		top := input.BottomLeader[0]
+		anchor := presencePeer{X: top[0], Y: top[1], Z: top[2]}
+		if len(input.Line) != 0 && validFishingPoint(input.Line[len(input.Line)-1], anchor, playerPresenceBottomLeaderJoinDistance) {
+			return
+		}
+		for _, part := range terminal {
+			if (part.Kind == "sinker" || part.Kind == "feeder") && validFishingPoint(part.Position, anchor, playerPresenceBottomLeaderJoinDistance) {
+				return
+			}
+		}
+	}
+	input.BottomLeader = nil
+}
+
+func (p *presencePeer) bindFishing(ctx context.Context, db *store.DB, owner *clientSession, rodGUID string, now time.Time) {
 	f := p.Fishing
 	if f == nil {
 		return
 	}
 	f.rod = rodGUID
-	if f.rod == "" || p.Animation == nil || p.Animation.Parameters.Flags&1 == 0 {
+	hasHeldAnimation := p.Animation != nil && p.Animation.Parameters.Flags&1 != 0
+	hasMountedTerminal := p.Tackle != nil && len(p.Tackle.Terminal) != 0
+	if f.rod == "" || !hasHeldAnimation && !hasMountedTerminal {
 		p.Fishing = nil
 		return
 	}
@@ -120,7 +198,15 @@ func (p *presencePeer) bindFishing(owner *clientSession, rodGUID string) {
 			}
 		}
 	}
-	if len(f.Line) == 0 && len(f.BelowFloat) == 0 && f.Fish == nil {
+	if len(f.BottomLeader) != 0 {
+		models := owner.presenceRod.rigModels(ctx, db, p.UID, rodGUID, now, true)
+		var terminal []presenceTerminalPart
+		if p.Tackle != nil {
+			terminal = p.Tackle.Terminal
+		}
+		f.bindBottomLeader(models.terminal, terminal)
+	}
+	if f.empty() && f.Fish == nil {
 		p.Fishing = nil
 	}
 }
@@ -131,6 +217,7 @@ func (p presencePeer) visibleFishing(observer presencePeer, owner *clientSession
 		return nil
 	}
 	if (observer.GearDetails && observer.TackleDisplay || len(p.Fishing.BelowFloat) == 0) &&
+		(observer.BottomLeaderDisplay || len(p.Fishing.BottomLeader) == 0) &&
 		(p.Fishing.Fish == nil || owner.presenceFish.lookup(p.Fishing.rod, p.Fishing.Fish.ID).GUID != "") {
 		return p.Fishing
 	}
@@ -138,10 +225,13 @@ func (p presencePeer) visibleFishing(observer presencePeer, owner *clientSession
 	if !observer.GearDetails || !observer.TackleDisplay {
 		visible.BelowFloat = nil
 	}
+	if !observer.BottomLeaderDisplay {
+		visible.BottomLeader = nil
+	}
 	if f := visible.Fish; f != nil && owner.presenceFish.lookup(visible.rod, f.ID).GUID == "" {
 		visible.Fish = nil
 	}
-	if len(visible.Line) == 0 && len(visible.BelowFloat) == 0 && visible.Fish == nil {
+	if visible.empty() && visible.Fish == nil {
 		return nil
 	}
 	return &visible

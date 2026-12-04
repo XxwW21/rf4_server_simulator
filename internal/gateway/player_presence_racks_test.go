@@ -1,11 +1,44 @@
 package gateway
 
 import (
+	"math"
 	"slices"
 	"testing"
 
 	"rf4server/internal/store"
 )
+
+func TestPlayerPresenceRackHeightBounds(t *testing.T) {
+	for _, group := range []struct {
+		model     string
+		low, high float64
+	}{
+		{"rod_pod", .601, .834},
+		{"rod_pod_03al", .458, .615},
+	} {
+		rack := presenceObjectPose{ID: 1, Kind: "rodPod", Model: group.model,
+			Position: []float64{0, 0, 0}, Rotation: []float64{0, 0, 0, 1}}
+		rack.RackHeight = []float64{group.low, group.high}
+		if !rack.valid() {
+			t.Errorf("%s rejected its inclusive stock height range %v", group.model, rack.RackHeight)
+		}
+		for _, bad := range [][]float64{
+			{group.low}, {group.low, group.high, group.high},
+			{group.low - .001, group.high}, {group.low, group.high + .001},
+			{math.NaN(), group.high}, {group.low, math.Inf(1)},
+		} {
+			rack.RackHeight = bad
+			if rack.valid() {
+				t.Errorf("%s accepted invalid height data %v", group.model, bad)
+			}
+		}
+	}
+	boat := presenceObjectPose{ID: 1, Kind: "boat", Model: presenceWoodBoat,
+		Position: []float64{0, 0, 0}, Rotation: []float64{0, 0, 0, 1}, RackHeight: []float64{.5, .6}}
+	if boat.valid() {
+		t.Error("a non-rack object accepted rack heights")
+	}
+}
 
 func TestPlayerPresenceRackOwnershipUsesCatalogIdentity(t *testing.T) {
 	db := openGateTestDB(t)
