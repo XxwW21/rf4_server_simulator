@@ -326,15 +326,33 @@ details.advanced>summary small{font-weight:400;color:var(--muted)}
 /* 鱼群区域编辑器 */
 .zmap{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:16px;align-items:start}
 .zmap.no-map{grid-template-columns:minmax(0,1fr) 420px}
+.zmap-main{min-width:0;display:flex;flex-direction:column;gap:10px}
+/* 生态编辑器顶部工具栏：活动区 / 热点区 / 水域 */
+.zmap-viewbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 8px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)}
+.zmap-viewbar-title{font-weight:700;font-size:13px;margin:0 8px 0 4px;color:var(--text)}
+.zmap-viewbar button{display:flex;gap:6px;align-items:center;padding:7px 13px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface-3);color:var(--text-2);font-weight:600;font-size:12px;cursor:pointer;transition:.15s}
+.zmap-viewbar button:hover{border-color:var(--accent);color:var(--text)}
+.zmap-viewbar button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .zmap-canvas{position:relative;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#071019}
 .zmap-stage{position:relative;width:100%;aspect-ratio:1/1;max-height:calc(100vh - 330px);min-height:360px;overflow:hidden;touch-action:none;cursor:crosshair;user-select:none}
 .zmap-inner{position:absolute;left:0;top:0;width:2048px;height:2048px;transform-origin:0 0}
 .zmap-inner>img,.zmap-inner>canvas{position:absolute;left:0;top:0;width:2048px;height:2048px;pointer-events:none}
-.zmap-tools{position:absolute;left:10px;top:10px;z-index:2;display:flex;flex-direction:column;gap:2px;padding:4px;background:rgba(14,19,26,.94);border:1px solid var(--line-strong);border-radius:10px;box-shadow:0 6px 20px #0008}
+/* 画布左右对称浮层：左侧工具+画笔大小，右侧保存等操作；中间地图和详情面板不被占用。 */
+.zmap-left{position:absolute;left:10px;top:10px;z-index:3;display:flex;flex-direction:column;gap:8px;max-height:calc(100% - 60px);overflow-y:auto;scrollbar-width:thin}
+.zmap-tools{position:relative;z-index:2;display:flex;flex-direction:column;gap:2px;padding:4px;background:rgba(14,19,26,.94);border:1px solid var(--line-strong);border-radius:10px;box-shadow:0 6px 20px #0008}
 .zmap-tools button{width:36px;height:36px;border:0;border-radius:7px;background:none;color:var(--text-2);display:grid;place-items:center}
 .zmap-tools button:hover{background:var(--surface-4);color:var(--text)}
 .zmap-tools button.on{background:var(--accent);color:var(--accent-ink)}
 .zmap-tools hr{border:0;border-top:1px solid var(--line-strong);margin:3px 4px}
+.zmap-brush{flex:none;padding:7px 6px;background:rgba(14,19,26,.94);border:1px solid var(--line-strong);border-radius:10px;box-shadow:0 6px 20px #0008}
+.zmap-brush-label{font-size:11px;color:var(--muted);text-align:center;margin-bottom:5px}
+.zmap-brush-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:3px}
+.zmap-brush-grid button{height:26px;border:0;border-radius:6px;background:var(--surface-3);color:var(--text-2);font-size:11px;cursor:pointer}
+.zmap-brush-grid button:hover{background:var(--surface-4);color:var(--text)}
+.zmap-brush-grid button.on{background:var(--accent);color:var(--accent-ink)}
+.zmap-actions{position:absolute;right:10px;top:10px;z-index:3;display:flex;flex-direction:column;gap:6px;padding:8px;background:rgba(14,19,26,.94);border:1px solid var(--line-strong);border-radius:10px;box-shadow:0 6px 20px #0008;max-height:calc(100% - 60px);overflow-y:auto;scrollbar-width:thin}
+.zmap-actions .btn{justify-content:center;white-space:nowrap;margin:0}
+.zmap-action-sep{height:1px;background:var(--line-strong);margin:2px 0}
 .zmap-guide{position:absolute;left:50%;top:18px;transform:translateX(-50%);z-index:1;pointer-events:none;display:flex;flex-direction:column;gap:2px;align-items:center;padding:12px 18px;border-radius:10px;background:rgba(14,19,26,.92);border:1px solid var(--line-strong);font-size:12.5px;color:var(--muted);text-align:center}
 .zmap-guide b{color:var(--text);font-size:13.5px}
 .zmap-status{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:8px 12px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);background:var(--surface-2);min-height:44px}
@@ -375,3 +393,27 @@ details.advanced>summary small{font-weight:400;color:var(--muted)}
 }
 .grade-ratio-handle:disabled { opacity: .55; cursor: default; }
 .grade-ratio-handle:focus-visible { outline: 2px solid var(--accent); border-radius: 4px; }
+
+/* ==========================================================================
+   生态编辑器 × VS 官方主题兼容层
+   theme-aerial.css 在 app.css 之后加载：它把 .zmap 强制改成单列（右侧详情栏
+   掉到底部），又把全站按钮刷成墨黑实底（画笔尺寸的深色按钮/边框看不见）。
+   这里用专用类 + #view 提高特异性，只影响生态编辑器，不改官方主题文件。
+   ========================================================================== */
+.zmap.eco-zmap{grid-template-columns:minmax(0,1fr) 360px!important;gap:14px!important;align-items:start!important}
+@media(min-width:1360px){.zmap.eco-zmap{grid-template-columns:minmax(0,1fr) 400px!important}}
+.zmap.eco-zmap .zmap-side{position:sticky!important;top:20px!important;max-height:max(440px,calc(100vh - 280px))!important}
+.zmap.eco-zmap .zside-edit{max-height:max(440px,calc(100vh - 280px))!important}
+@media(max-width:760px){
+  .zmap.eco-zmap,.zmap.eco-zmap.no-map{grid-template-columns:minmax(0,1fr)!important}
+  .zmap.eco-zmap .zmap-side{position:static!important;max-height:none!important}
+  .zmap.eco-zmap .zside-edit{max-height:none!important}
+}
+/* 画笔面板：固定黑底黑框 + 深灰按钮浅边，不跟随官方浅色令牌 */
+#view .zmap-brush{background:rgba(14,19,26,.96)!important;border:1px solid #000!important;border-radius:10px!important;
+  box-shadow:0 0 0 1px rgba(255,255,255,.18),0 6px 20px #0008!important}
+#view .zmap-brush-label{color:#c8d2dd!important}
+#view .zmap-brush-grid button{height:26px;border:1px solid #45566b!important;border-radius:6px!important;
+  background:#19212c!important;color:#c8d2dd!important;font-size:11px!important}
+#view .zmap-brush-grid button:hover{background:#222c38!important;color:#e7ecf2!important}
+#view .zmap-brush-grid button.on{background:#4cb3d4!important;border-color:#4cb3d4!important;color:#06131a!important}

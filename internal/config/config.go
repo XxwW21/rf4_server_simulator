@@ -82,6 +82,7 @@ type Gateway struct {
 }
 
 type Game struct {
+	Region        string  `yaml:"-"`      // Derived from Gateway.Region; not a separate configuration option.
 	Tunnel        Tunnel  `yaml:"tunnel"` // 与 Gateway.Tunnel 相同配置
 	ObsAddr       string  `yaml:"obs_addr"`
 	DefaultUserid int64   `yaml:"default_userid"` // 单账号模式下使用的固定 userid
@@ -193,6 +194,7 @@ func Load(path string) (*Config, error) {
 	cfg.applyEnvOverrides()
 	cfg.Gateway.Region = PlayerRegion
 	cfg.Launcher.GameRegion = PlayerRegion
+	cfg.Game.Region = cfg.Gateway.Region
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}

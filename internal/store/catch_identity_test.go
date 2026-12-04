@@ -28,6 +28,11 @@ func openCatchHistoryDBAtVersion(t *testing.T, version int64) *DB {
 		if migrationVersion(name) > version {
 			continue
 		}
+		if name == fishLeaderboardMigration {
+			if err := ensureStoreColumns(context.Background(), db.SQL, fishLeaderboardColumns); err != nil {
+				t.Fatal(err)
+			}
+		}
 		body, err := fs.ReadFile(migrationsFS, name)
 		if err != nil {
 			t.Fatal(err)

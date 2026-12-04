@@ -843,15 +843,19 @@ func registerMailHandlers(d *Dispatch) {
 //
 // 指令：{"op":"kick","uid":N} / {"op":"grant_item","uid":N,"item_id":"x","qty":1}
 //       {"op":"send_mail","uid":N,"text":"..","items":[{item_id,qty}]}
+//       {"op":"delete_profile","uid":N,"admin":".."}
 //       {"op":"broadcast","text":".."}
 
 // AdminCommand 表示管理后台投递的指令。
 type AdminCommand struct {
 	Op           string              `json:"op"`
 	UID          int64               `json:"uid,omitempty"`
+	Admin        string              `json:"admin,omitempty"`   // delete_profile：受理该请求的管理员，用于完成态审计
+	Attempt      int                 `json:"attempt,omitempty"` // delete_profile：执行失败后的重试次数
 	ItemID       string              `json:"item_id,omitempty"`
 	Qty          int64               `json:"qty,omitempty"`
 	Text         string              `json:"text,omitempty"`
+	Loc          string              `json:"loc,omitempty"` // rebuild_fish_active_zones：要重掷的水域
 	Items        []store.MailItem    `json:"items,omitempty"`
 	GUIDs        []string            `json:"guids,omitempty"`
 	Keepnet      *store.KeepnetEntry `json:"keepnet,omitempty"`
@@ -907,6 +911,58 @@ func (s *Server) execAdminCmd(cmd *AdminCommand) {
 		for _, sess := range s.sessionsForUID(cmd.UID) {
 			sess.Close("admin_kick")
 			s.log.Info("管理指令：踢下线", "uid", cmd.UID)
+		}
+	case "delete_profile":
+		// 必须先关会话：Close 会回写欢乐时光、酒兴、钓鱼游等玩家行，
+		// 反过来做会把刚删掉的数据重新写回来。
+		sessions := s.sessionsForUID(cmd.UID)
+		for _, sess := range sessions {
+			sess.Close("admin_delete_profile")
+		}
+		p, perr := s.DB.GetProfile(ctx, cmd.UID)
+		if perr != nil && !errors.Is(perr, sql.ErrNoRows) {
+			// 读不到名字不能影响删除本身，但审计 detail 不能因此落空。
+			s.log.Warn("管理指令：读取待删档案名失败", "uid", cmd.UID, "err", perr)
+		}
+		n, err := s.DB.DeletePlayerProfile(ctx, cmd.UID)
+		if err != nil && !errors.Is(err, store.ErrPlayerNotFound) {
+			s.log.Warn("管理指令：删除玩家档案失败", "uid", cmd.UID, "sessions", len(sessions), "err", err)
+			// 队列行已出队；失败后重试一次，避免一次瞬时锁冲突让删除彻底丢失。
+			if cmd.Attempt < 1 {
+				retry := *cmd
+				retry.Attempt++
+				if payload, jerr := json.Marshal(retry); jerr == nil {
+					qctx, qcancel := context.WithTimeout(context.Background(), 2*time.Second)
+					if qerr := s.DB.QueuePush(qctx, string(payload)); qerr != nil {
+						s.log.Warn("管理指令：删除失败后重新入队失败", "uid", cmd.UID, "err", qerr)
+					} else {
+						s.log.Info("管理指令：删除失败，已重新入队重试", "uid", cmd.UID, "attempt", retry.Attempt)
+					}
+					qcancel()
+				}
+			}
+			break
+		}
+		// 档案已消失，进程内 per-UID 缓存必须一起清掉：本机固定 UID / IP 映射
+		// 玩家重登会复用 uid，旧钓竿状态与旧地图不能留给新档案。
+		s.clearPlayerRuntimeState(cmd.UID)
+		admin := cmd.Admin
+		if admin == "" {
+			admin = "system"
+		}
+		name := "（档案已删除）"
+		if p != nil && p.Name != "" {
+			name = p.Name
+		}
+		auditCtx, auditCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		if aerr := s.DB.WritePlayerDeleteDoneAudit(auditCtx, admin, strconv.FormatInt(cmd.UID, 10), name); aerr != nil {
+			s.log.Warn("管理指令：删除完成审计写入失败", "uid", cmd.UID, "err", aerr)
+		}
+		auditCancel()
+		if err != nil {
+			s.log.Info("管理指令：删除玩家档案（档案已不存在）", "uid", cmd.UID, "sessions", len(sessions))
+		} else {
+			s.log.Info("管理指令：删除玩家档案", "uid", cmd.UID, "sessions", len(sessions), "rows", n)
 		}
 	case "grant_item":
 		rows, err := s.grantItemUnits(ctx, cmd.UID, cmd.ItemID, "backpack", cmd.Qty)
@@ -1055,6 +1111,24 @@ func (s *Server) execAdminCmd(cmd *AdminCommand) {
 		s.fishZoneCache = nil
 		s.fishZoneMu.Unlock()
 		s.log.Info("管理指令：区域鱼种名册已刷新")
+	case "reload_fish_paint":
+		s.invalidateFishPaint()
+		s.invalidateFishActiveZones()
+		s.invalidateFishActiveBoosts()
+		if s.DB != nil && s.tunableF("fish_active_zone_enabled", 0) == 1 {
+			s.RebuildFishActiveZonesForAllLocs(s.dbCtx())
+		}
+		s.log.Info("管理指令：鱼群画笔分布已刷新")
+	case "invalidate_fish_active_zones":
+		// 手动改倍率/移动活跃区：只丢缓存，不重掷、不碰 3 天周期。
+		s.invalidateFishActiveZones()
+		s.invalidateFishActiveBoosts()
+	case "rebuild_fish_active_zones":
+		// 水域标记变更后按新水域落点重掷本图活跃区，epoch/salt 不变。
+		s.invalidateFishPaint()
+		s.invalidateFishActiveBoosts()
+		s.RebuildFishActiveZonesForLoc(s.dbCtx(), cmd.Loc)
+		s.log.Info("管理指令：活跃区已按水域标记重掷", "水域", cmd.Loc)
 	case "fish_tv_test":
 		// 鱼汛通道探测：向指定玩家（0=全部在线会话）推送一条测试消息。
 		var targets []*Session

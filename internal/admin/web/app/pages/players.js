@@ -117,7 +117,40 @@ export default async function players(params, scope) {
   document.addEventListener('rf4:login', resume);
   scope.setPageCleanup(() => { clearInterval(poll); document.removeEventListener('rf4:login', resume); });
   const meta = `UID ${p.uid} · Lv.${p.level} · 经验 ${fmt(p.xp)} · 物品 ${p.item_count || 0} · 鱼护 ${p.keepnet_count || 0} · 邮箱 ${p.mail_count || 0}`;
-  const actRow = h('div', { class: 'row', style: { gap: '8px', margin: '0 0 14px', padding: '0', borderBottom: '0', flexWrap: 'nowrap', justifyContent: 'flex-start' } },
+
+  const deleteLabel = h('span', { text: '删除玩家档案' });
+  const deleteBusy = h('span', { text: '删除中…', hidden: true });
+  const deleteBtn = h('button', {
+    type: 'button', class: 'btn danger sm',
+    onclick: async () => {
+      if (!(await confirmDialog({
+        title: '删除玩家档案？',
+        desc: '确定要永久删除当前玩家的全部档案信息吗？此操作不可撤销',
+        confirm: '确认删除',
+        danger: true,
+      }))) return;
+      deleteBtn.disabled = true;
+      deleteBtn.classList.add('is-loading');
+      deleteBtn.setAttribute('aria-busy', 'true');
+      deleteLabel.hidden = true;
+      deleteBusy.hidden = false;
+      try {
+        await post('/api/players/delete', { uid: p.uid });
+        toast('删除成功');
+        // 删除已生效，未保存的档案草稿也失去意义：直接回列表，不再触发离开确认。
+        replaceHash('#players');
+        render();
+      } catch (e) {
+        deleteBtn.disabled = false;
+        deleteBtn.classList.remove('is-loading');
+        deleteBtn.removeAttribute('aria-busy');
+        deleteLabel.hidden = false;
+        deleteBusy.hidden = true;
+        toast(errText(e), 'bad');
+      }
+    },
+  }, icon('trash'), deleteLabel, deleteBusy);
+  const actRow = h('div', { class: 'row', style: { gap: '8px', margin: '0 0 14px', padding: '0', borderBottom: '0', flexWrap: 'wrap', justifyContent: 'flex-start' } },
     btn('发邮件', () => navigate('mail', p.uid), 'sm', { icon: 'mail' }),
     btn('踢下线', async () => {
       if (!(await confirmDialog({ title: `把「${p.name}」踢下线？`, desc: '玩家会被断开连接，可以马上重新登录。', confirm: '踢下线' }))) return;
@@ -127,7 +160,8 @@ export default async function players(params, scope) {
       const ban = !p.banned;
       if (!(await confirmDialog({ title: ban ? `封禁「${p.name}」？` : `解除对「${p.name}」的封禁？`, desc: ban ? '封禁后这个玩家无法登录游戏。' : '解除后玩家可以正常登录。', confirm: ban ? '封禁' : '解除封禁', danger: ban }))) return;
       try { await post('/api/players/ban', { uid: p.uid, banned: ban }); toast(ban ? '已封禁' : '已解除封禁'); render(); } catch (e) { toast(errText(e), 'bad'); }
-    }, p.banned ? 'ghost sm' : 'danger sm'));
+    }, p.banned ? 'ghost sm' : 'danger sm'),
+    deleteBtn);
 
   const builders = { profile, items, keepnet, records, skills, mail };
   const pane = builders[tab](p, reload, scope.setLeaveGuard);

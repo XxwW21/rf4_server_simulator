@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -86,6 +87,18 @@ type CompetitionCatch struct {
 	Species, Water, Power                 string
 }
 
+type CompetitionStanding struct {
+	UID, Team, Rank, Score, Prize int64
+	Best                          CompetitionCatch
+	Highlights                    []CompetitionCatch
+}
+
+// CompetitionMatchResults is the sealed payload of competition_final.
+type CompetitionMatchResults struct {
+	Players []CompetitionStanding
+	Teams   [2]CompetitionStanding
+}
+
 type competitionCatchReader interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
@@ -158,6 +171,84 @@ func (d *DB) CompetitionCareer(ctx context.Context, uid int64) (played, won int6
 	err = d.SQL.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(SUM(rank=1),0) FROM competition_result WHERE uid=?`, uid).
 		Scan(&played, &won)
 	return
+}
+
+func prepareCompetitionProfileDeletion(ctx context.Context, tx *sql.Tx, uid int64) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM competition WHERE owner=? AND state IN (1,5)`, uid)
+	if err != nil {
+		return err
+	}
+	var cancelled []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		cancelled = append(cancelled, id)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range cancelled {
+		if err := refundCompetitionTickets(ctx, tx, id, 0); err != nil {
+			return err
+		}
+	}
+
+	rows, err = tx.QueryContext(ctx, `SELECT f.comp_id,f.payload FROM competition_final f JOIN competition c ON c.id=f.comp_id
+		WHERE c.owner<>?1 AND c.id IN (SELECT comp_id FROM competition_member WHERE uid=?1
+		UNION SELECT comp_id FROM competition_result WHERE uid=?1)`, uid)
+	if err != nil {
+		return err
+	}
+	type sealedRoom struct {
+		id, payload string
+	}
+	var finals []sealedRoom
+	for rows.Next() {
+		var room sealedRoom
+		if err := rows.Scan(&room.id, &room.payload); err != nil {
+			rows.Close()
+			return err
+		}
+		finals = append(finals, room)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, room := range finals {
+		var result CompetitionMatchResults
+		if err := json.Unmarshal([]byte(room.payload), &result); err != nil {
+			return err
+		}
+		result.Players = slices.DeleteFunc(result.Players, func(st CompetitionStanding) bool { return st.UID == uid })
+		for i := range result.Teams {
+			team := &result.Teams[i]
+			if team.Best.UID == uid {
+				team.Best.UID = 0
+			}
+			for j := range team.Highlights {
+				if team.Highlights[j].UID == uid {
+					team.Highlights[j].UID = 0
+				}
+			}
+		}
+		payload, err := json.Marshal(result)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE competition_final SET payload=? WHERE comp_id=?`, string(payload), room.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // FinalizeCompetition seals the exact cutoff, persisted standings and wallet transfers together.

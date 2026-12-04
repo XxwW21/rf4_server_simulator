@@ -6,7 +6,9 @@ package gameserver
 // 相同命令，因此这里只负责补齐缺失的处理。
 
 import (
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -35,55 +37,223 @@ func init() {
 // 4/9 items/suflag
 // ---------------------------------------------------------------------------
 
-// hItemSetFlag 处理 4/9 items/suflag，对一批物品置位或清位状态标记。
+// hItemSetFlag 处理 4/9 items/suflag，对一批物品置位或清位标记。
 //
-// 请求中的 GUID 和整数都从整棵树收集。至少两个整数时，
-// flag=ints[0]、op=ints[1]；只有一个整数时执行置位。op 非 0 使用 cur|flag，
-// op 为 0 使用 cur&^flag。未知 GUID 或没有状态字段的物品会被跳过。
-// 响应为容器快照 800，与 4/6、4/7 使用相同的 rigSnapshot800 构造。
+// 参数按实机形态 [组号, flag, op] 解析，兼容两参 [flag, op] 与单参置位。
+// flag 只接受 u16 范围内的已知实义位（bit1 收藏、bit16 禁删/售、bit256 钓鱼游），
+// 越界位或未知位的置位请求直接拒绝并记日志。未知 GUID 或没有标记位字段的物品跳过。
+// 响应为容器快照 800（rigSnapshot800）。
+//
+// 标记写 dbgaheblmei（pfapfdlnfbj，位1=收藏 Favorite），不能写 hgaijieklek：
+// 后者是服务端状态位（复古/限量/手工/损坏），客户端的收藏星标读的是前者，
+// 写进状态位就会「点了收藏但星标不亮」（字段语义见 wiregen/tables.go）。
+//
+// 刷新通道：写库后逐件推 4/21（删旧）+ 4/22（新树），这是当前唯一能让客户端
+// 重读该位的通道；4/21 命中当前打开的物品时，客户端会把详情面板当成「物件消失」
+// 收起，这是已知且被接受的取舍（依据分级见 spec Further Notes）。
 func hItemSetFlag(ctx *Ctx) ([]byte, bool) {
 	srv := ctx.Sess.Srv
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
 	guids := deepGUIDs(ctx.Tree)
-	ints := treeIntsDeep(ctx.Tree)
-	var flag, op uint64
-	switch {
-	case len(ints) >= 2:
-		flag, op = ints[0], ints[1]
-	case len(ints) == 1:
-		flag, op = ints[0], 1
+	rawCount := len(guids)
+	if len(guids) > 1 {
+		// 同一 GUID 重复出现时只处理一次，避免 4/21+4/22 多推一轮。
+		seen := make(map[string]bool, len(guids))
+		uniq := guids[:0]
+		for _, g := range guids {
+			if !seen[g] {
+				seen[g] = true
+				uniq = append(uniq, g)
+			}
+		}
+		guids = uniq
+	}
+	ints := treeIntsTop(ctx.Tree)
+	if len(ints) > 3 {
+		// 当前只观测到一组 [组号, flag, op]；多组形态没有样本，按最后一组处理
+		// 并告警，避免静默把末组参数套用到全部 GUID。
+		ctx.Log.Warn("4/9 参数多于一组，按最后一组处理", "ints", len(ints))
+	}
+	flag, op, hasFlag := itemFlagArgs(ints)
+	if !hasFlag {
+		return srv.rigSnapshot800(ctx), true
+	}
+	if !validItemMarkRequest(flag, op) {
+		// 拒绝时仍回 800 快照（客户端视角成功），只保证不写库并留 Warn。
+		ctx.Log.Warn("4/9 拒绝未知标记位", "flag", fmt.Sprintf("0x%x", flag), "op", op,
+			"guids", len(guids))
+		return srv.rigSnapshot800(ctx), true
 	}
 	cctx := ctx.Sess.pushCtx()
+	changed := 0
+	resync := 0
+	pushGuids := make([]string, 0, len(guids))
 	for _, g := range guids {
 		row, err := srv.DB.GetItemByGUID(cctx, g)
-		if err != nil || row == nil || row.UID != ctx.Sess.Userid {
+		if err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				ctx.Log.Warn("4/9 读取物品失败", "guid", guidShort(g), "cmd", "4/9", "err", err)
+			}
+			continue
+		}
+		if row == nil || row.UID != ctx.Sess.Userid {
 			continue
 		}
 		fields, ferr := FieldsFromJSON(row.FieldsJSON)
 		if ferr != nil {
+			ctx.Log.Warn("4/9 字段解析失败", "guid", guidShort(row.GUID), "err", ferr)
 			continue
 		}
-		idx := fieldIdxByCS(row.WireClass, csStateEnum)
-		if idx < 0 || idx >= len(fields) {
-			continue // 该类没有状态位字段
+		before, after, truncated, ok := setItemMarks(fields, row.WireClass, flag, op)
+		if !ok {
+			if after == itemMarkMask {
+				ctx.Log.Warn("4/9 标记位结果为 u16 null 哨兵，拒绝写回", "guid", guidShort(row.GUID))
+			}
+			continue // 该类没有标记位字段，或结果无法在线协议中表示
 		}
-		cur := u64Of(fields[idx].Num) & 0xFFFFFFFF
-		var nw uint64
-		if op != 0 {
-			nw = cur | flag
-		} else {
-			nw = cur &^ flag
+		// 截断会改变持久化值，即使低 16 位不变也必须走写库，不能只重推。
+		if before == after && !truncated {
+			// 位本来就是这个值：不写库，但仍补发一轮 4/21+4/22。客户端丢帧导致
+			// 界面与库失步时，再点一次即可自愈（4/9 本身幂等）。
+			resync++
+			pushGuids = append(pushGuids, row.GUID)
+			continue
 		}
-		nw &= 0xFFFFFFFF
-		fields[idx].Num = ptrU64(nw)
-		if fj, jerr := FieldsToJSON(fields); jerr == nil {
-			_ = srv.DB.UpdateItemFields(cctx, row.GUID, fj, row.Qty, row.Durability, row.Workmanship, row.RigGUID)
+		fj, jerr := FieldsToJSON(fields)
+		if jerr != nil {
+			ctx.Log.Warn("4/9 标记位序列化失败", "guid", guidShort(row.GUID), "err", jerr)
+			continue
+		}
+		if uerr := srv.DB.UpdateItemFields(cctx, row.GUID, fj, row.Qty, row.Durability, row.Workmanship, row.RigGUID); uerr != nil {
+			ctx.Log.Warn("4/9 标记位落库失败", "guid", guidShort(row.GUID), "err", uerr)
+			continue
+		}
+		if truncated {
+			// 只有写库成功后才记录已截断，避免日志与库状态矛盾。
+			ctx.Log.Warn("4/9 存量标记位超出 u16，已截断写回", "guid", guidShort(row.GUID))
+		}
+		changed++
+		pushGuids = append(pushGuids, row.GUID)
+	}
+	// 写库成功后逐件推「4/21 删旧 + 4/22 推新树」：这是当前唯一能让客户端
+	// 重读该位的通道（依据分级见 spec Further Notes）。代价是 4/21 会让当前
+	// 打开的物品面板被当成「物件消失」收起，属已知且被接受的取舍。
+	pushed := 0
+	for _, g := range pushGuids {
+		row, err := srv.DB.GetItemByGUID(cctx, g)
+		if err != nil {
+			ctx.Log.Warn("4/9 推送重读物品失败", "guid", guidShort(g), "cmd", "4/9", "err", err)
+			continue
+		}
+		if row == nil {
+			ctx.Log.Warn("4/9 推送重读物品不存在", "guid", guidShort(g), "cmd", "4/9")
+			continue
+		}
+		if row.UID != ctx.Sess.Userid {
+			ctx.Log.Warn("4/9 推送重读物品归属不一致", "guid", guidShort(g), "cmd", "4/9",
+				"uid", row.UID, "session_uid", ctx.Sess.Userid)
+			continue
+		}
+		tree, terr := srv.ItemToTree(cctx, row)
+		if terr != nil {
+			ctx.Log.Warn("4/9 构建推送物品树失败", "guid", guidShort(row.GUID), "cmd", "4/22", "err", terr)
+			continue
+		}
+		if tree == nil {
+			ctx.Log.Warn("4/9 构建推送物品树为空", "guid", guidShort(row.GUID), "cmd", "4/22")
+			continue
+		}
+		del := ctx.Sess.Push(4, 21, proto.Args524(proto.GuidArr([]string{row.GUID})))
+		add := ctx.Sess.Push(4, 22, proto.Args(proto.S("61"), tree))
+		if del == 0 {
+			ctx.Log.Warn("4/9 推送 4/21 失败", "guid", guidShort(row.GUID), "cmd", "4/21")
+		}
+		if add == 0 {
+			ctx.Log.Warn("4/9 推送 4/22 失败", "guid", guidShort(row.GUID), "cmd", "4/22")
+		}
+		if del != 0 && add != 0 {
+			pushed++
 		}
 	}
-	ctx.Log.Info("4/9 标记", "count", len(guids), "flag", fmt.Sprintf("0x%x", flag), "op", op)
+	ctx.Log.Info("4/9 标记", "count", rawCount, "unique", len(guids), "changed", changed, "resync", resync,
+		"pushed", pushed, "flag", fmt.Sprintf("0x%x", flag), "op", op)
 	return srv.rigSnapshot800(ctx), true
+}
+
+// 物品标记位（dbgaheblmei / pfapfdlnfbj）是 u16 枚举，已知实义位：
+// bit1 收藏星标、bit16 禁用删除/出售（解锁钥匙）、bit256 钓鱼游临时物品。
+const (
+	itemMarkFavorite = uint64(1)
+	itemMarkNoDelete = uint64(1 << 4)
+	itemMarkTrip     = uint64(1 << 8)
+	itemMarkMask     = uint64(0xFFFF)
+	itemMarkAllowed  = itemMarkFavorite | itemMarkNoDelete | itemMarkTrip
+)
+
+// validItemMarkRequest 校验 4/9 的 flag/op：置位只允许已知实义位；
+// 清位仍须处于 u16 范围，但不受已知位白名单限制（清位不会引入新状态）。
+func validItemMarkRequest(flag, op uint64) bool {
+	if flag&^itemMarkMask != 0 {
+		return false
+	}
+	return op == 0 || flag&^itemMarkAllowed == 0
+}
+
+// itemFlagArgs 从 4/9 顶层整数取 [组号, flag, op]。多组整数按末组处理
+// （调用方已记告警）。只收集顶层整数：物品树里的 obj 字段号不能参与定位。
+func itemFlagArgs(ints []uint64) (flag, op uint64, ok bool) {
+	switch {
+	case len(ints) >= 3:
+		return ints[len(ints)-2], ints[len(ints)-1], true
+	case len(ints) == 2:
+		return ints[0], ints[1], true
+	case len(ints) == 1:
+		return ints[0], 1, true
+	}
+	return 0, 0, false
+}
+
+// treeIntsTop 只收集 args 顶层的整数，不深入 obj / 数组。
+func treeIntsTop(v *proto.Value) []uint64 {
+	if v == nil || (v.Kind != proto.KindArgs && v.Kind != proto.KindValList) {
+		return nil
+	}
+	out := make([]uint64, 0, len(v.Items))
+	for _, it := range v.Items {
+		if it != nil && (it.Kind == proto.KindU32 || it.Kind == proto.KindU64) {
+			out = append(out, it.Num)
+		}
+	}
+	return out
+}
+
+// setItemMarks 在 fields 上按 flag/op 置位或清位物品标记位（dbgaheblmei）。
+// 返回改动前后的位值；该类没有标记位字段、flag 不合法或结果为 0xFFFF
+// null 哨兵时 ok=false，且不修改 fields。
+// 存量值里的越界脏位（≥0x10000）写回时按 u16 截断，truncated 为 true。
+func setItemMarks(fields []proto.Field, class string, flag, op uint64) (before, after uint64, truncated, ok bool) {
+	idx := fieldIdxByCS(class, csItemMarks)
+	if idx < 0 || idx >= len(fields) {
+		return 0, 0, false, false
+	}
+	if !validItemMarkRequest(flag, op) {
+		return 0, 0, false, false
+	}
+	raw := u64Of(fields[idx].Num)
+	before = raw & itemMarkMask
+	truncated = raw&^itemMarkMask != 0
+	if op != 0 {
+		after = (before | flag) & itemMarkMask
+	} else {
+		after = before &^ flag
+	}
+	if after == itemMarkMask {
+		return before, after, truncated, false
+	}
+	fields[idx].Num = ptrU64(after)
+	return before, after, truncated, true
 }
 
 // ---------------------------------------------------------------------------

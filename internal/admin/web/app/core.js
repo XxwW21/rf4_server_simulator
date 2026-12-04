@@ -90,6 +90,7 @@ export function setToken(t) {
   token = t || '';
   try { t ? localStorage.setItem('rf4_admin_token', t) : localStorage.removeItem('rf4_admin_token'); } catch (e) {}
   if (!token) { leaveSidePages(true); cleanupPage(); }
+  if (token) document.querySelectorAll('.side-page .side-login').forEach((button) => { button.hidden = true; });
   authListeners.forEach((fn) => fn(!!token));
 }
 export function onAuth(fn) { authListeners.push(fn); }
@@ -240,34 +241,51 @@ export function loginDialog({ desc, onDone } = {}) {
   const user = h('input', { id: 'lu', value: 'admin', autocomplete: 'username' });
   const pass = h('input', { id: 'lp', type: 'password', autocomplete: 'current-password' });
   const err = h('p', { class: 'alert', role: 'alert', hidden: true });
-  const body = h('div', {},
+  let ref = null;
+  let busy = false;
+  // submitLogin 是回车和「登录」按钮共用的唯一提交入口，两条触发路径行为一致。
+  // busy 锁挡住「回车 + 点击」叠加时的重复请求；成功后才关闭弹窗，失败保持打开。
+  const submitLogin = async () => {
+    if (busy) return true;
+    busy = true;
+    err.hidden = true;
+    let d;
+    try {
+      d = await post('/api/login', { username: user.value.trim(), password: pass.value });
+    } catch (ex) {
+      err.hidden = false;
+      err.textContent = ex.status === 401 || ex.status === 403 ? '账号或密码不对。' : errText(ex);
+      return true;
+    } finally {
+      busy = false;
+    }
+    setToken(d.token);
+    toast('已登录');
+    onDone && onDone();
+    ref?.close();
+    return true; // 始终让弹窗保持打开，成功时由这里主动关闭，失败时留给用户重试。
+  };
+  // 在容器上统一处理回车：焦点在账号或密码框时都会冒泡到这里，只绑定一次，不会重复提交。
+  const onEnter = (e) => {
+    if (e.key !== 'Enter' && e.keyCode !== 13) return;
+    // 中文输入法确认候选词时也会发 Enter（keyCode 229 / isComposing），那不是提交意图。
+    if (e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    e.stopPropagation();
+    submitLogin();
+  };
+  const body = h('div', { onkeydown: onEnter },
     err,
     h('label', { class: 'field' }, h('span', { text: '账号' }), user),
     h('label', { class: 'field', style: { marginTop: '10px' } }, h('span', { text: '密码' }), pass),
     h('p', { class: 'hint', html: '账号和密码在服务器目录的 <code>config.yaml</code> 里（<code>admin.username</code> / <code>admin.password</code>）。发布包默认是 <code>admin</code> / <code>admin123</code>。' }));
-  dialog({
+  ref = dialog({
     title: '登录管理后台',
     desc: desc || '不登录也能看各页现状；登录后才能改玩家数据、保存设置。',
     body,
     actions: [
       { label: '取消', kind: 'ghost' },
-      {
-        label: '登录', kind: 'primary',
-        onClick: async () => {
-          err.hidden = true;
-          try {
-            const d = await post('/api/login', { username: user.value.trim(), password: pass.value });
-            setToken(d.token);
-            toast('已登录');
-            onDone && onDone();
-            return false;
-          } catch (ex) {
-            err.hidden = false;
-            err.textContent = ex.status === 401 || ex.status === 403 ? '账号或密码不对。' : errText(ex);
-            return true;
-          }
-        },
-      },
+      { label: '登录', kind: 'primary', onClick: () => submitLogin() },
     ],
   });
 }
@@ -322,7 +340,7 @@ export function sidePage({ title, sub, desc, body, actions = [], foot, effect, b
     catch (e) { toast(errText(e), 'bad'); }
     finally { pending = false; if (sidePages.at(-1) === entry) panel.inert = false; }
   }}, a.label));
-  const signin = h('button', {class:'btn ghost',type:'button',hidden:!!getToken(), onclick:() => loginDialog({onDone:() => { signin.hidden = true; }})}, '登录管理后台');
+  const signin = h('button', {class:'btn ghost side-login',type:'button',hidden:!!getToken(), onclick:() => loginDialog({onDone:() => { signin.hidden = true; }})}, '登录管理后台');
   const panel = h('section', {class:'side-page', 'aria-label':title},
     h('header', {class:'side-page-head'}, h('div', {}, h('h2', {text:title}), (sub || desc) ? h('small', {text:sub || desc}) : null),
       signin, closeButton(close, !!parent)),
@@ -338,7 +356,22 @@ export function sidePage({ title, sub, desc, body, actions = [], foot, effect, b
 
 // ---------- 通用片段 ----------
 let heroStats = null;
-export function setHeroStats(s) { heroStats = s || null; }
+function serverHeroCells() {
+  const port = location.port && location.port !== '80' ? location.port : '9500';
+  const s = heroStats || {};
+  return [
+    [fmt(s.sessions), '在线玩家'],
+    [fmt(s.players), '档案'],
+    [fmt(s.tunables), '可调参数'],
+    [String(port), '后台端口'],
+  ];
+}
+export function setHeroStats(s) {
+  heroStats = s || null;
+  const box = document.querySelector('#view .hero-side[data-hero-stats="server"]');
+  if (!box) return;
+  box.replaceChildren(...serverHeroCells().map(([v, u], i) => h('div', { class: i === 0 ? 'k1' : '' }, h('b', { text: v }), h('i', { text: u }))));
+}
 
 // 业务口径数字：页面拿到数据后覆盖 hero 右上那四个数（演示页是 商店数/本店商品/覆盖总数/目录物品）。
 export function setHeroNumbers(list) {
@@ -375,16 +408,10 @@ export function pageHead(title, desc, a3, a4, a5) {
   else if (a3 && a3.nodeType) opts = { actions: a3, facts: a4, nums: a5 };
   else if (Array.isArray(a3)) opts = { facts: a3 };
   else if (a3 && typeof a3 === 'object') opts = a3;
-  const port = location.port && location.port !== '80' ? location.port : '9500';
-  const s = heroStats || {};
-  const cells = Array.isArray(opts.nums) && opts.nums.length
+  const hasCustomNumbers = Array.isArray(opts.nums) && opts.nums.length > 0;
+  const cells = hasCustomNumbers
     ? opts.nums.map(([v, u]) => [String(v), u])
-    : [
-      [fmt(s.sessions), '在线玩家'],
-      [fmt(s.players), '档案'],
-      [fmt(s.tunables), '可调参数'],
-      [String(port), '后台端口'],
-    ];
+    : serverHeroCells();
   const strip = Array.isArray(opts.facts) ? opts.facts : [];
   const route = currentRoute() || 'dashboard';
   return h('div', { class: 'hero', style: { '--hpos': opts.hpos || HPOS[route] || '52% 62%' } },
@@ -394,7 +421,7 @@ export function pageHead(title, desc, a3, a4, a5) {
         h('h1', { id: 'title', text: title }),
         desc ? h('p', { class: 'lede', id: 'lede', text: desc }) : null,
         opts.actions ? h('div', { class: 'hero-acts' }, ...[].concat(opts.actions)) : null),
-      h('div', { class: 'hero-side', 'aria-label': '服务器要点' },
+      h('div', { class: 'hero-side', 'aria-label': '服务器要点', dataset: { heroStats: hasCustomNumbers ? 'custom' : 'server' } },
         ...cells.map(([v, u], i) => h('div', { class: i === 0 ? 'k1' : '' }, h('b', { text: v }), h('i', { text: u })))),
       strip.length ? h('div', { class: 'factbar' },
         h('dl', { class: 'facts' },

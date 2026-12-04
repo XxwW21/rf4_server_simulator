@@ -152,13 +152,21 @@ func TestNextUseridSharedCounter(t *testing.T) {
 	}
 }
 func TestGamePasswordMigrationUpgradesExistingAccount(t *testing.T) {
-	db := openCatchHistoryDBAtVersion(t, 75)
+	db := openCatchHistoryDBAtVersion(t, 74)
+	legacyAccounts, err := migrationsFS.ReadFile("migrations/00100_accounts.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.Exec(string(legacyAccounts) + `
+		INSERT INTO schema_migrations VALUES(75,'migrations/00075_accounts.sql',42);`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.SQL.Exec(`INSERT INTO account(username, password_hash, userid, status, created_ts, updated_ts)
 		VALUES('legacy-migration', 'existing-hash', 73, 'active', 1, 1)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.SQL.Exec(`CREATE TRIGGER fail_native_account BEFORE INSERT ON schema_migrations
-		WHEN NEW.name='migrations/00076_account_game_password.sql'
+		WHEN NEW.name='migrations/00101_account_game_password.sql'
 		BEGIN SELECT RAISE(ABORT,'test migration failure'); END`); err != nil {
 		t.Fatal(err)
 	}
@@ -166,6 +174,7 @@ func TestGamePasswordMigrationUpgradesExistingAccount(t *testing.T) {
 		t.Fatal("migration failure was ignored")
 	}
 	assertCount(t, db, `SELECT COUNT(*) FROM pragma_table_info('account') WHERE name='game_password_hash'`, 0)
+	assertCount(t, db, `SELECT COUNT(*) FROM schema_migrations WHERE version=75 AND name='migrations/00075_accounts.sql'`, 1)
 	if _, err := db.SQL.Exec(`DROP TRIGGER fail_native_account`); err != nil {
 		t.Fatal(err)
 	}
@@ -178,4 +187,36 @@ func TestGamePasswordMigrationUpgradesExistingAccount(t *testing.T) {
 	if err != nil || account.PasswordHash != "existing-hash" || account.GamePasswordHash != "" {
 		t.Fatalf("legacy account was not preserved: %v", err)
 	}
+	assertCount(t, db, `SELECT COUNT(*) FROM schema_migrations WHERE version=75 AND name='migrations/00075_runtime_uid_indexes.sql'`, 1)
+	assertCount(t, db, `SELECT COUNT(*) FROM schema_migrations WHERE version=100 AND name='migrations/00100_accounts.sql' AND applied_at=42`, 1)
+}
+
+func TestAccountMigrationKeepsPreviouslyAppliedGamePasswords(t *testing.T) {
+	db := openCatchHistoryDBAtVersion(t, 74)
+	for _, name := range []string{"migrations/00100_accounts.sql", "migrations/00101_account_game_password.sql"} {
+		body, err := migrationsFS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.SQL.Exec(string(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.SQL.Exec(`INSERT INTO schema_migrations VALUES
+		(75,'migrations/00075_accounts.sql',42),(76,'migrations/00076_account_game_password.sql',43);
+		INSERT INTO account(username,password_hash,game_password_hash,userid,status,created_ts,updated_ts)
+		VALUES('old-game-account','portal-hash','game-hash',73,'active',1,1);`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := db.Migrate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	account, err := db.AccountByUsername(t.Context(), "old-game-account")
+	if err != nil || account.GamePasswordHash != "game-hash" {
+		t.Fatalf("previously migrated account was not preserved: %+v, %v", account, err)
+	}
+	assertCount(t, db, `SELECT COUNT(*) FROM schema_migrations WHERE version=75 AND name='migrations/00075_runtime_uid_indexes.sql'`, 1)
+	assertCount(t, db, `SELECT COUNT(*) FROM schema_migrations WHERE version=101 AND name='migrations/00101_account_game_password.sql' AND applied_at=43`, 1)
 }

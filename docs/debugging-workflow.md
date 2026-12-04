@@ -50,10 +50,23 @@
 ### 其他观测点
 
 - 控制面板 <http://127.0.0.1:9500>：进程状态、内存环形日志（最近 800 行/进程）。
+- 落盘日志在仓库根 `logs/`：`gameserver.log`、`gateway.log`、`launcher.log`
+  （launcher 自身的事件，如启动失败、hosts 切换失败；它没有控制台，只有这份）。
+  `/api/status` 的 `log_dir` 给出实际目录，每个进程条目的 `log_file` 是它的日志路径，
+  落盘失败时 `log_error` 会给出原因——那时日志只在面板里，进程一退就没了。
+  轮转改名失败（别的程序正开着旧文件）时 `rotate_error` 给出原因；此时日志照写，
+  只是历史份没让走、文件会涨过上限。
 - 健康与指标：`9501`(gateway) / `9502`(gameserver) 的 `/healthz`、`/metrics`；管理后台直接使用 `9500/admin/`。
 - 命令跟踪开关：存在 `data/trace_cmds.on` 或环境变量 `RF4_TRACE_CMDS=1`。
+  高频命令（`14/7`、`2/2`、`2/1`、`24/1`）收和发都不打 TRACE 行，
+  否则每 5 秒一条的世界时钟会把日志涨到每天 5MB 量级。
 - 注意：Windows 上 `logs\*.log` 的**目录元数据（大小/时间）会滞后**，
   判断日志是否在写要看文件尾部内容，不要看 `Length`。
+- 日志只在被 launcher（supervisor）托管时落盘。直接用 `bin\gameserver.exe`
+  起进程，输出只到当前终端，`logs\gameserver.log` 不会更新。
+- 日志按大小轮转：单份上限 8 MiB，保留 3 份（`gameserver.log`、`.1`、`.2`），
+  每路日志磁盘占用上限 24 MiB。轮转在写入时判断，不需要重启。
+  该目录已被 gitignore，排查完仍可手工清理。
 
 ## 已确认的协议事实（别再重新踩）
 

@@ -20,7 +20,8 @@
 | 单个机制的实现边界与验收口径 | `docs/<mechanism>.md`，并在 `docs/README.md` 登记 |
 | 部署与端口 | `docs/deploy.md` |
 
-能力契约一域一份：单份**超过 80 行考虑拆分，超过 150 行必须拆分**
+能力契约一域一份（超 80 行按主题拆为索引页 + 子页，一域仍算一个域）：
+单份**超过 80 行考虑拆分，超过 150 行必须拆分**
 （由 `internal/doccheck` 的 `cap-size` 规则判定，80 行只提示、150 行直接失败）。
 
 ## 三条禁止
@@ -53,7 +54,10 @@
 |---|---|
 | 命令响应形状/args code | `specs/capabilities/protocol-contract.md`（若引出新规则） |
 | 结算、奖励、终态（剪线/断竿/跑鱼/放生入护） | `specs/capabilities/settlement-and-idempotency.md` |
-| 咬钩、饵料、食性、派鱼与发鱼模式 | `specs/capabilities/bite-bait-and-spawn.md` |
+| 咬钩、饵料、食性、饵料轮换、嘬饵否决 | `specs/capabilities/bite-and-bait.md` |
+| 派鱼档位、发鱼模式、硬性鱼口门、区域名册 | `specs/capabilities/fish-spawn.md` |
+| 咬钩节奏（bite_pace_enabled）、饵效控速 | `specs/capabilities/bite-pace.md` |
+| 鱼口、饵料与派鱼域入口索引 | `specs/capabilities/bite-bait-and-spawn.md` |
 | 成就规则与解锁推送 | `specs/capabilities/achievements.md` |
 | 查鱼回复与口径 | `specs/capabilities/fish-query.md` |
 | 启动装配与初始化步骤 | `specs/capabilities/runtime-and-launch.md` |

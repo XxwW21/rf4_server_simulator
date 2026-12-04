@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"rf4server/internal/ecology/baitfirst"
+	"rf4server/internal/i18n"
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
 	"rf4server/internal/wiregen"
@@ -143,6 +145,17 @@ type FishState struct {
 	PaceLureGroups []paceLureGroup
 	// PaceRearmAt 是上次「动作改善重排」的时刻（2 秒防抖），仅进程内。
 	PaceRearmAt time.Time
+
+	// 生态发鱼：排 timer 时预抽的鱼种、空轮标记与三档/路亚检查点。
+	// 仅进程内；generation 与本次抛竿一致才生效。
+	BaitFirstSpecies     string
+	BaitFirstFactor      float64
+	BaitFirstGeneration  uint64
+	BaitFirstEmpty       bool
+	BaitFirstRerollStage int
+	BaitFirstRerollBase  time.Time
+	BaitFirstRerollDone  uint8
+	BaitFirstLureReroll  bool
 
 	hookedChatFishGUID string // 仅进程内：同一尾鱼的确认与拒收重推共用播报标记。
 	// 仅进程内：咬断线组的冲刺窗口状态。biteOffLastStamina 是上一条 14/8 的
@@ -840,6 +853,17 @@ const (
 // （实测 461g 鱼被磨损账记成 6.57kg 拉力）。口径见 specs/changes/reel-wear-pull-unit/spec.md。
 const newtonPerKgf = 9.80665
 
+// fishPullFloorN 是 obj27#8 拉力的浮点保护下限（牛）。官方抓包最小样本是 10g 棱鲱
+// f8=0.186N，下限只用于防归零；0.5N 的旧下限会把几十克小鱼抬回大鱼量级（PR #516）。
+const fishPullFloorN = 0.05
+
+// fishPullCeilingNPerKg 是 obj27#8 拉力的物理上界（牛/公斤体重）。客户端行为 400 的
+// 本地兜底行以「鱼刚体质量 × 10~30 × g」为力度上下限（见
+// docs/analysis-fish-fight-physics-pull-line-2026-11-07.md §1.3），服务端取 40×g
+// 留 1.5 倍余量：官方实测最高仅 25.53N/kg，本上限不影响任何锚点，只兜住 Force 残留、
+// tunable 误配或回归导致的数量级异常（几十克小鱼下发几十公斤级的 f8）。
+const fishPullCeilingNPerKg = 40 * newtonPerKgf
+
 // fishPullParam 逐鱼种拉力参数：f8 = w_kg × (K0 + Slope·ln(w_kg))（牛）。
 // K0 = 1kg 体重时的 k（N/kg）；Slope = k 对 ln(w_kg) 的斜率。
 // 2026-11-16/17 断电抢救包 53 条 14/14 A 级样本（累计 84 条）发现鱼种分两类：
@@ -1250,10 +1274,10 @@ func (s *Server) fishFightPullFor(f *RolledFish) float64 {
 			pull = verifiedForcePerGram * float64(f.WeightG)
 		}
 		if k := s.tunableF("fight_power_scale", 1.0); k > 0 && k != 1.0 {
-			pull = math.Max(0.5, math.Round(pull*k*10000)/10000)
+			pull = math.Max(fishPullFloorN, math.Round(pull*k*10000)/10000)
 		}
 		profile := s.fishFightProfileFor(f)
-		return math.Max(0.5, math.Round(pull*profile.ForceScale*10000)/10000)
+		return fishPullFinalize(pull*profile.ForceScale, f.WeightG)
 	}
 	if pull <= 0 {
 		wKg := math.Max(0.01, float64(f.WeightG)/1000)
@@ -1265,14 +1289,27 @@ func (s *Server) fishFightPullFor(f *RolledFish) float64 {
 		pull = wKg * (p.K0 + slope*math.Log(wKg))
 	}
 	if k := s.tunableF("fight_power_scale", 1.0); k > 0 && k != 1.0 {
-		// 与主路径同为 0.05N 浮点保护下限（PR #516 复审 P2-3）：官方 10g
+		// 与主路径同为浮点保护下限（PR #516 复审 P2-3）：官方 10g
 		// 棱鲱 f8=0.186N，scale=0.5 应得 0.093N，0.5N 旧下限会把小鱼抬回。
-		pull = math.Max(0.05, math.Round(pull*k*10000)/10000)
+		pull = math.Max(fishPullFloorN, math.Round(pull*k*10000)/10000)
 	}
 	// 官方无 0.5N 下限：2026-11-16 抓包 10g 棱鲱 f8=0.186N、24g 欧鲌 0.424N。
-	// 下限只防浮点归零（最小 wKg 0.01kg×K0≈0.19N，实际到不了），legacy 分支
-	// 的旧 0.5N 下限保持不动。
-	return math.Max(0.05, math.Round(pull*10000)/10000)
+	// 下限只防浮点归零。
+	return fishPullFinalize(pull, f.WeightG)
+}
+
+// fishPullFinalize 是 obj27#8 拉力（牛）的公共收尾：物理上界 → 浮点保护下限 → 四位小数。
+//
+// 官方与 legacy 两个分支都必须经过它。上界（fishPullCeilingNPerKg）兜的是客户端行为 400
+// 兜底行的力度量级：f8 一旦远超「体重×30×g」，力度条就会表现成远大于该体重的鱼。
+// legacy 分支同样是 Force 残留、fight_power_scale 误配的入口，漏过收尾会让
+// fight_legacy_model=1 时异常 f8 直接下发（PR #645 复审 P2-1）。
+func fishPullFinalize(pull float64, weightG int64) float64 {
+	wKg := math.Max(0.01, float64(weightG)/1000)
+	if pull > wKg*fishPullCeilingNPerKg {
+		pull = wKg * fishPullCeilingNPerKg
+	}
+	return math.Max(fishPullFloorN, math.Round(pull*10000)/10000)
 }
 
 // fishFightPullKgfFor 把 27.f8 的鱼拉力（牛）换算成公斤力，供与渔轮泄力、锁轮承力
@@ -1618,6 +1655,21 @@ func (s *Server) rollFishFromDBWithRules(loc, bait string, gearCapKg float64, bo
 			return nil
 		}
 	}
+	// 生态编辑器：手涂权重覆盖 + 手涂热点零和聚团。二者都只改权重，
+	// 不增删鱼种；预抽鱼路径已在候选表里走过同一套链，不能重复作用。
+	if pk, pw, hit := s.applyFishPaint(cctx, statLoc, keys, wts, c); hit && c.forcedSpecies == "" {
+		keys, wts = pk, pw
+		if len(keys) == 0 {
+			markEmpty("鱼群画笔分布（全被过滤）")
+			if c.gateBlocked != nil {
+				*c.gateBlocked = true
+			}
+			return nil
+		}
+	}
+	if s.tunableF("fish_active_zone_enabled", 0) == 1 && c.forcedSpecies == "" {
+		s.applyFishHotspot(cctx, statLoc, keys, wts, c)
+	}
 	interests := map[string]float64{}
 	if strict {
 		base := map[string]float64{}
@@ -1635,7 +1687,7 @@ func (s *Server) rollFishFromDBWithRules(loc, bait string, gearCapKg float64, bo
 	}
 	// Regional queries capture bait/skill weights once, then apply the same
 	// distribution function to every region without rerunning the DB pipeline.
-	if distribution && (c.query == nil || !c.query.regional) {
+	if distribution && c.forcedSpecies == "" && (c.query == nil || !c.query.regional) {
 		applyFishDistribution(statLoc, keys, wts, c)
 		if !slices.ContainsFunc(wts, func(w float64) bool { return w > 0 }) {
 			markEmpty("分布散布（本时段本格无鱼）")
@@ -1686,6 +1738,21 @@ func (s *Server) rollFishFromDBWithRules(loc, bait string, gearCapKg float64, bo
 			wts[i] *= baitPrefScale(0.9-0.6*cov, prefScale)
 		}
 	}
+	// 生态发鱼：鱼种已在排咬钩时按候选表抽定，这里只保留该鱼种走体重/等级链。
+	if c.forcedSpecies != "" {
+		found := false
+		for i, key := range keys {
+			if key == c.forcedSpecies {
+				wts[i] = 1
+				found = true
+			} else {
+				wts[i] = 0
+			}
+		}
+		if !found {
+			return nil
+		}
+	}
 	scale := s.tunableF("fish_weight_scale", 1)
 	if scale <= 0 {
 		scale = 1
@@ -1733,10 +1800,11 @@ func (s *Server) rollFishFromDBWithRules(loc, bait string, gearCapKg float64, bo
 			continue
 		}
 		interest := 1.0
-		if strict {
+		// 预抽鱼已过食性/昼夜/权重门，这里按中性兴趣放行，避免空轮。
+		if strict && c.forcedSpecies == "" {
 			interest = interests[key]
 		}
-		if c.forRig && !c.acceptHappyHourBite(fishingBaitInterest(interest, bonus), s.weatherFishActivity(key, c)) {
+		if c.forRig && c.forcedSpecies == "" && !c.acceptHappyHourBite(fishingBaitInterest(interest, bonus), s.weatherFishActivity(key, c)) {
 			return nil
 		}
 		if grade <= 0 {
@@ -3130,11 +3198,17 @@ func (s *Session) Push14_14(f *RolledFish, hookGUID, gearGuid string, rigType in
 	}
 	initialStamina := s.Srv.fishF6For(f)
 	force := s.Srv.fishFightPullFor(f)
+	// 诊断：小鱼出现大鱼力度条时，靠这几个量区分是 f8 异常、曲线缩放异常，
+	// 还是客户端曲线兜底行（模型族/体长）导致的。只读，不参与结算。
+	curvePool, curveBase, curveScale, curveMax := s.Srv.fightCurveDebugFor(f.Species, force)
+	modelVariant := s.Srv.fishModelVariantFor(f)
 	s.log.Info("14/14 发鱼",
 		"rod", shortGUID(gearGuid), "fish", shortGUID(f.FishGUID), "hook", shortGUID(hookGUID),
 		"鱼种", f.Species, "重量_g", f.WeightG, "体力池", stamina,
 		"初始体力", initialStamina, "拉力", force, "体型比例", profile.SizeRatio,
-		"拉力K0", s.Srv.fishPullK0For(f.Species), "耐力倍率", profile.StaminaScale)
+		"拉力K0", s.Srv.fishPullK0For(f.Species), "耐力倍率", profile.StaminaScale,
+		"曲线池", curvePool, "池基准F8", curveBase, "曲线缩放", curveScale,
+		"曲线最大F8", curveMax, "模型族", modelVariant, "体长_m", f.LengthM, "Force覆盖", f.Force)
 	return s.Push(14, 14, proto.Args524(
 		proto.Guid(gearGuid),
 		s.Srv.buildFish27(f, hookGUID, gearGuid, rigType),
@@ -3274,9 +3348,44 @@ func (s *Server) scheduleBiteState(sess *Session, st *FishState, preserveHooked,
 	}
 	st.Bonus = bonus
 	st.storePaceState(pace)
-	delay := s.biteDelayInWeather(st, sess.weatherAt(st.Loc, now), now, bonus)
-	delay *= s.hookBiteDelayFactorForRig(sess.pushCtx(), sess.Userid, st.GearGuid)
-	s.armBiteTimerLocked(sess.Userid, st, now.Add(time.Duration(delay*float64(time.Second))))
+	// 生态发鱼：排 timer 前先按候选表整单轮选定鱼种；抽空后按三档检查点
+	// （路亚走独立重排间隔）分别重抽，基准不再重新起算。
+	if s.baitFirstEnabled() && st.Armed == nil && st.Bait != "" {
+		rollCtx := s.baitFirstContext(st, st.Loc, now, sess.weatherAt(st.Loc, now))
+		rollCtx.happyBite = sess.currentHappyHour().BiteBonus
+		statLoc := s.cachedResolveStatLoc(s.dbCtx(), rollCtx, st.Loc)
+		pick := s.selectBaitFirstFish(s.dbCtx(), rollCtx, statLoc, bonus)
+		st.BaitFirstSpecies = pick.Species
+		st.BaitFirstFactor = pick.Factor
+		st.BaitFirstGeneration = st.castGeneration
+		st.BaitFirstEmpty = pick.Empty
+		st.BaitFirstRerollStage = 0
+		st.BaitFirstRerollBase = time.Time{}
+		st.BaitFirstRerollDone = 0
+		st.BaitFirstLureReroll = false
+		if !pick.Empty && pick.Species != "" {
+			s.applyFishPaceTier(st, pick.Tier)
+		}
+	} else {
+		st.BaitFirstSpecies = ""
+		st.BaitFirstFactor = 1
+		st.BaitFirstEmpty = false
+		st.BaitFirstRerollStage = 0
+		st.BaitFirstRerollBase = time.Time{}
+		st.BaitFirstRerollDone = 0
+		st.BaitFirstLureReroll = false
+	}
+	if s.baitFirstEnabled() && st.BaitFirstGeneration == st.castGeneration && st.BaitFirstEmpty {
+		if rigTypeLureFamily[st.RigType] {
+			s.armBaitFirstLureRerollLocked(sess, st, now)
+		} else {
+			s.armBaitFirstCheckpointLocked(sess, st, now, 1, true)
+		}
+	} else {
+		delay := s.biteDelayInWeather(st, sess.weatherAt(st.Loc, now), now, bonus)
+		delay *= s.hookBiteDelayFactorForRig(sess.pushCtx(), sess.Userid, st.GearGuid)
+		s.armBiteTimerLocked(sess.Userid, st, now.Add(time.Duration(delay*float64(time.Second))))
+	}
 	st.mu.Unlock()
 	if hasPendingWear {
 		s.applyFightReelWear(s.dbCtx(), sess.Userid, pendingWear, "14/7", true)
@@ -3416,40 +3525,80 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 		st.mu.Unlock()
 		return
 	}
+	// 路亚空轮到点：按独立间隔重抽整组饵效；仍未抽中则继续重排。
+	lureHit, lureStillEmpty := s.rerollBaitFirstLureLocked(sess, st, now)
+	if lureStillEmpty {
+		st.mu.Unlock()
+		return
+	}
+	// 三档空轮检查点（非路亚）：哪个档的定时器先到点就抽该档鱼，抽中即到点咬钩。
+	checkpointHit := lureHit
+	if s.baitFirstEnabled() && st.BaitFirstGeneration == st.castGeneration && st.BaitFirstEmpty && !rigTypeLureFamily[st.RigType] {
+		stage := st.BaitFirstRerollStage
+		if stage < 1 || stage > 3 {
+			stage = 1
+		}
+		baitTier := baitfirst.TierGood
+		switch stage {
+		case 2:
+			baitTier = baitfirst.TierMid
+		case 3:
+			baitTier = baitfirst.TierBad
+		}
+		rollCtx := s.baitFirstContext(st, st.Loc, now, sess.weatherAt(st.Loc, now))
+		rollCtx.happyBite = sess.currentHappyHour().BiteBonus
+		statLoc := s.cachedResolveStatLoc(s.dbCtx(), rollCtx, st.Loc)
+		pick := s.selectBaitFirstTierFish(s.dbCtx(), rollCtx, statLoc, st.Bonus, baitTier)
+		if pick.Empty || pick.Species == "" {
+			st.EmptyStreak++
+			s.advanceBaitFirstCheckpointLocked(sess, st, now)
+			st.mu.Unlock()
+			return
+		}
+		st.BaitFirstSpecies = pick.Species
+		st.BaitFirstFactor = pick.Factor
+		st.BaitFirstEmpty = false
+		st.BaitFirstRerollStage = 0
+		st.BaitFirstRerollBase = time.Time{}
+		st.BaitFirstRerollDone = 0
+		st.BaitFirstLureReroll = false
+		s.applyFishPaceTier(st, pick.Tier)
+		checkpointHit = true
+	}
 	groundX, groundZ, hasGroundPos := st.CastPosX, st.CastPosZ, st.HasCastPos
 	if !hasGroundPos {
 		groundX, groundZ, hasGroundPos = st.PosX, st.PosZ, st.HasPos
 	}
-	probability := s.biteProbabilityForLoc(st.Loc)
-	// 海钓水层影响开启时，海钓模式整杆开口率取实时海钓水层，并按钩位/饵数
-	// 分摊：刚入水约 0.05、贴底约 0.93，越接近目标水层鱼口越高；关闭开关
-	// 或非海钓返回原概率。
-	if s.marineLayerEnabled() && marineRigType(st.RigType) {
-		groups := s.baitedHookSets(s.dbCtx(), st.GearGuid)
-		probability = s.marineLayerBiteProbability(probability, st, s.marineBaitHookCount(s.dbCtx(), st.RigType, groups))
-	}
-	if s.tunableF("fish_bait_rules_enabled", 0) == 1 || s.tunableF("fish_weather_enabled", 0) == 1 {
-		probability = math.Min(.95, probability)
-	}
-	// 窝料死窝闸门：同一格子堆超过 15 份开始压开口率，22 份以上不排咬钩。
-	probability *= s.groundbaitBiteGate(s.dbCtx(), uid, st.Loc, groundX, groundZ, hasGroundPos, st.Spot, st.RigType)
-	// 饵效控速：非路亚族按对口分三档乘整杆概率（受当前开关门控，热关闭
-	// 立即回 1，审查 P2-1）。路亚族多钩位各自算是否上鱼：整杆概率不乘，
-	// 由 rollFishForRig 在逐钩循环里直接用该钩位的饵实时算开口率，第一口
-	// 命中即停、其它饵跳过（与关闭 pace 时逐钩判鱼同一条循环）。
-	paceByHook := rigTypeLureFamily[st.RigType] && s.paceEnabled() && st.PaceKnown
-	if paceByHook {
-		// fire 时按当前动作刷新最好一组的档位：动作降档后空轮重排，再恢复
-		// 好动作时 paceLureActionRearm 才能按「只升不降」重新进短窗。
-		s.refreshLurePaceTierLocked(st)
-	} else {
-		probability *= s.rodPaceProb(st)
-	}
-	if rand.Float64() >= probability {
-		s.log.Info("鱼口未命中，继续等待", "rod", shortGUID(st.GearGuid), "rig_type", st.RigType)
-		s.emptyWeatherBiteLocked(sess, st, now)
-		st.mu.Unlock()
-		return
+	// 检查点抽中的鱼不再掷第二次开口骰子，否则抽中也会被否掉。
+	paceByHook := false
+	if !checkpointHit {
+		probability := s.biteProbabilityGate(st)
+		// 海钓水层影响开启时，海钓模式整杆开口率取实时海钓水层，并按钩位/饵数
+		// 分摊：刚入水约 0.05、贴底约 0.93，越接近目标水层鱼口越高；关闭开关
+		// 或非海钓返回原概率。
+		if s.marineLayerEnabled() && marineRigType(st.RigType) {
+			groups := s.baitedHookSets(s.dbCtx(), st.GearGuid)
+			probability = s.marineLayerBiteProbability(probability, st, s.marineBaitHookCount(s.dbCtx(), st.RigType, groups))
+		}
+		if s.tunableF("fish_bait_rules_enabled", 0) == 1 || s.tunableF("fish_weather_enabled", 0) == 1 {
+			probability = math.Min(.95, probability)
+		}
+		// 窝料死窝闸门：同一格子堆超过 15 份开始压开口率，22 份以上不排咬钩。
+		probability *= s.groundbaitBiteGate(s.dbCtx(), uid, st.Loc, groundX, groundZ, hasGroundPos, st.Spot, st.RigType)
+		// 饵效控速：非路亚族按对口分三档乘整杆概率（受当前开关门控，热关闭
+		// 立即回 1，审查 P2-1）。路亚族多钩位各自算是否上鱼。
+		paceByHook = rigTypeLureFamily[st.RigType] && s.paceEnabled() && st.PaceKnown
+		if paceByHook {
+			s.refreshLurePaceTierLocked(st)
+		} else {
+			probability *= s.rodPaceProb(st)
+		}
+		if rand.Float64() >= probability {
+			s.log.Info("鱼口未命中，继续等待", "rod", shortGUID(st.GearGuid), "rig_type", st.RigType)
+			s.emptyWeatherBiteLocked(sess, st, now)
+			st.mu.Unlock()
+			return
+		}
 	}
 	baitDepthCM := st.effectiveBaitDepthCMLocked(now)
 	rigType := st.RigType
@@ -3469,9 +3618,18 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 		}
 	}
 	rollCtx := buildRollCtx(false)
+	if s.baitFirstEnabled() && st.BaitFirstGeneration == st.castGeneration && st.BaitFirstSpecies != "" {
+		rollCtx.forcedSpecies = st.BaitFirstSpecies
+	}
 	f := s.rollFishForRig(s.dbCtx(), uid, st.GearGuid, st.Loc, st.Bait, st.Bonus, rollCtx)
 	if f == nil {
 		st.EmptyStreak++
+		if rollCtx.forcedSpecies != "" {
+			// 预抽鱼可能因当前钩位饵或重量上限无法落地；清掉锁定后按正常链重试一轮。
+			st.BaitFirstSpecies = ""
+			rollCtx.forcedSpecies = ""
+			f = s.rollFishForRig(s.dbCtx(), uid, st.GearGuid, st.Loc, st.Bait, st.Bonus, rollCtx)
+		}
 		// 保底杂口（bite_gate_pity_rounds，0=关）：连续空杆后放宽环境类因素重掷一次，
 		// 食性硬门不动——泥鳅依然不攻亮片，只是「鱼群不在/水层不对」不再死寂。
 		if pityN := int(s.tunableF("bite_gate_pity_rounds", 0)); pityN > 0 && st.EmptyStreak >= pityN {
@@ -3671,17 +3829,17 @@ func formatWeightG(g int64) string {
 	return fmt.Sprintf("%dg", g)
 }
 
-// gradeZhName 档位中文名（1 普通 / 2 达标 / 3 奖杯 / 4 蓝冠）。
-func gradeZhName(grade int64) string {
+// gradeMessageID selects display text without changing the fish grade.
+func gradeMessageID(grade int64) i18n.MessageID {
 	switch grade {
 	case 2:
-		return "达标"
+		return msgGradeQualified
 	case 3:
-		return "奖杯"
+		return msgGradeTrophy
 	case 4:
-		return "蓝冠"
+		return msgGradeSuperTrophy
 	}
-	return "普通"
+	return msgGradeOrdinary
 }
 
 // fishLandedText 钓获结算提示文本（KV 模板未启用时的降级文案）：
@@ -3691,25 +3849,17 @@ func (s *Server) fishLandedText(f *RolledFish, newRecord bool) string {
 	if s == nil || f == nil {
 		return ""
 	}
-	name := s.speciesZhName(s.dbCtx(), f.Species)
+	name := s.speciesChatName(s.dbCtx(), f.Species)
 	weight := formatWeightG(f.WeightG)
 	switch {
 	case f.Grade >= 2:
-		text := fmt.Sprintf("钓获%s：%s %s", gradeZhName(f.Grade), name, weight)
+		text := fmt.Sprintf(s.chatText(msgFishLanded), s.chatText(gradeMessageID(f.Grade)), name, weight)
 		if newRecord {
-			text += "（新纪录）"
+			text += s.chatText(msgFishNewRecord)
 		}
 		return text
 	}
 	return ""
-}
-
-// fishKeptText 入护提示文本。
-func (s *Server) fishKeptText(f *RolledFish) string {
-	if s == nil || f == nil {
-		return ""
-	}
-	return fmt.Sprintf("入护：%s %s", s.speciesZhName(s.dbCtx(), f.Species), formatWeightG(f.WeightG))
 }
 
 // fishReleasedText 放生提示文本；奖杯/蓝冠附档位。
@@ -3717,24 +3867,12 @@ func (s *Server) fishReleasedText(f *RolledFish) string {
 	if s == nil || f == nil {
 		return ""
 	}
-	name := s.speciesZhName(s.dbCtx(), f.Species)
+	name := s.speciesChatName(s.dbCtx(), f.Species)
 	weight := formatWeightG(f.WeightG)
 	if f.Grade >= 3 {
-		return fmt.Sprintf("放生%s：%s %s", gradeZhName(f.Grade), name, weight)
+		return fmt.Sprintf(s.chatText(msgFishReleasedGrade), s.chatText(gradeMessageID(f.Grade)), name, weight)
 	}
-	return fmt.Sprintf("放生：%s %s", name, weight)
-}
-
-// fishEscapeText 跑鱼提示文本；f 为 nil 时只提示原因。
-func (s *Server) fishEscapeText(f *RolledFish, reason string) string {
-	if s == nil {
-		return ""
-	}
-	if f == nil {
-		return "跑鱼（" + reason + "）"
-	}
-	return fmt.Sprintf("跑鱼：%s %s（%s）",
-		s.speciesZhName(s.dbCtx(), f.Species), formatWeightG(f.WeightG), reason)
+	return fmt.Sprintf(s.chatText(msgFishReleased), name, weight)
 }
 
 // fishAnnouncementKind 返回落地播报使用的聊天模板类型；0 表示不发模板。
@@ -3757,7 +3895,7 @@ func fishAnnouncementKind(grade int64) int {
 // 由客户端模板补：k25 蓝冠“超级稀有鱼{0},{1}”（深橘红）、k26 奖杯
 // “稀有鱼 {0} ， {1}”（橘黄）、kind3 达标无前缀（蓝色）。
 func (s *Server) fishLandedKV(f *RolledFish) *proto.Value {
-	name := s.speciesZhName(s.dbCtx(), f.Species)
+	name := s.speciesChatName(s.dbCtx(), f.Species)
 	if name == "" {
 		name = f.Species
 	}
@@ -3823,7 +3961,7 @@ func (s *Server) broadcastFishLanded(fisher *Session, f *RolledFish) {
 	if fishName == "" {
 		fishName = f.Species
 	}
-	tier := gradeZhName(f.Grade)
+	tier := s.chatText(gradeMessageID(f.Grade))
 	text := fmt.Sprintf("恭喜 %s 钓获%s：%s %s", name, tier, fishName, formatWeightG(f.WeightG))
 	for _, sess := range targets {
 		sess.pushFishBroadcast(0, uint64(fisher.Userid), text, nil)
@@ -3848,33 +3986,36 @@ func (s *Server) notifyFishReleased(sess *Session, f *RolledFish) {
 	}
 }
 
-// escapeTemplateKind 跑鱼原因 → 官方聊天模板类型（401.f0）。
-// 客户端内置本地化模板：4=鱼线轮损坏 5=鱼竿损坏 6=鱼线拉断
-// 7=鱼脱钩 10=牙齿咬断钓组 30=引线(子线)断了。
-// 当前跑鱼提示统一改用 kind3 蓝色自由文案（见 notifyFishEscape），
-// 本映射保留备查；恢复官方分原因文案时改回对应 pushChatProbe 即可。
-var escapeTemplateKind = map[string]int{
-	"脱钩离开": 7,
-	"断主线":  6, "断子线": 30,
-	"断竿":     5,
-	"渔线轮超载":  4,
-	"钓组组件断裂": 10,
-	"牙齿咬断钓组": 10,
+// Escape reasons are domain identifiers shared by official templates and chat messages.
+var escapeReasons = map[string]struct {
+	kind      int
+	messageID i18n.MessageID
+}{
+	"脱钩离开":   {7, msgEscapeUnhooked},
+	"断主线":    {6, msgEscapeMainLine},
+	"断子线":    {30, msgEscapeLeader},
+	"断竿":     {5, msgEscapeRod},
+	"渔线轮超载":  {4, msgEscapeReel},
+	"钓组组件断裂": {10, msgEscapeComponent},
+	"牙齿咬断钓组": {10, msgEscapeTeeth},
+	"泄力失效":   {7, msgEscapeDragFailure},
+	"泄力打滑":   {7, msgEscapeDragSlip},
+	"剪线跑鱼":   {7, msgEscapeLineCut},
 }
 
 // fishEscapeTaunts 跑鱼语气词池：随机抽一条拼进跑鱼提示。
-var fishEscapeTaunts = []string{
-	"真是FW啊",
-	"这都能跑",
-	"煮熟的鸭子飞了",
-	"手滑了吧",
-	"竿子太拉了",
-	"鱼比人聪明",
-	"白忙活一场",
-	"差亿点点",
-	"又给跑了",
-	"空军预定",
-	"打龟佬",
+var fishEscapeTaunts = []i18n.MessageID{
+	msgTauntBadLuck,
+	msgTauntGotAway,
+	msgTauntAlmostCaught,
+	msgTauntLostGrip,
+	msgTauntWeakGear,
+	msgTauntCleverFish,
+	msgTauntWastedEffort,
+	msgTauntSoClose,
+	msgTauntAgain,
+	msgTauntNoCatch,
+	msgTauntNextTime,
 }
 
 // notifyFishEscape 跑鱼提示：类型3（蓝色 KV 模板），文案带随机语气词，
@@ -3885,8 +4026,8 @@ func (s *Server) notifyFishEscape(sess *Session, f *RolledFish, reason string) {
 		return
 	}
 	officialKind := 7
-	if kind, ok := escapeTemplateKind[reason]; ok {
-		officialKind = kind
+	if info, ok := escapeReasons[reason]; ok {
+		officialKind = info.kind
 	}
 	if f == nil || s.tunableF("fish_escape_taunt", 1) == 0 {
 		sess.pushChatProbe(27, officialKind, "", nil)
@@ -3899,21 +4040,21 @@ func (s *Server) notifyFishEscape(sess *Session, f *RolledFish, reason string) {
 		if f.WeightG > 0 {
 			weight = f.WeightG
 		}
-		name = s.speciesZhName(s.dbCtx(), f.Species)
+		name = s.speciesChatName(s.dbCtx(), f.Species)
 		if name == "" {
 			name = f.Species
 		}
 		if f.Grade >= 4 {
-			tier = "超级稀有 "
+			tier = s.chatText(msgEscapeSuperTrophy)
 		} else if f.Grade == 3 {
-			tier = "稀有 "
+			tier = s.chatText(msgEscapeTrophy)
 		}
 	}
 	taunt := fishEscapeTaunts[rand.Intn(len(fishEscapeTaunts))]
 	// 客户端 KV 模板恒在文案末尾追加“X 克/公斤”（缺键2 显示“0 克”），
 	// 服务端无法把重量插到句子中间。想让重量紧跟鱼名，只能把鱼名放到句尾：
 	//   "这都能跑！你的 稀有 丁鱵" + 客户端追加 " 1.5 千克"
-	text := "你的 " + tier + name + "，跑掉了，" + taunt + "！"
+	text := fmt.Sprintf(s.chatText(msgFishEscapedTaunt), tier, name, s.chatText(taunt), s.chatEscapeReason(reason))
 	sess.pushChatProbe(27, 3, "", fishTVKv(text, weight))
 }
 

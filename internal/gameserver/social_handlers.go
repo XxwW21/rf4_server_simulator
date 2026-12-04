@@ -92,7 +92,7 @@ func publicProfileTarget(ctx *Ctx) (*Server, *store.Profile) {
 
 func publicProfileError(ctx *Ctx, uid int64, err error) ([]byte, bool) {
 	ctx.Log.Error("公开档案加载失败", "cmd", ctx.Key(), "uid", uid, "err", err)
-	ctx.ReplyFailure("System.IO.IOException", "玩家档案读取失败")
+	ctx.ReplyFailure("System.IO.IOException", ctx.Sess.Srv.chatText(msgPublicProfileReadFailed))
 	return nil, true
 }
 
@@ -107,7 +107,7 @@ func hSocialUserCard(ctx *Ctx) ([]byte, bool) {
 		}
 		name := fishQueryContactName
 		if uid == gearAssistantUID {
-			name = gearAssistantName
+			name = ctx.Sess.Srv.chatText(msgGearAssistantName)
 		}
 		outer, err := bytesWrappedObject(virtualContactCard(uid, name), ctx.Sess.Table())
 		if err != nil {

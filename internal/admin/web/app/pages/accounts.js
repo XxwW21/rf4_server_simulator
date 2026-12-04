@@ -1,6 +1,7 @@
 // 账号管理：公网账号模式下开号、重置密码、启停。
 // 账号认证发生在游戏客户端之外（Portal/登陆器），这里只管生命周期。
 import { h, api, post, pageHead, work, ib, h2s, hint, note, bullets, empty, btn, getToken, loginDialog, toast, errText, timeText } from '../core.js';
+import { t } from '../i18n.js';
 
 export default async function accounts() {
   if (!getToken()) {
@@ -8,7 +9,7 @@ export default async function accounts() {
       pageHead('账号管理', '公网账号的开通与停用'),
       work([
         h2s('这一页需要登录'),
-        hint('账号管理只对已登录的管理员会话开放；登录后本页自动加载。'),
+        hint('账号管理只对已登录的管理员会话开放。登录后本页自动加载。'),
         h('div', { style: { marginTop: '14px' } }, btn('登录管理后台', () => loginDialog(), 'primary')),
       ]),
     ];
@@ -23,11 +24,11 @@ export default async function accounts() {
     tbody.replaceChildren(...(rows.length ? rows.map((a) => {
       const statusBtn = a.status === 'active'
         ? btn('禁用', async () => {
-            try { await post('/api/accounts/status', { id: a.id, status: 'disabled' }); toast(`已禁用 ${a.username}`); load(); }
+            try { await post('/api/accounts/status', { id: a.id, status: 'disabled' }); toast(t('admin.accounts.disabled_user', { username: a.username })); load(); }
             catch (e) { toast(errText(e), 'err'); }
           })
         : btn('启用', async () => {
-            try { await post('/api/accounts/status', { id: a.id, status: 'active' }); toast(`已启用 ${a.username}`); load(); }
+            try { await post('/api/accounts/status', { id: a.id, status: 'active' }); toast(t('admin.accounts.enabled_user', { username: a.username })); load(); }
             catch (e) { toast(errText(e), 'err'); }
           }, 'primary');
       return h('tr', {},
@@ -37,7 +38,7 @@ export default async function accounts() {
         h('td', { class: 'muted small nowrap', text: timeText(a.createdTs) }),
         h('td', { class: 'nowrap' },
           btn('重置密码', async () => {
-            const pw = prompt(`为 ${a.username} 设置新密码（至少 8 位）`);
+            const pw = prompt(t('admin.accounts.reset_prompt', { username: a.username }));
             if (!pw) return;
             try { await post('/api/accounts/password', { id: a.id, password: pw }); toast('密码已重置'); }
             catch (e) { toast(errText(e), 'err'); }
@@ -52,7 +53,7 @@ export default async function accounts() {
   const create = async () => {
     try {
       await post('/api/accounts', { username: nameInput.value.trim(), password: passInput.value });
-      toast(`账号 ${nameInput.value.trim()} 已创建`);
+      toast(t('admin.accounts.created_user', { username: nameInput.value.trim() }));
       nameInput.value = ''; passInput.value = '';
       load();
     } catch (e) { toast(errText(e), 'err'); }
@@ -62,7 +63,7 @@ export default async function accounts() {
     pageHead('账号管理', '给朋友开号、重置密码、停用。每个账号对应一份独立的玩家存档。'),
     work([
       h2s('账号列表'),
-      hint('禁用立即生效：该账号的 IP 绑定失效，无法登录；正在游戏内的会话不受影响，token 过期后自然退出。'),
+      hint('禁用立即生效。该账号的 IP 绑定失效，无法登录。现有会话可继续使用至令牌过期。'),
       h('div', { class: 'tbl' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', { text: '用户名' }), h('th', { text: '玩家 UID' }), h('th', { text: '状态' }), h('th', { text: '创建时间' }), h('th', { text: '操作' }))),
         tbody)),
@@ -72,7 +73,7 @@ export default async function accounts() {
     ], [
       ib('说明', null, bullets([
         '朋友侧用登陆器填服务器地址、账号、密码即可进游戏。',
-        '建号即建存档；删除账号暂不支持，用禁用代替。',
+        '建号即建存档。可以禁用需要停用的账号。',
       ])),
       note('创建和重置密码都会记入审计日志。'),
     ]),

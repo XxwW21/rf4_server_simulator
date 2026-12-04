@@ -37,21 +37,6 @@ func TestAdminPasswordEnvOverride(t *testing.T) {
 	}
 }
 
-func TestLegacyRegionConfigUsesChina(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte("gateway:\n  region: RU\nlauncher:\n  game_region: US\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("RF4_GAME_CLIENT_REGION", "JP")
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Gateway.Region != PlayerRegion || cfg.Launcher.GameRegion != PlayerRegion {
-		t.Fatalf("unexpected effective regions %q, %q", cfg.Gateway.Region, cfg.Launcher.GameRegion)
-	}
-}
-
 func TestLoginCompatEnvOverride(t *testing.T) {
 	t.Setenv("RF4_GATEWAY_LOGIN_COMPAT_ADDR", ":7515")
 	cfg, err := Load("")
@@ -249,5 +234,43 @@ func TestAdminListenAllInterfaces(t *testing.T) {
 		if got := (Admin{HTTPAddr: tc.addr}).ListenAllInterfaces(); got != tc.want {
 			t.Fatalf("http_addr=%q 应判定监听所有网卡=%v，实得 %v", tc.addr, tc.want, got)
 		}
+	}
+}
+
+func TestLegacyRegionConfigUsesChina(t *testing.T) {
+	for _, tc := range []struct{ name, yaml string }{
+		{"default", ""},
+		{"legacy settings", "gateway:\n  region: RU\nlauncher:\n  game_region: US\ngame:\n  region: EN\n"},
+		{"Chinese region", "gateway:\n  region: CN\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(tc.yaml), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Gateway.Region != PlayerRegion || cfg.Game.Region != PlayerRegion || cfg.Launcher.GameRegion != PlayerRegion {
+				t.Fatalf("effective regions: gateway=%q game=%q launcher=%q", cfg.Gateway.Region, cfg.Game.Region, cfg.Launcher.GameRegion)
+			}
+		})
+	}
+}
+
+func TestLegacyRegionEnvUsesChina(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("gateway:\n  region: CN\nlauncher:\n  game_region: US\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RF4_GATEWAY_REGION", "RU")
+	t.Setenv("RF4_GAME_CLIENT_REGION", "EN")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Gateway.Region != PlayerRegion || cfg.Game.Region != PlayerRegion || cfg.Launcher.GameRegion != PlayerRegion {
+		t.Fatalf("effective regions: gateway=%q game=%q launcher=%q", cfg.Gateway.Region, cfg.Game.Region, cfg.Launcher.GameRegion)
 	}
 }

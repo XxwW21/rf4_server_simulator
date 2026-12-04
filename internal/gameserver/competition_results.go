@@ -16,16 +16,8 @@ import (
 	"rf4server/internal/wiregen"
 )
 
-type competitionStanding struct {
-	UID, Team, Rank, Score, Prize int64
-	Best                          store.CompetitionCatch
-	Highlights                    []store.CompetitionCatch
-}
-
-type competitionMatchResults struct {
-	Players []competitionStanding
-	Teams   [2]competitionStanding
-}
+type competitionStanding = store.CompetitionStanding
+type competitionMatchResults = store.CompetitionMatchResults
 
 type competitionSpeciesStats struct {
 	total, count int64

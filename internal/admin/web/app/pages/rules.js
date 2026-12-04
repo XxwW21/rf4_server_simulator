@@ -2,8 +2,8 @@
 import { h, api, post, icon, toast, errText, pageHead, pageTabs, work, ib, pblock, h2s, h3s, hint, note, kv, bullets, pill, callout, badge, Form, savebar, confirmDialog, render, replaceHash, setCrumbTail, navigate } from '../core.js';
 
 const STYLES = [
-  ['realistic', '真实鱼汛', '鱼按习性、天气、位置和饵料决定咬不咬。要研究钓点、选对饵，更接近真实钓鱼。', '下面七项规则中，除欢乐时光外全部开启'],
-  ['legacy', '全随机', '任何鱼都可能咬任何饵，出鱼完全随机。轻松，适合随便玩玩。', '下面七项规则中，除欢乐时光外全部关闭'],
+  ['realistic', '真实鱼汛', '鱼按习性、天气、位置和饵料决定咬不咬。要研究钓点、选对饵，更接近真实钓鱼。', '下面八项规则中，除欢乐时光与探鱼器回声外全部开启'],
+  ['legacy', '全随机', '任何鱼都可能咬任何饵，出鱼完全随机。轻松，适合随便玩玩。', '下面八项规则中，除欢乐时光与探鱼器回声外全部关闭'],
 ];
 export const RULE_SWITCHES = [
   ['bite_gate_enabled', '饵要对口', '拟饵按鱼种食性筛选。浮钓落点有水深数据时，饵离活动水层越远，该鱼的权重越低。', '0'],
@@ -14,6 +14,7 @@ export const RULE_SWITCHES = [
   ['fish_bait_rules_enabled', '鱼会挑饵', '根据钩上挂的饵决定会来哪些鱼。每种鱼爱吃什么在「鱼饵偏好」里设置。', '0'],
   ['happy_hour_enabled', '欢乐时光', '会员在线钓鱼时：经验 +50%、鱼口 +10%、熟练度提升机会 +25%，没有每日时长限制。', '1'],
   ['fish_tv_broadcast', '电视鱼全服播报', '玩家钓到达标鱼、奖杯鱼或蓝冠鱼时，向全服在线玩家发送原生彩色钓获播报；消息发送者为上鱼玩家。', '0'],
+  ['sonar_echo', '探鱼器回声', '开启后船上探鱼器显示鱼群回声；关闭则只回空网格。默认开——空网格看起来像探鱼器坏了。只有客户端解不开回波包（会反复断线）时才需要关。', '1'],
 ];
 const SPAWN = [
   ['grade_ratio', '按比例出鱼', '直接设定未达标、合格、奖杯、蓝冠四档鱼各占多少。最直观。'],
@@ -87,7 +88,7 @@ export default async function rules(params, scope) {
       type: 'button', class: 'stylecard' + (on ? ' on' : ''), style: { cursor: on ? 'default' : 'pointer' },
       onclick: async () => {
         if (on || saving) return;
-        const ok = await confirmDialog({ title: `切换到「${title}」？`, desc: `${note}，欢乐时光保持不变。${form.isDirty() ? '未保存的修改会被放弃。' : ''}约 30 秒内生效。`, confirm: '切换' });
+        const ok = await confirmDialog({ title: `切换到「${title}」？`, desc: `${note}，${form.isDirty() ? '未保存的修改会被放弃。' : ''}约 30 秒内生效。`, confirm: '切换' });
         if (!ok) return;
         try { await post('/api/fish/bite_mode', { mode: m }); toast(`已切换到「${title}」，最多 30 秒生效`); render(); } catch (e) { toast(errText(e), 'bad'); }
       },
@@ -127,7 +128,7 @@ export default async function rules(params, scope) {
   setCrumbTail((TABS.find(([k]) => k === SUB) || [])[1] || '');
 
   const DESC = {
-    switches: '决定钓鱼玩起来是什么感觉。上面两种是官方预设，下面七项可以单独改。',
+    switches: '决定钓鱼玩起来是什么感觉。上面两种是官方预设，下面八项可以单独改。',
     grade: '决定钓到的鱼里，好鱼（奖杯、蓝冠）占多少。三选一，点卡片切换。',
     other: '活着、精力和鱼钩大小这类杂项。',
   };
@@ -138,8 +139,8 @@ export default async function rules(params, scope) {
       hint(DESC.switches),
       h3s('玩法风格'),
       styleCards,
-      hint((cur === 'mixed' ? '当前为自定义组合。' : STYLES.some(([k]) => k === cur) ? `当前预设：${STYLES.find(([k]) => k === cur)[1]}。` : '当前预设未取得。') + '预设覆盖前六项；欢乐时光独立。'),
-      h3s('七项规则（各自独立）'),
+      hint((cur === 'mixed' ? '当前为自定义组合。' : STYLES.some(([k]) => k === cur) ? `当前预设：${STYLES.find(([k]) => k === cur)[1]}。` : '当前预设未取得。') + '预设覆盖前六项；欢乐时光与探鱼器回声独立。'),
+      h3s('八项规则（各自独立）'),
       ...RULE_SWITCHES.map(([k, l, d, def]) => form.row({ key: k, label: l, help: d, kind: 'bool', def }, val(k, def))),
     ];
   } else if (SUB === 'grade') {
@@ -169,7 +170,7 @@ export default async function rules(params, scope) {
       ['预设', cur === 'mixed' ? '自定义组合' : (STYLES.find(([m]) => m === cur) || [])[1] || '—'],
       ['开着的规则', String(RULE_SWITCHES.filter(([k, , , d]) => val(k, d) === '1').length) + ' / ' + RULE_SWITCHES.length],
       ['出鱼方式', (SPAWN.find(([m]) => m === spawnMode) || [])[1] || '旧版规则'],
-    ]), hint('预设只覆盖饵要对口、鱼种习性、天气与水温、鱼群分布、海钓水层影响、鱼会挑饵六项。欢乐时光独立。')),
+    ]), hint('预设只覆盖饵要对口、鱼种习性、天气与水温、鱼群分布、海钓水层影响、鱼会挑饵六项。欢乐时光与探鱼器回声独立。')),
     ib('相关页面', null, h('div', { class: 'pills' },
       h('a', { class: 'pill', href: '#bait', text: '每种鱼吃什么' }),
       h('a', { class: 'pill', href: '#tuning/gameplay', text: '咬钩快慢在游戏参数' }),

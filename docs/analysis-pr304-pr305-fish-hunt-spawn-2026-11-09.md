@@ -30,7 +30,7 @@
 | 基线 | pr304 base `07d1718`（11-08 13:57），**已含 #301、#302**，不含 #310 |
 | main | `829ba97` = `07d1718` + #310（22:36，测试并行化） |
 | 实测合并 | `git merge-tree --write-tree 829ba97 pr305`：仅 `internal/gameserver/fishing_weather_damage_test.go` 内容冲突（#310 与 PR 各自改了同一测试文件），其余全部自动合并 |
-| 默认开关 | `fish_hunt_enabled=1`（合并即对 uid>0 生效）、`fish_ecology_enabled=0`、`grade_ratio_enabled=0`、`sonar_echo=0` |
+| 默认开关 | `fish_hunt_enabled=1`（合并即对 uid>0 生效）、`fish_ecology_enabled=0`、`grade_ratio_enabled=0`、`sonar_echo=1`（2026-12 改为出厂开，见 `specs/changes/sonar-echo-default-on/spec.md`） |
 
 ## 二、当前 main 的发鱼基线
 
@@ -151,9 +151,9 @@ main 上「发鱼即中鱼」。合并后：
   生态水层定深度带、`fishHuntWeights(当前阶段)` 作回波档位权重——探鱼器上的大小分布
   ≈当前阶段真实发鱼档位分布；第一群锚在玩家附近；
 - 回波 f0 从体长 cm 改为 **kg**（客户端 3kg/10kg 图标阈值）；协议码 15004/15005 → **496/497**
-  （main 上 15004 客户端无此类型，开 `sonar_echo` 会断线；#305 实机已验证）；
+  （历史上 main 的 15004 在客户端无此类型，因此曾默认关闭回声；1fa22a0 补齐映射后已实机验证不再断线）；
   空 cell/空响应发标准 `args(496)` 空数组，符合「数组恒发空数组」红线；
-- 仅 `sonar_echo=1` 发回波（默认仍空网格）；查看声呐不落库、不推进 P/保底
+- `sonar_echo=1`（出厂默认）发回波，置 0 退回空网格；查看声呐不落库、不推进 P/保底
   （sonar 路径只 load 不 save，已核实）；1/10 请求带真实抛点/竿位/钩型/动作/技能上下文。
 
 ## 八、数值可达性推演

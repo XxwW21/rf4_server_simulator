@@ -13,6 +13,7 @@
 - 编辑各钓鱼技能分类的熟练度。
 - 发放目录中的物品并移除已有物品。
 - 将在线玩家踢下线或封禁玩家。
+- 删除玩家档案：二次确认后经 gameserver 关闭会话并清空该玩家全部档案，不可恢复；需 gameserver 在线确认，超时先刷新列表核对，不要重复提交（删除后玩家立刻重登会新建档案，此时按已确认成功处理）。
 
 影响在线客户端的修改会通过 gameserver 命令队列下发。
 
@@ -144,6 +145,7 @@ POST /api/players/keepnet/delete
 POST /api/players/skills/update
 POST /api/players/kick
 POST /api/players/ban
+POST /api/players/delete
 GET  /api/catalog/items
 GET  /api/catalog/groups
 GET  /api/stores

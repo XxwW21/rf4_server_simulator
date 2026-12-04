@@ -46,6 +46,9 @@ var RuntimeTables = []string{
 	// 游戏账号与 IP 绑定：管理后台开号、Portal 认证写入、网关登录闸门读取，
 	// 属运行时授权状态（同 admin_user 先例），不进玩家存档。
 	"account", "account_binding",
+	// 生态编辑器：手涂鱼群/水域/热点、活跃度快照、权重刻度与热点倍率真源。
+	"fish_paint", "brush_weight_preset", "fish_active_zone", "fish_water_mask",
+	"fish_global_zone_points", "fish_active_boost",
 	// rf4records 官方周纪录捕获表：tools/fetch_rf4records.py（外部证据管道）写入，
 	// 运营数据，非静态资料也非玩家存档。
 	"rf4records_catch",

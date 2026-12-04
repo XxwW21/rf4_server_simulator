@@ -332,7 +332,9 @@ func (s *Server) applyMultiHookPullBudget(fish []*RolledFish, strengthKg, pullK 
 			continue
 		}
 		base := s.fishFightPullFor(f) / scale
-		f.Force = math.Max(0.5, math.Round(base*ratio*10000)/10000)
+		// 只压缩不放大：旧 0.5N 下限会把 10g 小鱼（≈0.19N）反抬到 0.5N，而 Force
+		// 还会被 fight_power_scale 回乘，进一步偏离体重（PR #516 的同类问题）。
+		f.Force = math.Min(base, math.Max(fishPullFloorN, math.Round(base*ratio*10000)/10000))
 	}
 }
 
@@ -648,7 +650,7 @@ func baitExtraDetail(ctx context.Context, s *Server, rod string, comps map[int64
 // 客户端结算卡（801）只有一尾的位置，杆上也只有一个鱼模型，所以"另外几钩
 // 还上了鱼"这件事玩家在界面上完全看不到。这里只报条数与合计重量，不给逐钩
 // 明细——玩家要看的是"这杆一共几尾、多重"。
-func multiHookKeepChat(kept []*store.KeepnetEntry) string {
+func multiHookKeepChat(kept []*store.KeepnetEntry, language string) string {
 	var totalG int64
 	for _, e := range kept {
 		if e == nil {
@@ -656,7 +658,7 @@ func multiHookKeepChat(kept []*store.KeepnetEntry) string {
 		}
 		totalG += e.WeightG
 	}
-	return fmt.Sprintf("多钩：另入护 %d 尾，合计 %.2f kg", len(kept), float64(totalG)/1000)
+	return fmt.Sprintf(chatText(language, msgMultiHookKept), len(kept), float64(totalG)/1000)
 }
 
 // extraSettleGifts 汇总额外鱼结算里新发的全部礼物（升级礼物 / 两族奖座 / 水域奖杯），

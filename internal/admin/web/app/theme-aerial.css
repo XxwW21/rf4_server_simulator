@@ -497,17 +497,60 @@ main{padding:0 clamp(18px,2.4vw,40px) 30px}
 /* 语言切换控件由 renderIndex 注入成 <body> 的第一个子元素，而 body 是上面这条两列
    网格（.rail + .main）。nav 若不脱离网格流就会占掉第 1 列，把 .main 挤出可视区，
    控件自己退化成左上角一行裸文字。放在这里而不是文件末尾：改的就是这条网格，
-   语义同源；也避开多人都在末尾追加时必然产生的合并冲突。 */
-.lang-switch{position:fixed;top:10px;right:14px;z-index:240;
-  display:flex;align-items:center;gap:2px;padding:3px;line-height:1;
-  font-size:12px;font-family:var(--sans);
-  border:1px solid var(--line);border-radius:3px;
-  background:color-mix(in srgb,var(--raise) 90%,transparent);
-  box-shadow:0 2px 8px -4px rgba(15,26,22,.5)}
-.lang-switch a{color:var(--muted);text-decoration:none;padding:3px 8px;
-  border:1px solid transparent;border-radius:2px;transition:color .12s,background .12s}
-.lang-switch a:hover{color:var(--ink);border-color:var(--line)}
-.lang-switch a[aria-current=true]{color:var(--accent-ink);background:var(--accent);border-color:var(--accent)}
+   语义同源；也避开多人都在末尾追加时必然产生的合并冲突。
+   控件是「国旗 + 本语言名」的下拉而不是平铺链接：平铺宽约 240px，会盖住工具条
+   里的「刷新本页」，还要靠加大 .top 的右侧留白腾地方；收成按钮后宽约 120px，
+   .top 的 padding-right 定在 130px（见文件末尾那条 .top 规则，改控件宽度要同步改它）。
+   结构与 9500 控制面板同一套类名（.ls / .ls-btn / .ls-menu / .ls-item）。 */
+/* 窄屏只留国旗：顶栏右侧本来就紧，语言名这时是纯占宽。 */
+@media(max-width:880px){.lang-switch .ls-name{display:none}}
+.lang-switch{position:fixed;top:12px;right:14px;z-index:240;line-height:1;
+  font-size:12px;font-family:var(--sans)}
+.lang-switch .ls{position:relative}
+/* 按钮落在照片带上，所以用半透明深底 + 发丝边，跟同排的胶囊按钮一致；
+   底色不跟主题翻转（照片带自身不随主题变），两种主题下都是浅字深底。 */
+.lang-switch .ls-btn{display:inline-flex;align-items:center;gap:7px;height:30px;
+  padding:0 10px 0 8px;border-radius:999px;cursor:pointer;list-style:none;user-select:none;
+  font-weight:600;color:#f2f6f1;
+  border:1px solid rgba(233,240,232,.30);background:rgba(8,20,16,.42);
+  transition:background .14s,border-color .14s}
+.lang-switch .ls-btn::-webkit-details-marker{display:none}
+.lang-switch .ls-btn::marker{content:""}
+.lang-switch .ls-btn:hover{background:rgba(8,20,16,.66);border-color:rgba(233,240,232,.52)}
+.lang-switch .ls-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.lang-switch .ls[open] .ls-btn{background:rgba(8,20,16,.72);border-color:rgba(233,240,232,.6)}
+.lang-switch .ls-flag{width:19px;height:14px;flex:none;border-radius:2px;
+  box-shadow:0 0 0 1px rgba(255,253,242,.36),0 1px 3px rgba(2,10,8,.5)}
+.lang-switch .ls-name{letter-spacing:.01em}
+.lang-switch .ls-caret{width:9px;height:6px;flex:none;opacity:.7;transition:transform .16s ease}
+.lang-switch .ls-caret path{fill:none;stroke:currentColor;stroke-width:1.6;
+  stroke-linecap:round;stroke-linejoin:round}
+.lang-switch .ls[open] .ls-caret{transform:rotate(180deg)}
+/* 菜单挂在 <details> 上做绝对定位，不用 fixed、也不靠脚本算坐标：
+   脚本算错或没跑时，fixed 版本会把菜单丢到视口外。右缘对齐按钮右缘，
+   控件本身 fixed 在右上角，所以菜单永远跟着它走。
+   纸面底色是实色，项文字显式给 var(--ink)，不继承照片带上的浅色字。 */
+.lang-switch .ls-menu{position:absolute;top:calc(100% + 8px);right:0;z-index:9999;
+  min-width:184px;max-height:min(70vh,420px);overflow:auto;
+  padding:5px;display:flex;flex-direction:column;gap:1px;
+  background:var(--raise);border:1px solid var(--line);border-radius:12px;
+  box-shadow:0 22px 44px -20px rgba(6,14,11,.62),0 2px 6px rgba(6,14,11,.12);
+  font-size:13.2px;color:var(--ink)}
+.lang-switch .ls-item{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:8px;
+  text-decoration:none;color:var(--ink);transition:background .12s}
+.lang-switch .ls-menu .ls-label,.lang-switch .ls-menu .ls-code{color:inherit}
+.lang-switch .ls-item:hover{background:rgba(168,118,42,.14)}
+.lang-switch .ls-item:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.lang-switch .ls-item[aria-checked=true]{background:rgba(168,118,42,.18);color:#6f4a12;font-weight:650}
+.lang-switch .ls-label{flex:1;min-width:0;white-space:nowrap}
+.lang-switch .ls-code{font-family:ui-monospace,'Cascadia Mono',monospace;font-size:10.5px;
+  letter-spacing:.06em;color:var(--muted)}
+.lang-switch .ls-item[aria-checked=true] .ls-code{color:var(--accent)}
+:root[data-theme=dark] .lang-switch .ls-menu{background:#1b2420;border-color:rgba(233,240,232,.20)}
+:root[data-theme=dark] .lang-switch .ls-item{color:#e6ede7}
+:root[data-theme=dark] .lang-switch .ls-item:hover{background:rgba(216,180,90,.16)}
+:root[data-theme=dark] .lang-switch .ls-item[aria-checked=true]{background:rgba(216,180,90,.20);color:#f0dfae}
+
 .hero{background:url('bg-biwa.jpg') 52% 62%/cover;
   filter:grayscale(.10) contrast(1.14) saturate(1.08) brightness(.98);
   min-height:clamp(196px,17.5vw,262px);border-bottom:2px solid #101d19}
@@ -1321,7 +1364,7 @@ body.scrolled .rail{background:#101d19 url('bg-hero.jpg') 34% 20%/cover no-repea
 .hero-fade{display:none!important}
 
 /* 下面就是纯纸面：把中间区域的模糊层彻底关掉 */
-:root{--panel-a:rgba(255,254,248,1);--panel-b:rgba(252,250,240,1)}
+:root{--panel-a:light-dark(rgba(255,254,248,1),rgba(27,36,32,1));--panel-b:light-dark(rgba(252,250,240,1),rgba(22,30,27,1))}
 
 /* ===== 第六十二版：顶带贴到页顶（面包屑压在照片上），左栏照片压暗到可读 ===== */
 main{padding-top:0!important}
@@ -2703,7 +2746,9 @@ html[data-route=dashboard] #work .brief{display:none!important}
 .hero .factbar{padding-top:11px!important;padding-bottom:13px!important}
 
 /* ===== 第一百四十一版：顶栏元素在照片上"看不见 + 被圆角切"
-   → 面包屑与工具都做成半透明胶囊，且整条让开右上圆角。 ===== */
+   → 面包屑与工具都做成半透明胶囊，且整条让开右上圆角。
+   注：padding-right 要容纳固定定位的 .lang-switch（一颗下拉按钮 ≈120px）。
+   改控件宽度时这条要跟着改，否则不是盖住"刷新本页"就是白留一大条。 ===== */
 .top{padding:0 clamp(16px,1.8vw,26px)!important;height:52px!important;
   padding-right:130px!important;align-items:center!important}
 .top .crumb{font-size:11px!important;letter-spacing:.04em!important;color:rgba(233,240,232,.70)!important;
@@ -4206,6 +4251,12 @@ body{--side-page-width:clamp(26rem,40vw,44rem);
   display:flex;flex-direction:column;overflow:hidden;background:var(--paper);color:var(--ink);border-inline-start:1px solid var(--line);
   transform:translateX(100%);transition:transform var(--side-exit-duration) var(--side-exit-easing)}
 .side-page.is-open{transform:translateX(0);transition-duration:var(--side-enter-duration);transition-timing-function:var(--side-enter-easing)}
+
+/* 等待服务器确认的破坏性操作：禁用期间显示旋转指示，避免只剩灰按钮看不出在等。 */
+#app .btn.is-loading::before{content:'';width:12px;height:12px;flex:none;border:2px solid currentColor;
+  border-right-color:transparent;border-radius:50%;animation:rf4-btn-spin .7s linear infinite}
+#app .btn.is-loading svg{display:none}
+@keyframes rf4-btn-spin{to{transform:rotate(360deg)}}
 .side-page[hidden]{display:none}
 .side-page-head,.side-page-foot{flex:none;display:flex;align-items:center;gap:12px;padding:14px 20px;background:var(--raise)}
 .side-page-head{justify-content:space-between;border-bottom:1px solid var(--line)}
@@ -4276,4 +4327,58 @@ body{--side-page-width:clamp(26rem,40vw,44rem);
   #view .hero-acts .tselect.theme-inline>button{font-size:14.4px!important;padding:0 15px!important;gap:6px;height:40px!important;min-height:40px!important}
   .tselect.theme-inline .tb-lab{font-size:11.2px;padding-right:7px}
   .theme-menu{min-width:148px}
+}
+
+/* 水域地图选择器：桌面受控弹层，小屏底部抽屉 */
+.map-pick{display:inline-flex;align-items:center;gap:10px;max-width:100%}
+.map-pick .map-pick-cap{font-size:11.5px;letter-spacing:.13em;color:var(--muted)}
+.map-pick .map-pick-name{font-size:15px;font-weight:700;letter-spacing:.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.map-pick .map-pick-tag{font-size:12px;color:var(--muted)}
+.map-pick>svg{flex:none;color:var(--muted);transition:transform .18s ease}
+.map-pick[aria-expanded=true]>svg{transform:rotate(180deg)}
+#app .map-pick[aria-expanded=true]{border-color:var(--accent)!important}
+
+.map-pick-layer{position:fixed;inset:0;z-index:55;opacity:0;pointer-events:none;transition:opacity .16s ease}
+.map-pick-layer.is-open{opacity:1;pointer-events:auto}
+.map-pick-layer.is-closing{pointer-events:none}
+.map-pick-scrim{position:absolute;inset:0;background:light-dark(rgba(24,32,28,.34),rgba(0,0,0,.56))}
+
+.map-pick-panel{position:fixed;display:flex;flex-direction:column;min-height:0;overflow:hidden;
+  background:var(--raise);border:1px solid var(--line);border-radius:12px;
+  box-shadow:0 26px 60px -30px rgba(6,14,11,.75),inset 0 1px 0 rgba(255,255,255,.75);
+  opacity:0;transform:translateY(-6px);
+  transition:opacity .16s ease,transform .2s cubic-bezier(.2,.7,.3,1)}
+.map-pick-layer[data-side=up] .map-pick-panel{transform:translateY(6px)}
+.map-pick-layer.is-open .map-pick-panel{opacity:1;transform:none}
+
+.map-pick-head{display:flex;align-items:center;gap:8px;padding:10px 10px 10px 14px;border-bottom:1px solid var(--line-soft)}
+.map-pick-head b{font-size:14.4px;font-weight:700;letter-spacing:.02em}
+.map-pick-head .btn.icon{width:30px;height:30px;padding:0!important;border-radius:9px!important;justify-content:center;flex:none}
+.map-pick-head .btn.icon svg{width:14px;height:14px;flex:none}
+.map-pick-search-row{padding:10px 12px;border-bottom:1px solid var(--line-soft)}
+.map-pick-search{width:100%}
+.map-pick-list{overflow:auto;min-height:0;padding:6px;display:flex;flex-direction:column;gap:2px}
+.map-pick-opt{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid transparent;border-radius:9px;
+  font-size:13.8px;color:var(--ink);cursor:pointer;user-select:none}
+.map-pick-opt:hover{background:var(--sunk)}
+.map-pick-opt:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.map-pick-opt.on{background:rgba(168,118,42,.13);border-color:rgba(168,118,42,.42);font-weight:600}
+.map-pick-opt>svg{flex:none;color:var(--accent)}
+.map-pick-opt .map-pick-tag{font-weight:400}
+.map-pick-empty{padding:18px 16px 22px;text-align:center;font-size:12.8px;color:var(--muted)}
+:root[data-theme=dark] .map-pick-opt.on{background:rgba(216,180,90,.16);border-color:rgba(216,180,90,.46)}
+
+.map-pick-layer[data-mode=sheet]{display:flex;align-items:flex-end;justify-content:center}
+.map-pick-layer[data-mode=sheet] .map-pick-panel{position:relative;left:auto!important;top:auto!important;bottom:auto!important;
+  width:100%!important;max-width:none;max-height:min(82vh,640px)!important;border-radius:16px 16px 0 0;border-bottom:0;
+  padding-bottom:env(safe-area-inset-bottom,0px);transform:translateY(100%)}
+.map-pick-layer.is-open[data-mode=sheet] .map-pick-panel{transform:none}
+.map-pick-layer[data-mode=sheet] .map-pick-panel::before{content:'';display:block;flex:none;width:38px;height:4px;
+  margin:8px auto 0;border-radius:99px;background:color-mix(in srgb,var(--muted) 45%,transparent)}
+.map-pick-layer[data-mode=sheet] .map-pick-list{padding-bottom:14px}
+.map-pick-layer[data-mode=sheet] .map-pick-opt{padding:11px 12px;font-size:14.4px}
+
+@media(prefers-reduced-motion:reduce){
+  .map-pick-layer,.map-pick-panel,.map-pick>svg{transition:none!important}
+  .map-pick-panel,.map-pick-layer[data-mode=sheet] .map-pick-panel{transform:none!important}
 }

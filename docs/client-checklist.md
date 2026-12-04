@@ -63,6 +63,13 @@
 - [ ] 领取附件会更新背包和邮件状态。
 - [ ] 已领取的邮件在重连后仍不会出现。
 
+## Localization
+
+- [ ] Server chat messages, errors, and gear assistant menus use the selected language.
+- [ ] Assistant commands work in each supported language; settings persist after reconnecting.
+- [ ] Missing translations fall back correctly.
+- [ ] Player messages and custom loot-box names remain unchanged.
+
 ## 管理功能
 
 - [ ] 刷新或重连后可以看到玩家编辑结果。

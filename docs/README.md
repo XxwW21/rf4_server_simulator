@@ -19,6 +19,8 @@
 - [游戏内查鱼：坐标](fish-query-coordinates.md)：查鱼回复里坐标口径与地图落点换算。
 - [游戏内查鱼：水域](fish-query-water.md)：查鱼回复里水域/深度口径与工具用法。
 
+- [Chat localization](chat-localization.md): language selection, localized notifications and gear assistant commands.
+
 ## 机制专题
 
 单个机制的实现边界与验收口径。新增一份，必须回到本文登记（归属规则见
@@ -100,6 +102,6 @@
 - [领域文档约定](agents/domain.md)：文档地图、证据等级、对账表。
 - [ADR 0001](adr/0001-engineering-constraints.md)：为什么采用按风险分级的约束体系。
 
-长期能力契约在 `specs/capabilities/`，一域一份（13 份）：协议契约、结算与终态、鱼口饵料与派鱼、
+长期能力契约在 `specs/capabilities/`，共 13 个域、16 份文件：协议契约、结算与终态、鱼口饵料与派鱼（拆为索引页 + 3 个子页）、
 装备载荷与断损、钓组装配、管理端与热更参数、经济与发放、玩家状态条、成就、游戏内查鱼、
 启动与进程装配、存储与幂等、工程质量。一次改动的规格在 `specs/changes/`。

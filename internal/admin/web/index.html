@@ -4,6 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RF4 管理后台</title>
+<script>
+// 首屏前先恢复主题：样式表解析前就把 data-theme 挂到 <html> 上，
+// 避免刷新时先画浅色再跳成深色。取值与 app/main.js 的 THEME_KEY 保持一致。
+(function () {
+  try {
+    var v = localStorage.getItem('rf4.theme');
+    if (v === 'light' || v === 'dark') document.documentElement.dataset.theme = v;
+  } catch (e) {}
+})();
+</script>
 <link rel="preload" href="app/fonts/kirakara-min.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="app/bg-hero.jpg" as="image">
 <link rel="stylesheet" href="app/app.css">

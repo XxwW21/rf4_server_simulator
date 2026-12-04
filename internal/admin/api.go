@@ -6,7 +6,9 @@ package admin
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -24,6 +26,7 @@ import (
 
 	"rf4server"
 	"rf4server/internal/config"
+	"rf4server/internal/ecology/paint"
 	"rf4server/internal/gameserver"
 	"rf4server/internal/logging"
 	"rf4server/internal/store"
@@ -53,6 +56,10 @@ type Server struct {
 
 	// 内嵌前端根；handleIndexPage 用它渲染语言页面壳（i18n）。
 	webFS fs.FS
+
+	// deleteWait 是删除玩家档案后等待 gameserver 确认的最长时间；
+	// 测试里可设为 0，生产走 NewServer 的默认值。
+	deleteWait time.Duration
 }
 
 type plog struct{ l logger }
@@ -68,7 +75,9 @@ const releaseNotesFilename = "发布说明.md"
 // NewServer 构建管理后台（webFS 为内嵌前端，nil 时只有 API）。
 // 运行时指令写入共享 SQLite 队列，由 gameserver 轮询消费。
 func NewServer(cfg config.Admin, db *store.DB, log logger, webFS fs.FS) *Server {
-	s := &Server{cfg: cfg, db: db, log: &plog{l: log}, jwtKey: []byte(cfg.JWTSecret), webFS: webFS}
+	s := &Server{cfg: cfg, db: db, log: &plog{l: log}, jwtKey: []byte(cfg.JWTSecret), webFS: webFS,
+		deleteWait: 6 * time.Second}
+	paintSvc := paint.NewService(&paintBridge{s: s})
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 
@@ -96,6 +105,7 @@ func NewServer(cfg config.Admin, db *store.DB, log logger, webFS fs.FS) *Server 
 	mux.HandleFunc("POST /api/players/skills/points", auth(s.handlePlayerSkillPoints))
 	mux.HandleFunc("POST /api/players/kick", auth(s.handleKick))
 	mux.HandleFunc("POST /api/players/ban", auth(s.handleBan))
+	mux.HandleFunc("POST /api/players/delete", auth(s.handlePlayerDelete))
 	mux.HandleFunc("GET /api/accounts", auth(s.handleAccountList))
 	mux.HandleFunc("POST /api/accounts", auth(s.handleAccountCreate))
 	mux.HandleFunc("POST /api/accounts/password", auth(s.handleAccountPassword))
@@ -131,10 +141,45 @@ func NewServer(cfg config.Admin, db *store.DB, log logger, webFS fs.FS) *Server 
 	mux.HandleFunc("POST /api/fish/zones", auth(s.handleFishZoneSave))
 	mux.HandleFunc("POST /api/fish/zones/delete", auth(s.handleFishZoneDelete))
 	mux.HandleFunc("POST /api/mail/send", auth(s.handleMailSend))
+	// 生态编辑器：活动区 / 热点区 / 水域共用一套 handler，原生只做认证包装。
+	mux.HandleFunc("GET /api/fish/water", auth(paint.FishWaterListHandler(paintSvc)))
+	mux.HandleFunc("POST /api/fish/water", auth(paint.FishWaterSaveHandler(paintSvc)))
+	mux.HandleFunc("GET /api/fish/paint", auth(paint.FishPaintListHandler(paintSvc)))
+	mux.HandleFunc("POST /api/fish/paint", auth(paint.FishPaintSaveHandler(paintSvc)))
+	mux.HandleFunc("POST /api/fish/paint/zone-config", auth(paint.FishPaintZoneConfigHandler(paintSvc)))
+	mux.HandleFunc("POST /api/fish/paint/zone-enabled", auth(paint.FishZoneEnabledHandler(paintSvc)))
+	mux.HandleFunc("GET /api/fish/paint/boosts", auth(paint.FishPaintBoostsHandler(paintSvc)))
+	mux.HandleFunc("GET /api/fish/paint/boost", auth(paint.FishPaintBoostGetHandler(paintSvc)))
+	mux.HandleFunc("POST /api/fish/paint/boost", auth(paint.FishPaintBoostHandler(paintSvc)))
+	mux.HandleFunc("GET /api/fish/paint/global-zone-config", auth(paint.FishGlobalZoneConfigGetHandler(paintSvc)))
+	mux.HandleFunc("POST /api/fish/paint/global-zone-config", auth(paint.FishGlobalZoneConfigSaveHandler(paintSvc)))
+	mux.HandleFunc("POST /api/fish/paint/delete", auth(paint.FishPaintDeleteHandler(paintSvc)))
+	mux.HandleFunc("POST /api/fish/paint/clear", auth(paint.FishPaintClearHandler(paintSvc)))
+	mux.HandleFunc("GET /api/fish/paint/export", auth(paint.FishPaintExportHandler(paintSvc)))
+	mux.HandleFunc("POST /api/fish/paint/import", auth(paint.FishPaintImportHandler(paintSvc)))
+	mux.HandleFunc("GET /api/fish/water/export", auth(paint.FishWaterExportHandler(paintSvc)))
+	mux.HandleFunc("POST /api/fish/water/import", auth(paint.FishWaterImportHandler(paintSvc)))
+	mux.HandleFunc("GET /api/fish/hotspots", auth(paint.FishHotspotsHandler(paintSvc)))
+	mux.HandleFunc("GET /api/fish/active-zones", auth(paint.FishActiveZonesHandler(paintSvc)))
+	mux.HandleFunc("POST /api/fish/active-zones/update", auth(paint.FishActiveZonesUpdateHandler(paintSvc)))
+	mux.HandleFunc("POST /api/fish/active-zones/reset", auth(paint.FishActiveZonesResetHandler(paintSvc)))
+	// 鱼情浮框的三个只读诊断接口。
+	mux.HandleFunc("GET /api/fish/bait-drop-weights", auth(s.handleBaitDropWeights))
+	mux.HandleFunc("GET /api/fish/fish-bait-ranks", auth(s.handleFishBaitRanks))
+	mux.HandleFunc("GET /api/fish/hotspot-catch-expect", auth(s.handleHotspotCatchExpect))
+
 	mux.HandleFunc("GET /api/audit", auth(s.handleAudit))          // 含管理员账号与操作明细，必须登录
 	mux.HandleFunc("GET /api/about", s.handleAbout)                // 匿名只读：不登录也能看
 	mux.HandleFunc("GET /api/release-notes", s.handleReleaseNotes) // 匿名只读：不登录也能看
 
+	// 生态编辑器前端资源独立 embed 在 internal/ecology/paint/web，始终不缓存。
+	paintAssets := http.StripPrefix("/paint-assets/", http.FileServer(http.FS(paint.WebFS())))
+	mux.Handle("GET /paint-assets/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Set("Expires", "0")
+		paintAssets.ServeHTTP(w, r)
+	}))
 	// 纸地图贴图运行时加载（素材不入仓库，见 paper_maps.go）：
 	// 先于 SPA FileServer 注册，web/ 内已不再内嵌 maps 目录。
 	mux.Handle("GET /maps/", http.HandlerFunc(s.handleMapTextures))
@@ -480,6 +525,29 @@ var reelWearTunableRanges = map[string]tunableRange{
 	"reel_load_max_tick_seconds": {min: 0.01, max: 600},
 }
 
+// boolTunableKeys 是只接受 "0"/"1" 的开关型 tunable。
+//
+// 集中成一张表而不是逐个 req.Key == "..." 串联：新增开关只需在这里加一行，
+// 不用改 handleTunableSet 的判断链，也不会漏掉值域校验。
+var boolTunableKeys = map[string]bool{
+	"fish_ecology_enabled":            true,
+	"fish_bait_rules_enabled":         true,
+	"fish_distribution_enabled":       true,
+	"fish_weather_enabled":            true,
+	"marine_layer_enabled":            true,
+	"happy_hour_enabled":              true,
+	"grade_ratio_enabled":             true,
+	"fish_hunt_enabled":               true,
+	"two_stage_hunt_enabled":          true,
+	"hook_nibble_enabled":             true,
+	"event_anniversary_enabled":       true,
+	"event_newyear_enabled":           true,
+	"condition_health_enabled":        true,
+	"condition_fishing_pause_enabled": true,
+	"bite_pace_enabled":               true,
+	"sonar_echo":                      true,
+}
+
 func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Key   string `json:"key"`
@@ -489,7 +557,7 @@ func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 400, "参数错误")
 		return
 	}
-	if (req.Key == "fish_ecology_enabled" || req.Key == "fish_bait_rules_enabled" || req.Key == "fish_distribution_enabled" || req.Key == "fish_weather_enabled" || req.Key == "marine_layer_enabled" || req.Key == "happy_hour_enabled" || req.Key == "grade_ratio_enabled" || req.Key == "fish_hunt_enabled" || req.Key == "two_stage_hunt_enabled" || req.Key == "hook_nibble_enabled" || req.Key == "event_anniversary_enabled" || req.Key == "event_newyear_enabled" || req.Key == "condition_health_enabled" || req.Key == "condition_fishing_pause_enabled" || req.Key == "bite_pace_enabled") && req.Value != "0" && req.Value != "1" {
+	if boolTunableKeys[req.Key] && req.Value != "0" && req.Value != "1" {
 		httpError(w, 400, "开关只能为 0 或 1")
 		return
 	}
@@ -1036,6 +1104,112 @@ func (s *Server) handleBan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true})
+}
+
+var errPlayerDeleteUnconfirmed = errors.New("服务器尚未确认删除完成")
+
+// handlePlayerDelete 删除玩家档案。会话关闭与逐表删除必须由 gameserver 执行，
+// 这里只投递指令并等待 profile 消失；超时不代表指令没入队，所以错误文案要求
+// 管理员刷新核对，而不是提示重复提交。
+//
+// 当前后台只部署配置里的管理员账号，因此删除档案对登录后的管理会话开放；
+// 若将来引入普通操作角色，再在这里补权限判定。
+func (s *Server) handlePlayerDelete(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		UID int64 `json:"uid"`
+	}
+	if err := readJSON(r, &req); err != nil || req.UID <= 0 {
+		httpError(w, 400, "参数错误")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	p, err := s.db.GetProfile(ctx, req.UID)
+	if err != nil {
+		// 只有「档案不存在」才是 404；数据库故障、超时必须报 500，不能误导管理员。
+		if errors.Is(err, sql.ErrNoRows) {
+			httpError(w, http.StatusNotFound, "玩家不存在")
+			return
+		}
+		s.log.l.Error("读取玩家档案失败", "uid", req.UID, "err", err)
+		httpError(w, http.StatusInternalServerError, "读取玩家档案失败")
+		return
+	}
+	admin := adminOf(r)
+	aw := adminWrite{admin: admin}
+	aw.push(mustJSON(map[string]any{"op": "delete_profile", "uid": req.UID, "admin": admin}))
+	aw.audit("delete_player", strconv.FormatInt(req.UID, 10), p.Name)
+	if !s.commitAdmin(ctx, w, aw) {
+		return
+	}
+	// 投递与等待用两个独立上下文：commitAdmin 慢时不能吃掉等待窗口。
+	waitCtx, waitCancel := context.WithTimeout(r.Context(), s.deleteWait+2*time.Second)
+	defer waitCancel()
+	confirmed, err := s.waitPlayerDeleted(waitCtx, req.UID, p.CreatedTS)
+	if err != nil {
+		s.log.l.Warn("玩家档案删除未确认", "uid", req.UID, "err", err)
+		// 只有「等待窗口内未确认」才是 504（指令可能稍后执行）；轮询期间的存储
+		// 故障按 500 返回，避免把数据库错误报成网关超时。
+		if !errors.Is(err, errPlayerDeleteUnconfirmed) &&
+			!errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+			httpError(w, http.StatusInternalServerError, "等待服务器确认删除失败："+err.Error())
+			return
+		}
+		httpError(w, http.StatusGatewayTimeout,
+			"删除指令已提交，但服务器尚未确认完成；请稍后刷新列表核对，避免重复提交")
+		return
+	}
+	// 前面的 delete_player 表示「指令已受理」；档案消失后再补一条完成态审计。
+	// gameserver 删除成功后也会写同一条（504 / 延迟完成场景），store 负责去重。
+	if confirmed {
+		if aerr := s.writePlayerDeleteDoneAudit(aw.admin, strconv.FormatInt(req.UID, 10), p.Name); aerr != nil {
+			s.log.l.Warn("玩家档案删除完成审计写入失败", "uid", req.UID, "err", aerr)
+		}
+	}
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+// writePlayerDeleteDoneAudit 写完成态审计。
+// 用独立的短超时上下文：客户端在确认后立刻断开时请求 ctx 会被取消，审计不能跟着丢。
+// 去重条件由 store 统一维护：每个受理的删除请求最多一条完成记录，UID 复用时
+// 第二次删除仍会新增；gameserver 删除成功后也会写同一条，先写者生效。
+func (s *Server) writePlayerDeleteDoneAudit(admin, target, detail string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return s.db.WritePlayerDeleteDoneAudit(ctx, admin, target, detail)
+}
+
+// waitPlayerDeleted 轮询「受理时的原档案」是否已消失，返回是否确认完成。
+// 只看 profile 是否存在会把「删除后玩家立刻重登建号」误报成超时：重登由
+// EnsureLoginProfile 清墓碑并建全新档案，因此还要比较受理时记下的 created_ts。
+func (s *Server) waitPlayerDeleted(ctx context.Context, uid int64, createdTS float64) (bool, error) {
+	if s.deleteWait <= 0 {
+		return false, errPlayerDeleteUnconfirmed
+	}
+	deadline := time.Now().Add(s.deleteWait)
+	ticker := time.NewTicker(150 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-ticker.C:
+			cur, err := s.db.GetProfile(ctx, uid)
+			if errors.Is(err, sql.ErrNoRows) {
+				return true, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			if cur.CreatedTS != createdTS {
+				// 原档案已删，当前是玩家重登后新建的档案；删除本身已成功。
+				return true, nil
+			}
+			if time.Now().After(deadline) {
+				return false, errPlayerDeleteUnconfirmed
+			}
+		}
+	}
 }
 
 // handleAbout 返回 README.md，供管理后台「关于」页展示。
