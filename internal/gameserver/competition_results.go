@@ -242,9 +242,11 @@ func buildCompetitionResultsObject(c *store.Competition, result competitionMatch
 		if st.Score > 0 {
 			status = 2
 		}
+		// The stock results screen uses f1 to show the trophy and prize for this row.
+		winner := boolU32(st.Rank == 1)
 		entries.Items = append(entries.Items, wiregen.MustMakeObj("dfilcinmdha", map[int]*proto.Value{
-			0: proto.U32(uint32(st.Rank)), 1: proto.U32(boolU32(st.UID == selfUID)),
-			2: proto.U64(uint64(st.Prize)), 3: proto.U32(boolU32(st.Rank == 1)),
+			0: proto.U32(uint32(st.Rank)), 1: proto.U32(winner),
+			2: proto.U64(uint64(st.Prize)), 3: proto.U32(winner),
 			4: buildCompetitionScoreBlock(st), 5: proto.U32(uint32(st.UID)), 6: proto.U32(uint32(st.Team)), 7: proto.U32(status),
 		}))
 	}

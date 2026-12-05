@@ -274,6 +274,7 @@ func TestCompetitionSettlementFreezesCutoffAndPaysTies(t *testing.T) {
 	rows := first.Fields[0].Val
 	if rows.ArgCodeStr() != "8" || len(rows.Items) != 3 ||
 		rows.Items[0].Fields[0].U32() != 1 || rows.Items[1].Fields[0].U32() != 1 || rows.Items[2].Fields[0].U32() != 0 ||
+		rows.Items[0].Fields[1].U32() != 1 || rows.Items[1].Fields[1].U32() != 1 || rows.Items[2].Fields[1].U32() != 0 ||
 		rows.Items[0].Fields[2].U64() != 2550 || rows.Items[1].Fields[2].U64() != 2550 {
 		t.Fatalf("并列成绩或奖池错误: %+v", rows)
 	}
@@ -355,10 +356,10 @@ func TestCompetitionMaximumWeightResultsAndPrize(t *testing.T) {
 			score := row[4].Val.Fields
 			fish := score[0].Val.ArgItem(0).Fields
 			kg := proto.F32FromBits(fish[4].U32())
-			if row[0].U32() != want.rank || row[5].U32() != want.uid || row[2].U64() != want.prize ||
+			if row[0].U32() != want.rank || row[1].U32() != boolU32(want.rank == 1) || row[5].U32() != want.uid || row[2].U64() != want.prize ||
 				score[1].U32() != want.grams || fish[0].StrOr() != "s.orfe" || kg != want.kg {
-				t.Errorf("第 %d 名的重量、名次或奖金不符: uid=%d, score=%d, kg=%v, prize=%d", i+1,
-					row[5].U32(), score[1].U32(), kg, row[2].U64())
+				t.Errorf("第 %d 名的成绩或冠军标记不符: uid=%d, score=%d, kg=%v, winner=%d, prize=%d", i+1,
+					row[5].U32(), score[1].U32(), kg, row[1].U32(), row[2].U64())
 			}
 		}
 	}
@@ -372,6 +373,8 @@ func TestCompetitionMaximumWeightResultsAndPrize(t *testing.T) {
 	}
 	nextMailTestPush(t, guest, 6, 16)
 	check(nextMailTestPush(t, guest, 6, 18).ArgItem(1), 2000)
+	check(env.invoke(t, 6, 3, proto.Args524()), 2000)
+	env.sess = guest.sess
 	check(env.invoke(t, 6, 3, proto.Args524()), 2000)
 	for _, want := range []struct{ uid, gold int64 }{{111, 19000}, {112, 21000}} {
 		player, err := env.db.EnsureProfile(ctx, want.uid)
