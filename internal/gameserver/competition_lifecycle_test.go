@@ -304,13 +304,79 @@ func TestCompetitionScoresAndTeamStandings(t *testing.T) {
 		{UID: 1, Species: "perch", WeightG: 500}, {UID: 1, Species: "perch", WeightG: 450},
 		{UID: 2, Species: "roach", WeightG: 300}, {UID: 3, Species: "roach", WeightG: 800}, {UID: 3, Species: "perch", WeightG: 400},
 	}
-	tests := []struct{ condition, a, b int64 }{{1, 950, 800}, {2, 500, 800}, {3, 1375, 1800}, {4, 2, 1}, {5, 3, 2},
+	tests := []struct{ condition, a, b int64 }{{1, 500, 800}, {2, 500, 800}, {3, 1375, 1800}, {4, 2, 1}, {5, 3, 2},
 		{6, 2, 2}, {7, 950, 800}, {8, 1250, 1200}, {9, 1375, 1800}, {10, 450, 400}, {11, 300, 400}}
 	for _, tt := range tests {
 		storeCompetitionRules(c, store.CompetitionRules{Version: 1, Format: 2, WinCond: tt.condition})
 		out := calculateCompetitionResults(c, fish)
 		if out.Teams[0].Score != tt.a || out.Teams[1].Score != tt.b {
 			t.Fatalf("赛制 %d 队伍成绩 %d / %d，期望 %d / %d", tt.condition, out.Teams[0].Score, out.Teams[1].Score, tt.a, tt.b)
+		}
+	}
+}
+
+func TestCompetitionMaximumWeightResultsAndPrize(t *testing.T) {
+	env := newDLineTestEnv(t, 111)
+	competitionTestPlayers(t, env, 111, 112)
+	room := testCompetitionRoom("单尾重量赛", 1, 1, 1000, false)
+	room.Fields[11].Num = ptrU64(1)
+	room.Fields[22].Val = proto.ArrayOf([]string{"732e6f726665"}) // s.orfe
+	id := competitionTestRoomID(t, env, room, proto.Null())
+	env.sess.Userid = 112
+	env.invoke(t, 6, 7, proto.Args524(proto.StrVal(id), proto.Null()))
+	env.invoke(t, 6, 10, proto.Args524(proto.Bool(true)))
+	env.sess.Userid = 111
+	env.invoke(t, 6, 12, proto.Args524())
+
+	ctx := t.Context()
+	begin := competitionNow() - 60
+	if _, err := env.db.SQL.ExecContext(ctx, `UPDATE competition SET started_ts=? WHERE id=?`, begin, id); err != nil {
+		t.Fatal(err)
+	}
+	for i, f := range []struct{ uid, grams int64 }{{111, 3358}, {111, 3000}, {112, 5198}, {112, 624}} {
+		if _, err := env.db.SQL.ExecContext(ctx, `INSERT INTO catch_log(uid,ts,loc_level,fish_key,weight_g,source,catch_guid)
+			VALUES(?,?,'level_001_lake','s.orfe',?,'catch',?)`, f.uid, begin+1, f.grams, fmt.Sprintf("%032x", i+1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	check := func(results *proto.Value, prize uint64) {
+		t.Helper()
+		rows := results.Field(0).Val
+		if rows.ArgCount() != 2 {
+			t.Fatalf("成绩页应有两名选手: %+v", rows)
+		}
+		for i, want := range []struct {
+			uid, rank, grams uint32
+			kg               float32
+			prize            uint64
+		}{{112, 1, 5198, 5.198, prize}, {111, 2, 3358, 3.358, 0}} {
+			row := rows.ArgItem(i).Fields
+			score := row[4].Val.Fields
+			fish := score[0].Val.ArgItem(0).Fields
+			kg := proto.F32FromBits(fish[4].U32())
+			if row[0].U32() != want.rank || row[5].U32() != want.uid || row[2].U64() != want.prize ||
+				score[1].U32() != want.grams || fish[0].StrOr() != "s.orfe" || kg != want.kg {
+				t.Errorf("第 %d 名的重量、名次或奖金不符: uid=%d, score=%d, kg=%v, prize=%d", i+1,
+					row[5].U32(), score[1].U32(), kg, row[2].U64())
+			}
+		}
+	}
+	check(env.invoke(t, 6, 3, proto.Args524()), 0)
+
+	guest := newMailTestSession(t, env.srv, 2, 112)
+	for i := 0; i < 2; i++ {
+		if changed, err := env.srv.finishCompetition(ctx, id, begin+5400); err != nil || changed != (i == 0) {
+			t.Fatalf("第 %d 次结算: changed=%t, err=%v", i+1, changed, err)
+		}
+	}
+	nextMailTestPush(t, guest, 6, 16)
+	check(nextMailTestPush(t, guest, 6, 18).ArgItem(1), 2000)
+	check(env.invoke(t, 6, 3, proto.Args524()), 2000)
+	for _, want := range []struct{ uid, gold int64 }{{111, 19000}, {112, 21000}} {
+		player, err := env.db.EnsureProfile(ctx, want.uid)
+		if err != nil || player.Gold != want.gold {
+			t.Fatalf("玩家 %d 的金币结算不符: %+v / %v", want.uid, player, err)
 		}
 	}
 }

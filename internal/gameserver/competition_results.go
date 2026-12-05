@@ -76,7 +76,7 @@ func scoreCompetitionCard(r store.CompetitionRules, s competitionScorecard, maxi
 		return
 	}
 	switch r.WinCond {
-	case 2:
+	case 1, 2:
 		st.Score = s.all.max.WeightG
 	case 5:
 		st.Score = s.all.count
@@ -120,7 +120,7 @@ func scoreCompetitionCard(r store.CompetitionRules, s competitionScorecard, maxi
 			value += float64(f.WeightG) / float64(maxima[f.Species])
 		}
 		st.Score = int64(math.Round(value * 1000))
-	case 1, 4, 7:
+	case 4, 7:
 		for _, f := range s.fish {
 			score := f.total
 			if r.WinCond == 4 {
@@ -218,9 +218,11 @@ func calculateCompetitionResults(c *store.Competition, catches []store.Competiti
 func buildCompetitionScoreBlock(st competitionStanding) *proto.Value {
 	fish := proto.Args(proto.S("9"))
 	for _, f := range st.Highlights {
+		// The result label reads the fish weight as kilograms. The score block still uses grams.
+		weightKg := float32(float64(f.WeightG) / 1000)
 		fish.Items = append(fish.Items, wiregen.MustMakeObj("pdoehjijlah", map[int]*proto.Value{
 			0: proto.StrVal(f.Species), 1: proto.U32(uint32(f.UID)), 3: proto.U32(uint32(f.Grade)),
-			4: proto.F32(float32(f.WeightG)), 5: proto.F32(float32(f.WeightG)), 6: proto.StrVal(f.Water),
+			4: proto.F32(weightKg), 5: proto.F32(float32(f.WeightG)), 6: proto.StrVal(f.Water),
 			8: proto.U32(uint32(f.Tackle)), 9: proto.U32(uint32(f.Rod)), 10: proto.U32(uint32(f.Rig)),
 		}))
 	}
