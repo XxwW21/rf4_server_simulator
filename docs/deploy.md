@@ -196,6 +196,16 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 4. 朋友将启动器压缩包解压到 `rf4_x64.exe` 所在目录，以管理员身份运行后，直接在游戏登录页输入账号密码。
 5. 启动器准备本地反代、临时写入游戏域名映射，再启动游戏。**游玩期间保持启动器窗口开着**。退出游戏或正常关闭启动器时会撤销映射并停止反代，异常退出留下的受管映射会在下次启动时清理。hosts 映射按域名对本机所有进程生效。同一游戏域名已有其他映射时，启动器会在会话期间覆盖它们，清理时恢复原条目。同一行的其他域名会继续生效。
 
+### 生产发布与回滚保留
+
+对使用 systemd 和 `/opt/rf4server` 的生产主机，将 [生产发布入口](../tools/production_rollout.py) 安装为 `/usr/local/sbin/rf4-production-rollout`，属主为 root，权限为 0755。
+
+1. 执行 `mktemp -d /opt/rf4server/.release-stage.XXXXXXXX` 创建私有发布目录，将路径保存为 `stage`。把本次制品、演练库和 `rollout.py` 放在该目录内。`rollout.py` 负责校验制品、安装、核对运行版本并完成上线验证，全部成功后返回 0。
+2. 在发布目录之外执行 `systemd-run --collect --wait --pipe /usr/local/sbin/rf4-production-rollout "$stage"`。入口串行执行发布，切换前备份当前程序、配置、静态目录文件和玩家库。`rollout.py` 可从 `RF4_ROLLBACK_DIR` 读取这份备份，复用它执行失败回滚。
+3. `rollout.py` 成功退出后，入口核验三个服务的就绪状态、备份的校验和及发布目录的使用情况。全部通过后写入 `.production-rollbacks/current`，清掉本次发布目录和此前托管的备份。发布或验收失败时保留上一次已确认的回滚备份，以及本次演练和排查文件。
+
+`.production-rollbacks/current` 记录最近一次已验证的回滚目录名。恢复时，按备份中的相对路径选择要恢复的组件，并核对 `sha256.json`。玩家库是切换前的快照，仅在确认需要回退玩家数据时才恢复。
+
 ### 边界与限制
 
 - 共用出口 IP 的玩家可分别用各自的账号登录。来源 IP 用于登录限流和连接诊断。
