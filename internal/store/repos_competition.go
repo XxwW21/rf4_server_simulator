@@ -103,8 +103,17 @@ func (d *DB) ListCompetitions(ctx context.Context, state *int64) ([]*Competition
 	return out, rows.Err()
 }
 
+type competitionQueryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 func (d *DB) GetCompetition(ctx context.Context, compID string) (*Competition, error) {
-	row := d.SQL.QueryRowContext(ctx, `SELECT `+competitionCols+` FROM competition WHERE id=?`, compID)
+	return readCompetition(ctx, d.SQL, compID)
+}
+
+func readCompetition(ctx context.Context, q competitionQueryer, compID string) (*Competition, error) {
+	row := q.QueryRowContext(ctx, `SELECT `+competitionCols+` FROM competition WHERE id=?`, compID)
 	c := &Competition{}
 	if err := scanCompetition(row, c); err != nil {
 		if err == sql.ErrNoRows {
@@ -112,7 +121,7 @@ func (d *DB) GetCompetition(ctx context.Context, compID string) (*Competition, e
 		}
 		return nil, err
 	}
-	members, err := d.competitionMembers(ctx, compID)
+	members, err := readCompetitionMembers(ctx, q, compID)
 	if err != nil {
 		return nil, err
 	}
@@ -120,8 +129,8 @@ func (d *DB) GetCompetition(ctx context.Context, compID string) (*Competition, e
 	return c, nil
 }
 
-func (d *DB) competitionMembers(ctx context.Context, compID string) ([]CompetitionMember, error) {
-	rows, err := d.SQL.QueryContext(ctx, `
+func readCompetitionMembers(ctx context.Context, q competitionQueryer, compID string) ([]CompetitionMember, error) {
+	rows, err := q.QueryContext(ctx, `
 		SELECT uid, team, ready FROM competition_member WHERE comp_id=? ORDER BY uid`, compID)
 	if err != nil {
 		return nil, err
@@ -145,8 +154,13 @@ func scanCompetitionMembers(rows *sql.Rows) ([]CompetitionMember, error) {
 }
 
 func (d *DB) CompetitionForUser(ctx context.Context, uid int64) (*Competition, error) {
+	tx, err := d.SQL.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
 	var compID string
-	err := d.SQL.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 		SELECT c.id FROM competition_member m JOIN competition c ON c.id=m.comp_id WHERE m.uid=?
 		AND (c.state IN (1,2,5) OR (c.state=3 AND NOT EXISTS (
 		    SELECT 1 FROM competition_ack a WHERE a.comp_id=c.id AND a.uid=m.uid)))
@@ -157,7 +171,7 @@ func (d *DB) CompetitionForUser(ctx context.Context, uid int64) (*Competition, e
 	if err != nil {
 		return nil, err
 	}
-	return d.GetCompetition(ctx, compID)
+	return readCompetition(ctx, tx, compID)
 }
 
 // CreateCompetition 在同一事务中写竞赛与创建者成员关系；autoJoin 时直接进入报名态。
@@ -243,6 +257,9 @@ func (d *DB) JoinCompetition(ctx context.Context, compID string, uid, team int64
 	c, err := getCompetitionCoreTx(ctx, tx, compID)
 	if err != nil {
 		return nil, false, err
+	}
+	if c.State == CompetitionAborted {
+		return nil, false, ErrCompetitionState
 	}
 	var ready int64
 	err = tx.QueryRowContext(ctx, `SELECT ready FROM competition_member WHERE comp_id=? AND uid=?`,
@@ -609,17 +626,12 @@ func (d *DB) StartCompetition(ctx context.Context, compID string, actor int64) (
 	}
 	rules := c.Rules()
 	if rules.Version > 0 {
-		var count, notReady, first, second int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(ready=0),0),
-			COALESCE(SUM(team=1),0), COALESCE(SUM(team=2),0) FROM competition_member WHERE comp_id=?`,
-			compID).Scan(&count, &notReady, &first, &second); err != nil {
+		members, err := readCompetitionMembers(ctx, tx, compID)
+		if err != nil {
 			return nil, err
 		}
-		if count < 2 || notReady != 0 {
-			return nil, ErrCompetitionNotReady
-		}
-		if rules.Teams() && (first == 0 || second == 0 || count != first+second) {
-			return nil, ErrCompetitionTeam
+		if err := rules.CheckStart(members); err != nil {
+			return nil, err
 		}
 	}
 	now := unixCompetitionTime(time.Now())

@@ -84,6 +84,11 @@ func competitionPrizePool(fees, currency int64) int64 {
 
 func buildCompetitionObject(c *store.Competition) *proto.Value {
 	r := c.Rules()
+	state := c.State
+	if state == store.CompetitionRegistration && r.Version > 0 && r.CheckStart(c.Members) == nil {
+		// 客户端只在状态 5 时向房主显示开始按钮。
+		state = store.CompetitionCreated
+	}
 	started := uint64(0)
 	if c.StartedTS > 0 {
 		started = unixToFiletime100ns(c.StartedTS)
@@ -108,7 +113,7 @@ func buildCompetitionObject(c *store.Competition) *proto.Value {
 	}
 	return wiregen.MustMakeObj("idmlhhjaepi", map[int]*proto.Value{
 		0: proto.StrVal(c.ID), 1: proto.U32(uint32(c.Owner)), 2: proto.StrVal(c.Name),
-		3: proto.U32(uint32(c.State)), 4: proto.U64(started), 5: proto.U32(uint32(r.Format)),
+		3: proto.U32(uint32(state)), 4: proto.U64(started), 5: proto.U32(uint32(r.Format)),
 		6: proto.U32(competitionPreset(c.DurationSec)), 7: proto.U32(uint32(c.MaxMembers)), 8: proto.StrVal(c.MapKey),
 		9: proto.U32(boolU32(r.PasswordHash != "")), 10: proto.U64(uint64(r.Fee)),
 		11: proto.U32(boolU32(r.Currency == store.CompetitionGold)), 12: proto.U32(1),
@@ -355,15 +360,41 @@ func ownCompetition(ctx *Ctx) (*store.Competition, error) {
 
 func queueCompetitionUpdate(ctx *Ctx, c *store.Competition) {
 	if c != nil {
-		ctx.AfterResponse(func() { ctx.Sess.Srv.sendCompetitionRoom(c) })
+		ctx.AfterResponse(func() { ctx.Sess.Srv.sendCompetitionRoom(c.ID) })
 	}
 }
 
-func (s *Server) sendCompetitionRoom(c *store.Competition) {
+func (s *Server) sendCompetitionRoom(id string) {
+	s.competitionRoomMu.Lock()
+	defer s.competitionRoomMu.Unlock()
+	// 其他会话可能已更新或取消房间，推送以发送时的数据库状态为准。
+	c, err := s.DB.GetCompetition(s.dbCtx(), id)
+	if err != nil || c.State == store.CompetitionAborted {
+		return
+	}
 	room := buildCompetitionObject(c)
 	for _, m := range c.Members {
 		if session := s.liveSessionByUID(m.UID); session != nil {
 			session.Push(6, 16, proto.Args524(room))
+		}
+	}
+}
+
+func (s *Server) sendCompetitionExit(sub uint8, members []store.CompetitionMember, refund bool) {
+	s.competitionRoomMu.Lock()
+	defer s.competitionRoomMu.Unlock()
+	for _, m := range members {
+		session := s.liveSessionByUID(m.UID)
+		if session == nil {
+			continue
+		}
+		// 退出推送不携带房间 ID，选手已加入其他比赛时不清理客户端。
+		current, err := s.DB.CompetitionForUser(session.pushCtx(), m.UID)
+		if err == nil && current == nil {
+			session.Push(6, sub, proto.Args524())
+		}
+		if refund {
+			session.Push2_1()
 		}
 	}
 }
@@ -447,14 +478,7 @@ func hCompetitionKick(ctx *Ctx) ([]byte, bool) {
 	}
 	queueCompetitionUpdate(ctx, c)
 	ctx.AfterResponse(func() {
-		if session := ctx.Sess.Srv.liveSessionByUID(int64(target)); session != nil {
-			left := *c
-			left.State = store.CompetitionAborted
-			session.Push(6, 16, proto.Args524(buildCompetitionObject(&left)))
-			if c.Rules().Fee > 0 {
-				session.Push2_1()
-			}
-		}
+		ctx.Sess.Srv.sendCompetitionExit(6, []store.CompetitionMember{{UID: int64(target)}}, c.Rules().Fee > 0)
 	})
 	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
 }
@@ -474,20 +498,15 @@ func hCompetitionLeave(ctx *Ctx) ([]byte, bool) {
 	if err != nil {
 		return competitionFailure(ctx, err)
 	}
-	queueCompetitionUpdate(ctx, updated)
-	if c.State != store.CompetitionFinished && c.Rules().Fee > 0 {
+	if updated != nil && updated.State == store.CompetitionAborted {
 		ctx.AfterResponse(func() {
-			ctx.Sess.Push2_1()
-			if updated != nil && updated.State == store.CompetitionAborted {
-				for _, m := range updated.Members {
-					if m.UID != ctx.Sess.Userid {
-						if session := ctx.Sess.Srv.liveSessionByUID(m.UID); session != nil {
-							session.Push2_1()
-						}
-					}
-				}
-			}
+			ctx.Sess.Srv.sendCompetitionExit(17, updated.Members, c.Rules().Fee > 0)
 		})
+	} else {
+		queueCompetitionUpdate(ctx, updated)
+		if c.State != store.CompetitionFinished && c.Rules().Fee > 0 {
+			ctx.AfterResponse(ctx.Sess.Push2_1)
+		}
 	}
 	return encodeCompetitionValue(ctx, proto.Null())
 }

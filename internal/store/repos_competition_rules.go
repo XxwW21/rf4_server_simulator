@@ -52,6 +52,29 @@ func (c *Competition) Rules() CompetitionRules {
 
 func (r CompetitionRules) Teams() bool { return r.Format == 2 || r.Format == 3 }
 
+// CheckStart checks the roster requirements during registration.
+func (r CompetitionRules) CheckStart(members []CompetitionMember) error {
+	if len(members) < 2 {
+		return ErrCompetitionNotReady
+	}
+	var first, second int
+	for _, m := range members {
+		if !m.Ready {
+			return ErrCompetitionNotReady
+		}
+		switch m.Team {
+		case 1:
+			first++
+		case 2:
+			second++
+		}
+	}
+	if r.Teams() && (first == 0 || second == 0 || len(members) != first+second) {
+		return ErrCompetitionTeam
+	}
+	return nil
+}
+
 // The random room ID salts the password verifier. Passwords never enter room DTOs.
 func CompetitionPasswordHash(room, password string) string {
 	sum := sha256.Sum256([]byte(room + "\x00" + password))

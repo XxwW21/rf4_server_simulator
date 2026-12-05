@@ -122,6 +122,48 @@ func TestCompetitionTicketsLobbyAndCancellation(t *testing.T) {
 	}
 }
 
+func TestCompetitionCancellationClearsCurrentRoom(t *testing.T) {
+	env := newDLineTestEnv(t, 101)
+	competitionTestPlayers(t, env, 101, 102)
+	id := competitionTestRoomID(t, env, testCompetitionRoom("收费赛", 1, 2, 2000, false), proto.Null())
+	join := proto.Args524(proto.StrVal(id), proto.Null())
+	env.sess.Userid = 102
+	env.invoke(t, 6, 7, join)
+	ready := env.ctx(6, 10, proto.Args524(proto.Bool(true)))
+	if result := env.srv.dispatch.executeRequest(ready, true); result.failed || result.nativeFailure {
+		t.Fatalf("准备失败: %+v", result)
+	}
+
+	host := newMailTestSession(t, env.srv, 1, 101)
+	guest := newMailTestSession(t, env.srv, 2, 102)
+	env.sess = host.sess
+	leave := env.ctx(6, 8, proto.Args524())
+	if result := env.srv.dispatch.executeRequest(leave, true); result.failed || result.nativeFailure {
+		t.Fatalf("取消失败: %+v", result)
+	}
+	for _, afterResponse := range leave.afterResponse {
+		afterResponse()
+	}
+	// 另一会话的准备推送即使比取消更晚执行，也不能再下发旧房间。
+	for _, afterResponse := range ready.afterResponse {
+		afterResponse()
+	}
+	for _, player := range []*mailTestSession{host, guest} {
+		if update := nextMailTestPush(t, player, 6, 17); update.ArgCodeStr() != "524" || update.ArgCount() != 0 {
+			t.Fatalf("退出比赛推送应为空参数: %+v", update)
+		}
+		nextMailTestPush(t, player, 2, 1)
+		assertNoMailTestPush(t, player)
+		uid := player.sess.Userid
+		// 模拟切图后客户端通过新会话加载当前比赛。
+		env.sess = newSession(env.srv, uint64(uid), "", uid, nil)
+		if got := env.invoke(t, 6, 2, proto.Args524()); got.Kind != proto.KindNull {
+			t.Fatalf("玩家 %d 切图后仍加载了旧房间: %+v", uid, got)
+		}
+		competitionReject(t, env, 7, join)
+	}
+}
+
 func TestCompetitionSettlementFreezesCutoffAndPaysTies(t *testing.T) {
 	env := newDLineTestEnv(t, 111)
 	competitionTestPlayers(t, env, 111, 112, 113)
@@ -301,18 +343,50 @@ func TestCompetitionTunnelLifecycle(t *testing.T) {
 		}
 		return v
 	}
-	created := request(1, 1001, 4, proto.Args524(testCompetitionRoom("隧道回归", 1, 2, 0, false), proto.Null()))
+	room := testCompetitionRoom("隧道回归", 1, 2, 2000, false)
+	room.Fields[19].Num = ptrU64(1)
+	room.Fields[20].Num = ptrU64(3) // 手竿，鱼种不限。
+	created := request(1, 1001, 4, proto.Args524(room, proto.Null()))
 	id := created.Fields[0].StrOr()
+	roomUpdate := func(want uint32) *proto.Value {
+		t.Helper()
+		p := next(func(p packet) bool { return p.sid == 1 && p.env.Marker == -1 && p.env.Main == 6 && p.env.Sub == 16 })
+		got := decodeTreeValue(t, env.srv, p.env.Body).ArgItem(0)
+		if got.Fields[0].StrOr() != id || got.Fields[3].U32() != want {
+			t.Fatalf("房主收到比赛 %s，状态 %d，期望比赛 %s，状态 %d", got.Fields[0].StrOr(), got.Fields[3].U32(), id, want)
+		}
+		return got
+	}
 	request(2, 1002, 7, proto.Args524(proto.StrVal(id), proto.Null()))
-	push := next(func(p packet) bool { return p.sid == 1 && p.env.Marker == -1 && p.env.Main == 6 && p.env.Sub == 16 })
-	members := decodeTreeValue(t, env.srv, push.env.Body).Items[0].Fields[23].Val
+	members := roomUpdate(1).Fields[23].Val
 	if len(members.Items) != 2 {
 		t.Fatalf("房主未收到完整成员更新: %+v", members)
 	}
-	request(2, 1003, 10, proto.Args524(proto.Bool(true)))
-	request(1, 1004, 12, proto.Args524())
+	for i, ready := range []bool{true, false, true} {
+		request(2, uint32(1003+i), 10, proto.Args524(proto.Bool(ready)))
+		want := uint32(1)
+		if ready {
+			want = 5 // 客户端只对状态 5 的房主显示开始按钮。
+		}
+		roomUpdate(want)
+	}
+	if got := request(1, 1006, 2, proto.Args524()); got.Fields[3].U32() != 5 {
+		t.Fatal("重新加载已准备好的房间时，房主仍无法开始")
+	}
+	request(1, 1007, 12, proto.Args524())
+	roomUpdate(2)
+	running, err := env.db.GetCompetition(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.srv.sendCompetitionResults(running, calculateCompetitionResults(running, nil))
+	resultPush := next(func(p packet) bool { return p.sid == 1 && p.env.Marker == -1 && p.env.Main == 6 && p.env.Sub == 18 })
+	result := decodeTreeValue(t, env.srv, resultPush.env.Body)
+	if result.ArgCount() != 2 || result.ArgItem(0).TypeID != 1 || result.ArgItem(1).TypeID != 4 {
+		t.Fatalf("比赛成绩推送应包含房间和成绩: %+v", result)
+	}
 	raw, _ := proto.EncodeValue(proto.Args524(proto.StrVal("比赛聊天"), proto.U32(0)), wiregen.Table())
-	if err := peer.WriteRecord(tunnel.TypeData, 2, proto.BuildRequestEnvelope(1005, 6, 11, append(raw, 1))); err != nil {
+	if err := peer.WriteRecord(tunnel.TypeData, 2, proto.BuildRequestEnvelope(1008, 6, 11, append(raw, 1))); err != nil {
 		t.Fatal(err)
 	}
 	p := next(func(p packet) bool { return p.sid == 1 && p.env.Marker == -1 && p.env.Main == 6 && p.env.Sub == 15 })

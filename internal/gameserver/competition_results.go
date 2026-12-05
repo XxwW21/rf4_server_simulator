@@ -342,7 +342,7 @@ func (s *Server) finishCompetition(ctx context.Context, id string, now float64) 
 	if err != nil {
 		return true, err
 	}
-	s.sendCompetitionRoom(c)
+	s.sendCompetitionRoom(c.ID)
 	s.sendCompetitionResults(c, results)
 	for _, st := range results.Players {
 		if st.Prize > 0 {
@@ -358,7 +358,7 @@ func (s *Server) sendCompetitionResults(c *store.Competition, result competition
 	room := buildCompetitionObject(c)
 	for _, m := range c.Members {
 		if session := s.liveSessionByUID(m.UID); session != nil {
-			session.Push(6, 17, proto.Args524(room, buildCompetitionResultsObject(c, result, m.UID)))
+			session.Push(6, 18, proto.Args524(room, buildCompetitionResultsObject(c, result, m.UID)))
 		}
 	}
 }
