@@ -164,6 +164,47 @@ func TestCompetitionCancellationClearsCurrentRoom(t *testing.T) {
 	}
 }
 
+func TestCompetitionCatchNoticeUsesFishDisplayName(t *testing.T) {
+	env := newDLineTestEnv(t, 101)
+	competitionTestPlayers(t, env, 101, 102)
+	if _, err := env.db.SQL.ExecContext(t.Context(), `INSERT INTO loc_wiki_fish(loc,fish_key,fish_zh) VALUES('比赛鱼名测试','c.roach','常见拟鲤')`); err != nil {
+		t.Fatal(err)
+	}
+	id := competitionTestRoomID(t, env, testCompetitionRoom("计分赛", 1, 5, 0, false), proto.Null())
+	env.sess.Userid = 102
+	env.invoke(t, 6, 7, proto.Args524(proto.StrVal(id), proto.Null()))
+	env.invoke(t, 6, 10, proto.Args524(proto.Bool(true)))
+	env.sess.Userid = 101
+	env.invoke(t, 6, 12, proto.Args524())
+
+	host := newMailTestSession(t, env.srv, 1, 101)
+	guest := newMailTestSession(t, env.srv, 2, 102)
+	for _, tc := range []struct {
+		species, storedName, want string
+	}{
+		{"midori_g", "", "绿鲤"},
+		{"c.roach", "c.roach", "常见拟鲤"},
+		{"s.orfe", "", "圆腹雅罗鱼"},
+		{"c.carp", "", "金鲫"},
+		{"vjun", "", "泥鳅"},
+		{"perch", "", "鲈鱼"},
+		{"crucian", "", "银鲫"},
+		{"perch", "自定义鲈鱼名", "自定义鲈鱼名"},
+	} {
+		fish := &RolledFish{Species: tc.species, Name: tc.storedName, WeightG: 2180, LocLevel: "level_001_lake"}
+		env.srv.queueCompetitionCatches(guest.sess, 1, fish, nil, nil)
+		env.srv.flushCompetitionCatches(t.Context())
+		for _, player := range []*mailTestSession{host, guest} {
+			msg := nextMailTestPush(t, player, 6, 15).ArgItem(0)
+			want := "计入比赛：" + tc.want + " 2.180 千克"
+			if got := msg.Fields[1].StrOr(); got != want {
+				t.Errorf("鱼种 %s 发给玩家 %d 的比赛提示 = %q，预期 %q", tc.species, player.sess.Userid, got, want)
+			}
+			nextMailTestPush(t, player, 6, 18)
+		}
+	}
+}
+
 func TestCompetitionSettlementFreezesCutoffAndPaysTies(t *testing.T) {
 	env := newDLineTestEnv(t, 111)
 	competitionTestPlayers(t, env, 111, 112, 113)

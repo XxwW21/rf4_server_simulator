@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"rf4server/internal/i18n"
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
 	"rf4server/internal/wiregen"
@@ -434,11 +435,7 @@ func (s *Server) queueCompetitionCatches(session *Session, rig int64, fish *Roll
 		if f.LeaderboardTackle != nil {
 			entry.Rod, entry.Power = f.LeaderboardTackle.RodType, f.LeaderboardTackle.RodPower
 		}
-		name := f.Name
-		if name == "" {
-			name = f.Species
-		}
-		notices = append(notices, competitionCatchNotice{entry, name})
+		notices = append(notices, competitionCatchNotice{catch: entry, name: f.Name})
 	}
 	add(fish)
 	for i, f := range extras {
@@ -476,7 +473,15 @@ func (s *Server) flushCompetitionCatches(ctx context.Context) {
 			rules := c.Rules()
 			for _, n := range notices {
 				if (c.MapKey == "" || c.MapKey == n.catch.Water) && competitionEligible(rules, n.catch) {
-					s.sendCompetitionChat(c, n.catch.UID, fmt.Sprintf("计入比赛：%s %.3f 千克", n.name, float64(n.catch.WeightG)/1000))
+					species, name := n.catch.Species, n.name
+					if name == "" || name == species {
+						name = s.speciesZhName(ctx, species)
+						if name == species {
+							name = ""
+						}
+						name = i18n.FishName(s.chatLanguage(), species, name)
+					}
+					s.sendCompetitionChat(c, n.catch.UID, fmt.Sprintf("计入比赛：%s %.3f 千克", name, float64(n.catch.WeightG)/1000))
 				}
 			}
 			s.sendCompetitionResults(c, result)
