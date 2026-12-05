@@ -119,6 +119,65 @@ func assertNoReceiptResponse(t *testing.T, h *receiptTestSession) {
 	}
 }
 
+func TestRequestReceiptReadOnlyShopAndMap(t *testing.T) {
+	srv, db := newReceiptTestServer(t, filepath.Join(t.TempDir(), "read-only.db"))
+	defer db.Close()
+	const token = "1|2|1000001|read-only"
+	session := newReceiptTestSession(t, srv, 1, token)
+
+	t.Run("shop refresh", func(t *testing.T) {
+		if _, err := db.SQL.Exec("INSERT INTO shop_item(store_id,item_id,silver,stock) VALUES('fishing_store_01','receipt_fixture',125,1)"); err != nil {
+			t.Fatal(err)
+		}
+		request, err := proto.EncodeValue(proto.Args524(proto.StrVal("fishing_store_01")), srv.Table())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, price := range []int64{125, 275} {
+			if _, err := db.SQL.Exec("UPDATE shop_item SET silver=? WHERE item_id='receipt_fixture'", price); err != nil {
+				t.Fatal(err)
+			}
+			session.send(22, 1, 1, request, 0)
+			response := waitReceiptResponse(t, session)
+			shelf, _, err := proto.DecodeValue(response.Body, 0, srv.Table())
+			if err != nil || response.Marker != -2 || response.CallID != 1 || shelf.ArgCodeStr() != "140" || len(shelf.Items) != 1 {
+				t.Fatalf("货架响应不符: %+v, %v", shelf, err)
+			}
+			item := shelf.Items[0]
+			if item.TypeID != 501 || item.Fields[0].StrOr() != "receipt_fixture" || item.Fields[1].U64() != uint64(price) {
+				t.Fatalf("货架未返回当前价格 %d: %+v", price, item)
+			}
+		}
+	})
+
+	t.Run("map reload after reconnect", func(t *testing.T) {
+		request, err := proto.EncodeValue(proto.Args524(proto.StrVal(spawnLevelKey)), srv.Table())
+		if err != nil {
+			t.Fatal(err)
+		}
+		reconnected := newReceiptTestSession(t, srv, 2, token)
+		for _, client := range []*receiptTestSession{session, reconnected} {
+			client.send(1, 12, 2, request, 0)
+			response := waitReceiptResponse(t, client)
+			dob, _, err := proto.DecodeValue(response.Body, 0, srv.Table())
+			if err != nil || response.Marker != -2 || response.CallID != 2 || dob.TypeID != 205 || dob.Fields[0].StrOr() != spawnLevelKey {
+				t.Fatalf("地图响应不符: %+v, %v", dob, err)
+			}
+			client.sess.weatherMu.Lock()
+			_, weatherSaved := client.sess.weatherPlans[spawnLevelKey]
+			client.sess.weatherMu.Unlock()
+			if !weatherSaved {
+				t.Fatal("地图读取未保存当前会话的天气")
+			}
+		}
+	})
+
+	var count int
+	if err := db.SQL.QueryRow("SELECT COUNT(*) FROM request_receipts").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("商店和地图读取生成了 %d 条持久化回执，查询错误: %v", count, err)
+	}
+}
+
 func TestRequestReceiptReplayAcrossReconnectAndRestart(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "receipt-replay.db")
 	srv1, db1 := newReceiptTestServer(t, dbPath)
