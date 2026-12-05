@@ -161,14 +161,31 @@ func (d *DB) runMigrationTx(ctx context.Context, conn *sql.Conn) error {
 		return fmt.Errorf("兼容大鱼狩猎分支迁移编号: %w", err)
 	}
 	// 公服分支曾用 75/76 或 100/101 建账号表和游戏密码列。
-	// 按文件名移动登记，让主线的索引和欢乐时光迁移在旧公服库上正常执行。
-	if _, err := conn.ExecContext(ctx, `UPDATE schema_migrations
-		SET version=CASE WHEN name IN ('migrations/00075_accounts.sql','migrations/00100_accounts.sql') THEN 103 ELSE 104 END,
-		    name=CASE WHEN name IN ('migrations/00075_accounts.sql','migrations/00100_accounts.sql')
-		        THEN 'migrations/00103_accounts.sql' ELSE 'migrations/00104_account_game_password.sql' END
-		WHERE name IN ('migrations/00075_accounts.sql','migrations/00076_account_game_password.sql',
-		               'migrations/00100_accounts.sql','migrations/00101_account_game_password.sql')`); err != nil {
+	// 回滚后旧版可能补回旧登记；已存在新编号时保留原先的迁移时间。
+	if _, err := conn.ExecContext(ctx, `
+		INSERT OR IGNORE INTO schema_migrations(version,name,applied_at)
+		SELECT 103,'migrations/00103_accounts.sql',MIN(applied_at) FROM schema_migrations
+		WHERE name IN ('migrations/00075_accounts.sql','migrations/00100_accounts.sql') HAVING COUNT(*)>0;
+		INSERT OR IGNORE INTO schema_migrations(version,name,applied_at)
+		SELECT 104,'migrations/00104_account_game_password.sql',MIN(applied_at) FROM schema_migrations
+		WHERE name IN ('migrations/00076_account_game_password.sql','migrations/00101_account_game_password.sql') HAVING COUNT(*)>0;
+		DELETE FROM schema_migrations WHERE
+		  (name IN ('migrations/00075_accounts.sql','migrations/00100_accounts.sql')
+		   AND EXISTS (SELECT 1 FROM schema_migrations WHERE version=103 AND name='migrations/00103_accounts.sql'))
+		  OR
+		  (name IN ('migrations/00076_account_game_password.sql','migrations/00101_account_game_password.sql')
+		   AND EXISTS (SELECT 1 FROM schema_migrations WHERE version=104 AND name='migrations/00104_account_game_password.sql'));`); err != nil {
 		return fmt.Errorf("兼容公服账号迁移编号: %w", err)
+	}
+	// 回滚只将欢乐时光迁移登记退役，表和激活状态仍在。再上线时恢复登记，避免重建表。
+	if _, err := conn.ExecContext(ctx, `
+		UPDATE schema_migrations SET version=100, name='migrations/00100_happy_hour_daily_minutes.sql'
+		WHERE version=(SELECT MIN(version) FROM schema_migrations WHERE name='retired/migrations/00100_happy_hour_daily_minutes.sql')
+		  AND NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=100);
+		UPDATE schema_migrations SET version=101, name='migrations/00101_happy_hour_started.sql'
+		WHERE version=(SELECT MIN(version) FROM schema_migrations WHERE name='retired/migrations/00101_happy_hour_started.sql')
+		  AND NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=101);`); err != nil {
+		return fmt.Errorf("恢复欢乐时光迁移登记: %w", err)
 	}
 	// 生态编辑器分支曾用 00075~00086 登记自己的迁移；上游新增 00075 后
 	// 同号会撞 schema_migrations.version 主键。按旧文件名整段重映射到

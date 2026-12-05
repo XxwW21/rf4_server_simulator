@@ -237,3 +237,30 @@ func TestAccountMigrationKeepsPreviouslyAppliedGamePasswords(t *testing.T) {
 		})
 	}
 }
+
+func TestAccountMigrationAfterRollbackRetainsHappyHourActivation(t *testing.T) {
+	db := openAccountTestDB(t)
+	// The previous production binary retires the happy-hour migrations and
+	// re-registers account migrations under their old version numbers.
+	if _, err := db.SQL.Exec(`
+		UPDATE schema_migrations SET version=9000000+version, name='retired/'||name
+		WHERE version IN (100,101);
+		INSERT INTO schema_migrations VALUES
+			(100,'migrations/00100_accounts.sql',42),
+			(101,'migrations/00101_account_game_password.sql',43);
+		INSERT INTO account(username,password_hash,game_password_hash,userid,status,created_ts,updated_ts)
+			VALUES('rollback-account','portal-hash','game-hash',73,'active',1,1);
+		INSERT INTO happy_hour_state(uid,local_day,used_millis,last_tick,active,started)
+			VALUES(73,date('now','+8 hours'),0,0,0,1);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := db.Migrate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertCount(t, db, `SELECT COUNT(*) FROM account WHERE userid=73 AND game_password_hash='game-hash'`, 1)
+	assertCount(t, db, `SELECT COUNT(*) FROM happy_hour_state WHERE uid=73 AND started=1`, 1)
+	assertCount(t, db, `SELECT COUNT(*) FROM schema_migrations WHERE version IN (100,101,103,104)`, 4)
+}
