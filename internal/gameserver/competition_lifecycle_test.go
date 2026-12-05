@@ -148,10 +148,10 @@ func TestCompetitionCancellationClearsCurrentRoom(t *testing.T) {
 	for _, afterResponse := range ready.afterResponse {
 		afterResponse()
 	}
+	if update := nextMailTestPush(t, guest, 6, 6); update.ArgCodeStr() != "524" || update.ArgCount() != 0 {
+		t.Fatalf("选手退出报名推送应为空参数: %+v", update)
+	}
 	for _, player := range []*mailTestSession{host, guest} {
-		if update := nextMailTestPush(t, player, 6, 17); update.ArgCodeStr() != "524" || update.ArgCount() != 0 {
-			t.Fatalf("退出比赛推送应为空参数: %+v", update)
-		}
 		nextMailTestPush(t, player, 2, 1)
 		assertNoMailTestPush(t, player)
 		uid := player.sess.Userid

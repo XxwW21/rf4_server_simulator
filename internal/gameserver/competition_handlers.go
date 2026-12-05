@@ -380,7 +380,7 @@ func (s *Server) sendCompetitionRoom(id string) {
 	}
 }
 
-func (s *Server) sendCompetitionExit(sub uint8, members []store.CompetitionMember, refund bool) {
+func (s *Server) sendCompetitionRemoval(members []store.CompetitionMember, requester int64, refund bool) {
 	s.competitionRoomMu.Lock()
 	defer s.competitionRoomMu.Unlock()
 	for _, m := range members {
@@ -388,10 +388,12 @@ func (s *Server) sendCompetitionExit(sub uint8, members []store.CompetitionMembe
 		if session == nil {
 			continue
 		}
-		// 退出推送不携带房间 ID，选手已加入其他比赛时不清理客户端。
-		current, err := s.DB.CompetitionForUser(session.pushCtx(), m.UID)
-		if err == nil && current == nil {
-			session.Push(6, sub, proto.Args524())
+		if m.UID != requester {
+			// 退出推送不携带房间 ID，选手已加入其他比赛时不清理客户端。
+			current, err := s.DB.CompetitionForUser(session.pushCtx(), m.UID)
+			if err == nil && current == nil {
+				session.Push(6, 6, proto.Args524())
+			}
 		}
 		if refund {
 			session.Push2_1()
@@ -478,7 +480,7 @@ func hCompetitionKick(ctx *Ctx) ([]byte, bool) {
 	}
 	queueCompetitionUpdate(ctx, c)
 	ctx.AfterResponse(func() {
-		ctx.Sess.Srv.sendCompetitionExit(6, []store.CompetitionMember{{UID: int64(target)}}, c.Rules().Fee > 0)
+		ctx.Sess.Srv.sendCompetitionRemoval([]store.CompetitionMember{{UID: int64(target)}}, ctx.Sess.Userid, c.Rules().Fee > 0)
 	})
 	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
 }
@@ -500,7 +502,9 @@ func hCompetitionLeave(ctx *Ctx) ([]byte, bool) {
 	}
 	if updated != nil && updated.State == store.CompetitionAborted {
 		ctx.AfterResponse(func() {
-			ctx.Sess.Srv.sendCompetitionExit(17, updated.Members, c.Rules().Fee > 0)
+			// 房主通过 6/8 回执清理房间。6/17 会先切换到成绩状态，
+			// 开赛前取消时用 6/6 让其他选手退出报名。
+			ctx.Sess.Srv.sendCompetitionRemoval(updated.Members, ctx.Sess.Userid, c.Rules().Fee > 0)
 		})
 	} else {
 		queueCompetitionUpdate(ctx, updated)
