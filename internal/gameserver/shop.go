@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 
+	"rf4server/internal/limitedgear"
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
 	"rf4server/internal/wiregen"
@@ -40,6 +41,9 @@ func hStoreList(ctx *Ctx) ([]byte, bool) {
 	// 必要数据源），所有权改由档案 f20/f22 携带（见 profilebuild.go）。
 	// f3 是货架展示余量：本地商店持续供货，购买只校验价格并扣款，不扣减该值。
 	for _, p := range items {
+		if limitedgear.IsOffer(p.ItemID) && (storeID != limitedgear.Store || !ctx.Sess.equipmentPack) {
+			continue
+		}
 		out.Items = append(out.Items, wiregen.MustMakeObj("ifdefblccde", map[int]*proto.Value{
 			0: proto.StrVal(p.ItemID),
 			1: proto.U64(uint64(p.Silver)),
@@ -147,6 +151,9 @@ func hStoreBuy(goldCol bool) Handler {
 			return fail("购买参数无效")
 		}
 		storeID, itemID := strs[0], strs[1]
+		if limitedgear.IsOffer(itemID) && (storeID != limitedgear.Store || !ctx.Sess.equipmentPack) {
+			return fail("请用已安装 Pikachu 装备资源的启动器在图一渔具店购买")
+		}
 		var offer uint64
 		if len(ints) > 0 {
 			offer = ints[0]

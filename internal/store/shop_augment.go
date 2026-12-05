@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+
+	"rf4server/internal/limitedgear"
 	"sort"
 	"strconv"
 	"strings"
@@ -319,7 +321,7 @@ func (d *DB) augmentShopShelf(ctx context.Context, def shopStoreDefinition, shel
 		return shelf, 0, nil
 	}
 	addable := func(id string, m shopItemMeta) bool {
-		if have[id] || !cats[m.Category] || partCategories[m.Category] {
+		if have[id] || !cats[m.Category] || partCategories[m.Category] || limitedgear.IsOffer(id) {
 			return false
 		}
 		if m.Category == shopBookCategory {

@@ -19,6 +19,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"rf4server/internal/limitedgear"
 )
 
 // 客户端固定请求的登录域名（hosts 指向本地反代）。
@@ -79,11 +81,16 @@ func ensureProxyCert(certPath, keyPath string) (tls.Certificate, error) {
 	return tls.X509KeyPair(certPEM, keyPEM)
 }
 
+type proxyOptions struct {
+	storeSession  string
+	equipmentPack bool
+}
+
 // startProxy 启动本地 TLS 反代：在 listenAddr 终结游戏客户端的 TLS（SNI 不出本机，
 // 云端按 SNI 的备案过滤无从命中），再以无 SNI 的 TLS（IP 直连：Go 对 IP 字面量不发
 // SNI 扩展，按上游证书的 IP SAN 校验）转发到 upstreamAddr。
 // 监听失败立即返回错误。取消会话会停止监听并关闭已接受的连接。
-func startProxy(ctx context.Context, listenAddr, upstreamAddr string, cert tls.Certificate, caPool *x509.CertPool, logf func(string, ...any), storeSession ...string) (net.Listener, error) {
+func startProxy(ctx context.Context, listenAddr, upstreamAddr string, cert tls.Certificate, caPool *x509.CertPool, logf func(string, ...any), options ...proxyOptions) (net.Listener, error) {
 	ln, err := tls.Listen("tcp", listenAddr, &tls.Config{
 		Certificates: []tls.Certificate{cert},
 		MinVersion:   tls.VersionTLS12,
@@ -116,7 +123,7 @@ func startProxy(ctx context.Context, listenAddr, upstreamAddr string, cert tls.C
 			case slots <- struct{}{}:
 				go func() {
 					defer func() { <-slots }()
-					proxyConn(ctx, conn.(*tls.Conn), upstreamAddr, caPool, logf, storeSession...)
+					proxyConn(ctx, conn.(*tls.Conn), upstreamAddr, caPool, logf, options...)
 				}()
 			default:
 				_ = conn.Close()
@@ -128,7 +135,7 @@ func startProxy(ctx context.Context, listenAddr, upstreamAddr string, cert tls.C
 
 // proxyConn 双向转发一条连接；任一侧结束即关闭两侧。
 // 游戏登录连接生命周期短，不做半关闭管理。
-func proxyConn(ctx context.Context, client *tls.Conn, upstreamAddr string, caPool *x509.CertPool, logf func(string, ...any), storeSession ...string) {
+func proxyConn(ctx context.Context, client *tls.Conn, upstreamAddr string, caPool *x509.CertPool, logf func(string, ...any), options ...proxyOptions) {
 	defer client.Close()
 	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
 	defer stop()
@@ -159,7 +166,7 @@ func proxyConn(ctx context.Context, client *tls.Conn, upstreamAddr string, caPoo
 	}
 	defer upstream.Close()
 	var source io.Reader = proxyStream{client}
-	if len(storeSession) == 1 && storeSession[0] != "" {
+	if len(options) == 1 && (options[0].storeSession != "" || options[0].equipmentPack) {
 		buffer := bufio.NewReader(source)
 		req, err := http.ReadRequest(buffer)
 		if err != nil {
@@ -167,7 +174,12 @@ func proxyConn(ctx context.Context, client *tls.Conn, upstreamAddr string, caPoo
 		}
 		defer req.Body.Close()
 		if req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/login.php") {
-			req.Header.Set("X-RF4-Store-Session", storeSession[0])
+			if options[0].storeSession != "" {
+				req.Header.Set("X-RF4-Store-Session", options[0].storeSession)
+			}
+			if options[0].equipmentPack {
+				req.Header.Set(limitedgear.Header, limitedgear.Version)
+			}
 		}
 		if err := req.Write(proxyStream{upstream}); err != nil {
 			return

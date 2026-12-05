@@ -1,5 +1,5 @@
 {
- "comment": "轮根规格表：来源 E:/RF4/cs/轮表.xlsx（精确锁轮表列），root_spec=出厂满耐久轮根(nlmnpekipjc 标称值)，运行时轮根=root_spec×轴承子件耐久",
+ "comment": "\u8f6e\u6839\u89c4\u683c\u8868\uff1a\u6765\u6e90 E:/RF4/cs/\u8f6e\u8868.xlsx\uff08\u7cbe\u786e\u9501\u8f6e\u8868\u5217\uff09\uff0croot_spec=\u51fa\u5382\u6ee1\u8010\u4e45\u8f6e\u6839(nlmnpekipjc \u6807\u79f0\u503c)\uff0c\u8fd0\u884c\u65f6\u8f6e\u6839=root_spec\u00d7\u8f74\u627f\u5b50\u4ef6\u8010\u4e45",
  "reels": {
   "bclp_5004": {
    "base_drag": 9.0,
@@ -135,7 +135,7 @@
   },
   "bclp_5089_be": {
    "base_drag": 7.3,
-   "model": "Jet系列 JS-R 白河款",
+   "model": "Jet\u7cfb\u5217 JS-R\u00a0\u767d\u6cb3\u6b3e",
    "root_spec": 9.913,
    "tier": "estimate"
   },
@@ -417,7 +417,7 @@
   },
   "bcr_5048_nye": {
    "base_drag": 18.0,
-   "model": "Billionaire 60R-H款-新年版",
+   "model": "Billionaire\u00a060R-H\u6b3e-\u65b0\u5e74\u7248",
    "root_spec": 24.066,
    "tier": "estimate"
   },
@@ -777,13 +777,13 @@
   },
   "bcr_6011": {
    "base_drag": 30.8,
-   "model": "Rocket Jet SG80 Desert sand",
+   "model": "Rocket Jet SG80\u00a0Desert sand",
    "root_spec": 147.5,
    "tier": "exact"
   },
   "bcr_6012": {
    "base_drag": 30.8,
-   "model": "Rocket Jet SG80 7-Years",
+   "model": "Rocket Jet SG80\u00a07-Years",
    "root_spec": 147.0,
    "tier": "exact"
   },
@@ -843,43 +843,43 @@
   },
   "conv_5142": {
    "base_drag": 8.2,
-   "model": "Narga С-LW 10",
+   "model": "Narga \u0421-LW 10",
    "root_spec": 27.65,
    "tier": "exact"
   },
   "conv_5143": {
    "base_drag": 9.0,
-   "model": "Narga С-LW 20",
+   "model": "Narga \u0421-LW 20",
    "root_spec": 29.6,
    "tier": "exact"
   },
   "conv_5144": {
    "base_drag": 10.0,
-   "model": "Narga С-LW 30",
+   "model": "Narga \u0421-LW 30",
    "root_spec": 33.22,
    "tier": "exact"
   },
   "conv_5145": {
    "base_drag": 10.9,
-   "model": "Hamra С-LW 10",
+   "model": "Hamra \u0421-LW 10",
    "root_spec": 38.75,
    "tier": "exact"
   },
   "conv_5146": {
    "base_drag": 11.8,
-   "model": "Hamra С-LW 20",
+   "model": "Hamra \u0421-LW 20",
    "root_spec": 45.93,
    "tier": "exact"
   },
   "conv_5147": {
    "base_drag": 11.8,
-   "model": "Hamra С-LW 20LC",
+   "model": "Hamra \u0421-LW 20LC",
    "root_spec": 45.93,
    "tier": "exact"
   },
   "conv_5148": {
    "base_drag": 12.7,
-   "model": "Hamra С-LW 30",
+   "model": "Hamra \u0421-LW 30",
    "root_spec": 52.0,
    "tier": "exact"
   },
@@ -939,25 +939,25 @@
   },
   "conv_5162": {
    "base_drag": 18.1,
-   "model": "Tera С-LW 20",
+   "model": "Tera \u0421-LW 20",
    "root_spec": 104.7,
    "tier": "exact"
   },
   "conv_5163": {
    "base_drag": 19.0,
-   "model": "Tera С-LW 30",
+   "model": "Tera \u0421-LW 30",
    "root_spec": 131.0,
    "tier": "exact"
   },
   "conv_5164": {
    "base_drag": 19.0,
-   "model": "Tera С-LW 30LC",
+   "model": "Tera \u0421-LW 30LC",
    "root_spec": 131.0,
    "tier": "exact"
   },
   "conv_5165": {
    "base_drag": 20.9,
-   "model": "Tera С-LW 40",
+   "model": "Tera \u0421-LW 40",
    "root_spec": 147.61,
    "tier": "exact"
   },
@@ -1809,7 +1809,7 @@
   },
   "spin_5078": {
    "base_drag": 16.5,
-   "model": "型号 827",
+   "model": "\u578b\u53f7 827",
    "root_spec": 44.36,
    "tier": "exact"
   },
@@ -3369,7 +3369,7 @@
   },
   "spin_6115_g": {
    "base_drag": 15.9,
-   "model": "市长（Mayor）III 3000S 九周年纪念版",
+   "model": "\u5e02\u957f\uff08Mayor\uff09III\u00a03000S\u00a0\u4e5d\u5468\u5e74\u7eaa\u5ff5\u7248",
    "root_spec": 21.481,
    "tier": "estimate"
   },
@@ -3441,21 +3441,27 @@
   },
   "spinreel_pelengas_2017": {
    "base_drag": 5.9,
-   "model": "佩伦(Pelengas )加斯 2017",
+   "model": "\u4f69\u4f26(Pelengas\u00a0)\u52a0\u65af 2017",
    "root_spec": 7.682,
    "tier": "estimate"
   },
   "spinreel_pelengas_2025": {
    "base_drag": 5.9,
-   "model": "Pelengas（佩伦加斯）-2025",
+   "model": "Pelengas\uff08\u4f69\u4f26\u52a0\u65af\uff09-2025",
    "root_spec": 7.682,
    "tier": "estimate"
   },
   "spinreel_pelengas_2026": {
    "base_drag": 5.9,
-   "model": "Pelengas （佩伦加斯）26",
+   "model": "Pelengas\u00a0\uff08\u4f69\u4f26\u52a0\u65af\uff0926",
    "root_spec": 7.682,
    "tier": "estimate"
+  },
+  "conv_5713_pikachu_edition": {
+   "base_drag": 38.1,
+   "model": "Electro Raptor 40 Pikachu Edition",
+   "root_spec": 411.79,
+   "tier": "exact"
   }
  }
 }

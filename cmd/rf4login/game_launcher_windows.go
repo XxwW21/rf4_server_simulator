@@ -140,6 +140,10 @@ func startNativeGame(ctx context.Context, dir, stateDir, hostsPath, gamePath str
 		defer bridge.close()
 		storeSession = bridge.secret
 	}
+	update("正在验证限定装备资源…")
+	if err := verifyEquipmentPack(dir); err != nil {
+		return err
+	}
 	certPath := filepath.Join(stateDir, "proxy.crt")
 	cert, err := ensureProxyCert(certPath, filepath.Join(stateDir, "proxy.key"))
 	if err != nil {
@@ -153,7 +157,7 @@ func startNativeGame(ctx context.Context, dir, stateDir, hostsPath, gamePath str
 	}
 	proxyCtx, stopProxy := context.WithCancel(ctx)
 	defer stopProxy()
-	listener, err := startProxy(proxyCtx, proxyListenAddr, upstreamServer+":443", cert, pool, logf, storeSession)
+	listener, err := startProxy(proxyCtx, proxyListenAddr, upstreamServer+":443", cert, pool, logf, proxyOptions{storeSession: storeSession, equipmentPack: true})
 	if err != nil {
 		return err
 	}

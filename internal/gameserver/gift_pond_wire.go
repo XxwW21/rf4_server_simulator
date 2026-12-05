@@ -136,26 +136,43 @@ func addGiftPondProduct(data []byte, duration int64) ([]byte, error) {
 	// The 12055 template is the stock Norway Sea five-day tour. The trailing
 	// flags and category match that record in the embedded 4.0.25034 catalog.
 	const countOffset = 5 // 0x03, len("394"), "394", uint16 array length
+	const productID = 16434
 	if !bytes.HasPrefix(data, []byte{3, 3, '3', '9', '4'}) || len(data) <= countOffset+2 {
 		return nil, fmt.Errorf("客户端商品目录不含 394 数组")
 	}
 	count := binary.LittleEndian.Uint16(data[countOffset:])
-	if count != 16434 {
-		return nil, fmt.Errorf("客户端商品目录的原始条目数变更: %d", count)
-	}
 	record := binary.LittleEndian.AppendUint32([]byte{1}, 12055)
 	record = appendGiftPondString(append(record, 5), store.GiftPondLevel)
+	durationOffset := len(record)
 	record = binary.LittleEndian.AppendUint32(record, uint32(tripGameMin(duration)))
-	record = binary.LittleEndian.AppendUint32(append(record, 39), uint32(count))
+	record = binary.LittleEndian.AppendUint32(append(record, 39), productID)
+	nameOffset := len(record)
 	record = appendGiftPondString(record, "tour_gift_pond_30")
 	record = appendGiftPondString(append(record, 0xff), "admin_gift_pond")
-	tail, _ := hex.DecodeString("00000000000000000000000000400001ff01")
+	tail, _ := hex.DecodeString("00000000000000000000000000400001ff")
 	record = append(record, tail...)
-	if !bytes.Contains(data, []byte("tour_norw_sea_120")) || bytes.Contains(data, []byte("tour_gift_pond_30")) {
+	if !bytes.Contains(data, []byte("tour_norw_sea_120")) {
 		return nil, fmt.Errorf("客户端商品目录与福袋钓鱼游模板不符")
 	}
+	// An extended catalog already includes the tour at its original ID.
+	// Update that record in place so appended equipment keeps its own IDs.
+	if count > productID {
+		name := appendGiftPondString(nil, "tour_gift_pond_30")
+		start := bytes.Index(data, name) - nameOffset
+		end := start + len(record)
+		if start < countOffset+2 || end > len(data) || bytes.Count(data, name) != 1 ||
+			!bytes.Equal(data[start:start+durationOffset], record[:durationOffset]) ||
+			!bytes.Equal(data[start+durationOffset+4:end], record[durationOffset+4:]) {
+			return nil, fmt.Errorf("客户端扩展目录中的福袋钓鱼游条目不匹配")
+		}
+		copy(data[start:end], record)
+		return data, nil
+	}
+	if count != productID || bytes.Contains(data, []byte("tour_gift_pond_30")) {
+		return nil, fmt.Errorf("客户端商品目录的原始条目数变更: %d", count)
+	}
 	binary.LittleEndian.PutUint16(data[countOffset:], count+1)
-	return append(data, record...), nil
+	return append(append(data, record...), 1), nil
 }
 
 func addGiftPondOffer(data []byte, price, duration int64) ([]byte, error) {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"rf4server/internal/limitedgear"
 	"rf4server/internal/store"
 )
 
@@ -22,6 +23,14 @@ type SQLiteStore struct {
 // NewSQLiteStore 构建本地存储。
 func NewSQLiteStore(db *store.DB, log *slog.Logger) *SQLiteStore {
 	return &SQLiteStore{DB: db, log: log}
+}
+
+func (s *SQLiteStore) requiresEquipmentPack(ctx context.Context, uid int64) (bool, error) {
+	var required bool
+	err := s.DB.SQL.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM item WHERE uid=? AND item_id IN (?,?,?,?,?)
+	)`, uid, limitedgear.Rod, limitedgear.Reel, limitedgear.Guide, limitedgear.Drag, limitedgear.Motor).Scan(&required)
+	return required, err
 }
 
 func (s *SQLiteStore) SaveToken(ctx context.Context, token string, info TokenInfo, ttl time.Duration) error {

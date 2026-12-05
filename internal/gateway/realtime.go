@@ -296,6 +296,16 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
 		log.Warn("token 未登记，拒绝", "token_len", len(token), "reconnect", reconnect)
 		return
 	}
+	if !info.EquipmentPack {
+		if storage, ok := s.store.(*SQLiteStore); ok {
+			required, checkErr := storage.requiresEquipmentPack(context.Background(), info.Userid)
+			if checkErr != nil || required {
+				rtAuthFailures.Inc()
+				log.Info("需要限定装备客户端资源", "userid", info.Userid, "err", checkErr)
+				return
+			}
+		}
+	}
 	log = log.With("userid", info.Userid)
 	log.Info("认证通过",
 		"token_len", len(token), "reconnect", reconnect)
@@ -406,7 +416,7 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
 	defer s.sids.Delete(sess.id)
 
 	// 通知主服开新会话
-	if err := s.tm.sendOpen(sess.id, token, sess.userid, reconnect, remoteIP(remote)); err != nil {
+	if err := s.tm.sendOpen(sess.id, token, sess.userid, reconnect, remoteIP(remote), info.EquipmentPack); err != nil {
 		log.Error("隧道 OPEN 失败，断开客户端", "err", err)
 		return
 	}

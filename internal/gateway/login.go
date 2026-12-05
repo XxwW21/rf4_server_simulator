@@ -25,6 +25,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"rf4server/internal/config"
+	"rf4server/internal/limitedgear"
 	"rf4server/internal/metrics"
 	"rf4server/internal/portal"
 	"rf4server/internal/proto"
@@ -313,7 +314,23 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 			userid, _ = s.nextUserid(r.Context())
 		}
 	}
-	info := TokenInfo{Userid: userid, IssuedAt: time.Now().Unix(), Region: s.cfg.Region}
+	info := TokenInfo{Userid: userid, IssuedAt: time.Now().Unix(), Region: s.cfg.Region,
+		EquipmentPack: r.TLS != nil && r.Header.Get(limitedgear.Header) == limitedgear.Version}
+	if !info.EquipmentPack {
+		if storage, ok := s.store.(*SQLiteStore); ok {
+			required, err := storage.requiresEquipmentPack(r.Context(), userid)
+			if err != nil {
+				loginErrors.Inc()
+				http.Error(w, "inventory check failed", http.StatusInternalServerError)
+				return
+			}
+			if required {
+				loginErrors.Inc()
+				http.Error(w, "install the Pikachu equipment pack using the new launcher", http.StatusConflict)
+				return
+			}
+		}
+	}
 	ttl := time.Duration(s.cfg.TokenTTL) * 24 * time.Hour
 	expires := time.Now().Add(ttl).Unix()
 	var token, logintoken, xml string

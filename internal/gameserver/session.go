@@ -28,6 +28,7 @@ type Session struct {
 	profileTimeThrough int64
 	giftPondWireOnce   sync.Once
 	giftPondConfig     *giftPondWireConfig
+	equipmentPack      bool
 	ID                 uint64 // 网关分配的会话号
 	Token              string
 	Userid             int64

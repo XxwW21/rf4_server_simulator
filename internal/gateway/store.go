@@ -20,9 +20,10 @@ import (
 
 // TokenInfo 登录签发的会话凭据信息。
 type TokenInfo struct {
-	Userid   int64  `json:"userid"`
-	IssuedAt int64  `json:"issued_at"`
-	Region   string `json:"region"`
+	Userid        int64  `json:"userid"`
+	IssuedAt      int64  `json:"issued_at"`
+	Region        string `json:"region"`
+	EquipmentPack bool   `json:"equipment_pack,omitempty"`
 }
 
 // Handoff 重连接管状态：RC4 双向流 + 出帧 wire_id 计数。
