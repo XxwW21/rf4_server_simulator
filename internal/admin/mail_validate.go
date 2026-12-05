@@ -2,12 +2,17 @@ package admin
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"rf4server/internal/gameserver"
 	"rf4server/internal/store"
 )
+
+type mailValidationErrors []string
+
+func (problems mailValidationErrors) Error() string {
+	return strings.Join(problems, "；")
+}
 
 // 邮件发件前置校验。
 //
@@ -32,5 +37,5 @@ func (s *Server) validateMailAttachments(ctx context.Context, items []store.Mail
 	if len(problems) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%s", strings.Join(problems, "；"))
+	return mailValidationErrors(problems)
 }

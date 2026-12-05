@@ -21,7 +21,7 @@ func (s *Server) handleFishZones(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	zones, err := s.db.ListFishZones(ctx)
 	if err != nil {
-		httpError(w, 500, err.Error())
+		httpError(w, 500, err)
 		return
 	}
 	writeJSON(w, map[string]any{"zones": zones})
@@ -31,7 +31,7 @@ func (s *Server) handleFishZones(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleFishZoneSave(w http.ResponseWriter, r *http.Request) {
 	var z store.FishZone
 	if err := readJSON(r, &z); err != nil {
-		httpError(w, 400, "参数错误")
+		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
 	}
 	z.Loc = strings.TrimSpace(z.Loc)
@@ -39,15 +39,15 @@ func (s *Server) handleFishZoneSave(w http.ResponseWriter, r *http.Request) {
 	// 挪威海不做区域划分（2026-11-14 用户决定）：海图区号/坑名与判鱼信号易引起误解，
 	// 硬拒绝保存，UI 同步隐藏入口。
 	if z.Kind == "sea_zone" {
-		httpError(w, 400, "挪威海不启用区域划分——按全图名册出鱼，无需配置")
+		httpError(w, 400, apiMessage("admin.api.sea_zones_unsupported"))
 		return
 	}
 	if len([]rune(z.Name)) > 60 {
-		httpError(w, 400, "区域名过长")
+		httpError(w, 400, apiMessage("admin.api.zone_name_long"))
 		return
 	}
 	if len(z.Fish) > maxFishZoneFish {
-		httpError(w, 400, "名册最多 "+strconv.Itoa(maxFishZoneFish)+" 个鱼种")
+		httpError(w, 400, apiMessage("admin.api.roster_limit", map[string]any{"v0": strconv.Itoa(maxFishZoneFish)}))
 		return
 	}
 	// 网格矩形标准化：允许端点乱序输入，保存前翻正。
@@ -67,16 +67,16 @@ func (s *Server) handleFishZoneSave(w http.ResponseWriter, r *http.Request) {
 		var n int
 		if err := s.db.SQL.QueryRowContext(ctx,
 			`SELECT COUNT(*) FROM species_weight WHERE fish_key=?`, f.FishKey).Scan(&n); err != nil {
-			httpError(w, 500, err.Error())
+			httpError(w, 500, err)
 			return
 		}
 		if n == 0 {
-			httpError(w, 400, "未知鱼种: "+f.FishKey)
+			httpError(w, 400, apiMessage("admin.api.fish_unknown", map[string]any{"v0": f.FishKey}))
 			return
 		}
 	}
 	if err := s.db.SaveFishZone(ctx, &z, adminOf(r)); err != nil {
-		httpError(w, 400, err.Error())
+		httpError(w, 400, err)
 		return
 	}
 	aw := adminWrite{admin: adminOf(r)}
@@ -97,17 +97,17 @@ func (s *Server) handleFishZoneDelete(w http.ResponseWriter, r *http.Request) {
 		ID int64 `json:"id"`
 	}
 	if err := readJSON(r, &req); err != nil {
-		httpError(w, 400, "参数错误")
+		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
 	}
 	if req.ID <= 0 {
-		httpError(w, 400, "区域 ID 无效")
+		httpError(w, 400, apiMessage("admin.api.zone_id_invalid"))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	if err := s.db.DeleteFishZone(ctx, req.ID); err != nil {
-		httpError(w, 500, err.Error())
+		httpError(w, 500, err)
 		return
 	}
 	aw := adminWrite{admin: adminOf(r)}

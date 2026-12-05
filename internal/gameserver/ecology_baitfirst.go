@@ -12,10 +12,9 @@ import (
 
 // 饵优先发鱼：只替换「饵入水 → 选定鱼种」这一段。
 // 纯计算在 internal/ecology/baitfirst；本文件负责接入名册/权重/饵效证据/环境因子。
-
-// baitFirstDielGateFloor 以下才算「此刻基本不在口」，需要按曲线概率硬门；
-// 0.35 以上交给环境权重平滑压低，避免白天鲤鲫被二次掷骰砍掉。
-const baitFirstDielGateFloor = 0.35
+//
+// 概率口径：分母是本格在场鱼基准权重和 × 昼夜；分子是候选鱼当前实际权重，
+// 同样含这一份昼夜，再叠加环境、窝料、钓组各一次修正。
 
 type baitFirstEvidenceRow struct {
 	Bait     string
@@ -196,14 +195,41 @@ func (s *Server) lureOnlyFish(fishKey string) bool {
 	return lure >= 0.6 && other < 0.1
 }
 
+// baitFirstDielWeight 返回当前时刻该鱼的昼夜活跃度；生态关闭时中性。
+// 分母与本格候选真实权重共用本函数。
+func (s *Server) baitFirstDielWeight(ctx context.Context, c fishRollContext, key string) float64 {
+	if s.tunableF("fish_ecology_enabled", 0) != 1 {
+		return 1
+	}
+	_, hour := worldDayAndHour(c.now.Unix())
+	return fishDielWeight(s.cachedFishEcology(ctx, c, key), hour)
+}
+
+// baitFirstDenominatorBase 按昼夜权重对传入的基准权重求和。
+// 传入的基准已完成手涂格筛选；昼夜与后台诊断接口同口径，生态开启时叠 fishDielWeight（profile.Enabled 不参与分母）。
+func (s *Server) baitFirstDenominatorBase(ctx context.Context, c fishRollContext, keys []string, wts []float64) float64 {
+	return ExportedBaitFirstDenomSum(keys, wts, func(key string) float64 {
+		return s.baitFirstDielWeight(ctx, c, key)
+	})
+}
+
+// baitFirstPointDenominator 返回本格在场鱼的基准权重和 × 昼夜，作为抽鱼分母。
+// 只经手涂格筛选：WeightAt=0 的本格不出，-1 保留为全域鱼。
+// 咬钩门、区域名册折算、热点、窝料、环境、食性等修正都不进分母，由分子链路各应用一次。
+func (s *Server) baitFirstPointDenominator(ctx context.Context, c fishRollContext, statLoc string, keys []string, wts []float64) float64 {
+	qk, qw, _ := s.applyFishPaint(ctx, statLoc, keys, wts, c)
+	return s.baitFirstDenominatorBase(ctx, c, qk, qw)
+}
+
 // baitFirstCandidateTable 构造当前点位的四表候选与份额，供落饵整表抽鱼和
 // 三档检查点单档抽鱼复用，保证两处口径完全一致。
-// 返回值 presentSum 是本点位所有会出现的鱼的权重和（含不吃这款饵的鱼），
-// 作为抽鱼概率分母；分子才是会吃饵候选的 Weight×Chance。
+// 返回值 denomBase 是本格在场鱼基准权重和（只叠昼夜），
+// 分子是会吃饵候选的 Weight×Chance。
 func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext, statLoc string, bonus fishingSkillBonus) ([]baitfirst.Candidate, []float64, map[string]baitfirst.Candidate, float64, bool) {
 	if s.DB == nil || statLoc == "" || len(c.baits) == 0 {
 		return nil, nil, nil, 0, false
 	}
+	c.baitFirst = true
 	c.skill = bonus
 	s.prepareFishRollRuntime(ctx, &c, statLoc)
 	roster, err := s.cachedLocRoster(ctx, c, statLoc)
@@ -246,6 +272,9 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 			wts = wts[:len(roster)]
 		}
 	}
+	// 分母按 override 后的原始权重与本格手涂格计算，先于咬钩门、区域折算与热点，
+	// 门剔除的鱼仍计入分母。keys/wts 保持原样，供后续分子链路各折算一次。
+	denomBase := s.baitFirstPointDenominator(ctx, c, statLoc, keys, wts)
 	if gate := s.biteGateConfig(); gate.enabled {
 		keys, wts = s.applyBiteGates(ctx, keys, wts, c, gate, statLoc)
 		if len(keys) == 0 {
@@ -264,14 +293,14 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 			return nil, nil, map[string]baitfirst.Candidate{}, 0, true
 		}
 	}
-	// ── 生态化权重链（2026-12-02 锁定口径）───────────────────────────────
+	// ── 生态化权重链（分子 = 当前实际权重）─────────────────────────────
 	// 0 恒定底数（上面 roster → override → fish_paint 已完成）；
 	// 1 手涂热点区零和聚团：热区内 ×hotFactor、其余活动区格 ×coldFactor，
 	//   总权重（抽象鱼数）守恒；suppress/inhibit 已废弃；
 	// 2 窝料轻微零和聚团；
-	// 3 环境因子只作「咬钩意愿」的软乘子，不改位置、不改抽象鱼数；
-	// 4 食性准入 + 好/中/差适口档（只决定检查点时机，无额外权重倍率）；
-	// 5 昼夜硬门 → 开口率 → 真实分母（下限开关默认关）。
+	// 3 钓点/分布/环境/钓组软因子各作用一次；
+	// 4 昼夜活跃度随分子真实权重乘一次，与分母同源；
+	// 5 食性准入 + 好/中/差适口档（只决定检查点时机，无额外权重倍率）。
 	s.applyFishHotspot(ctx, statLoc, keys, wts, c)
 	applyFishSpotBias(keys, wts, c.runtime.spotPref, c.runtime.spotData)
 	s.applyGroundbaitWeight(ctx, &c, keys, wts)
@@ -280,20 +309,11 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 		applyFishDistribution(statLoc, keys, wts, c)
 	}
 	for i, key := range keys {
-		wts[i] *= s.fishBiteEnvironmentWeight(ctx, key, c)
+		wts[i] *= s.baitFirstDielWeight(ctx, c, key)
+		wts[i] *= s.fishBiteEnvironmentWeightEx(ctx, key, c, false)
 	}
 
-	// 概率分母 = 本点位所有会出现的鱼的权重和，必须在食性过滤之前累加：
-	// 鱼都在那里，不吃这款饵的鱼不进候选分子，但仍要撑大分母——吃饵的鱼
-	// 得从其它鱼的缝隙里挤过去。昼夜不在口的鱼也在场，同样计入。
-	presentSum := 0.0
-	for _, w := range wts {
-		if w > 0 && !math.IsNaN(w) && !math.IsInf(w, 0) {
-			presentSum += w
-		}
-	}
-
-	// 会吃这款饵的鱼才进候选分子；污染池已删除，不需要人为凑数。
+	// 会吃这款饵的鱼才进候选分子。
 	allowKeys, _ := s.filterFishBaitSet(statLoc, c.baits, keys, append([]float64(nil), wts...), c.now, c)
 	allowed := make(map[string]bool, len(allowKeys))
 	for _, key := range allowKeys {
@@ -314,19 +334,15 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 			continue
 		}
 		tier := s.baitFirstTierForBaits(key, c.baits, c)
-		// 昼夜门禁前置到抽表前：此刻不在口的鱼直接不进候选，动态分母让给
-		// 当前在口的鱼，避免夜行鱼白天被抽中后门禁否掉再抽的连续空轮。
-		if !s.baitFirstDielAllows(ctx, c, key) {
-			continue
-		}
-		chance := baitFirstChance(s.weatherFishActivity(key, c), c.happyBite)
+		// 开口率取鱼种基础活跃度与 Happy Hour；昼夜已随真实权重生效。
+		chance := baitFirstChance(s.baitFirstBaseActivity(ctx, c, key), c.happyBite)
 		cand := baitfirst.Candidate{FishKey: key, Weight: wts[i], Chance: chance, Tier: tier}
 		byKey[key] = cand
 		cands = append(cands, cand)
 	}
-	// 份额 = 真实点位权重 × 开口率（只作分子）；分母 = 上面算出的 presentSum。
+	// 份额只作分子，分母用 denomBase。
 	shares := baitfirst.NormalizeWeights(cands)
-	return cands, shares, byKey, presentSum, true
+	return cands, shares, byKey, denomBase, true
 }
 
 // baitFirstPickFromPick 把模块抽鱼结果转成服务端预抽记录。
@@ -346,22 +362,22 @@ func baitFirstPickFromPick(p baitfirst.Pick, byKey map[string]baitfirst.Candidat
 // selectBaitFirstFish 落饵时整表单轮抽鱼（好→中→差顺序），全轮空返回 Empty=true。
 // 多轮循环已删除，轮空交给服务端三档等待上限检查点重抽。
 func (s *Server) selectBaitFirstFish(ctx context.Context, c fishRollContext, statLoc string, bonus fishingSkillBonus) baitFirstPick {
-	cands, shares, byKey, presentSum, ok := s.baitFirstCandidateTable(ctx, c, statLoc, bonus)
+	cands, shares, byKey, denomBase, ok := s.baitFirstCandidateTable(ctx, c, statLoc, bonus)
 	if !ok {
 		return baitFirstPick{Factor: 1}
 	}
-	p := baitfirst.SequentialPick(cands, shares, presentSum, s.baitFirstDenomFloor(), rand.Float64)
+	p := baitfirst.SequentialPick(cands, shares, denomBase, s.baitFirstDenomFloor(), rand.Float64)
 	return baitFirstPickFromPick(p, byKey)
 }
 
 // selectBaitFirstTierFish 三档检查点：只抽指定饵档的鱼（分母仍是全表份额）。
 // tier 取 baitfirst.TierGood/Mid/Bad；轮空返回 Empty=true，调用方等下一个到期的档。
 func (s *Server) selectBaitFirstTierFish(ctx context.Context, c fishRollContext, statLoc string, bonus fishingSkillBonus, tier int) baitFirstPick {
-	cands, shares, byKey, presentSum, ok := s.baitFirstCandidateTable(ctx, c, statLoc, bonus)
+	cands, shares, byKey, denomBase, ok := s.baitFirstCandidateTable(ctx, c, statLoc, bonus)
 	if !ok {
 		return baitFirstPick{Factor: 1}
 	}
-	p := baitfirst.PickFromTier(cands, shares, presentSum, tier, s.baitFirstDenomFloor(), rand.Float64)
+	p := baitfirst.PickFromTier(cands, shares, denomBase, tier, s.baitFirstDenomFloor(), rand.Float64)
 	return baitFirstPickFromPick(p, byKey)
 }
 
@@ -374,7 +390,7 @@ func (s *Server) armBaitFirstLureRerollLocked(sess *Session, st *FishState, now 
 	st.BaitFirstLureReroll = true
 	st.BaitFirstRerollStage = 0
 	st.BaitFirstRerollBase = time.Time{}
-	st.BaitFirstRerollDone = 0
+	st.BaitFirstTierTries = [3]uint32{}
 	sec := s.baitFirstLureRerollSec()
 	due := now.Add(time.Duration(sec * float64(time.Second)))
 	s.armBiteTimerLocked(sess.Userid, st, due)
@@ -409,7 +425,7 @@ func (s *Server) rerollBaitFirstLureLocked(sess *Session, st *FishState, now tim
 	st.BaitFirstLureReroll = false
 	st.BaitFirstRerollStage = 0
 	st.BaitFirstRerollBase = time.Time{}
-	st.BaitFirstRerollDone = 0
+	st.BaitFirstTierTries = [3]uint32{}
 	s.applyFishPaceTier(st, pick.Tier)
 	if s.log != nil {
 		s.log.Info("饵优先路亚重排抽中，到点咬钩", "rod", shortGUID(st.GearGuid),
@@ -418,8 +434,8 @@ func (s *Server) rerollBaitFirstLureLocked(sess *Session, st *FishState, now tim
 	return true, false
 }
 
-// checkpointMaxSec 某档检查点的最大等待上限（秒）。三档定时器并行，各自截止
-// 时刻都从同一基准算起；路亚族已改走独立轮空重排，这里只服务底钓/浮钓等非路亚族。
+// checkpointMaxSec 某档检查点的独立重抽周期（秒）。三档从同一落饵基准起，
+// 各自每隔一个自身上限抽一次自己那档的鱼；路亚族走独立轮空重排，不进这里。
 func (s *Server) checkpointMaxSec(st *FishState, stage int) float64 {
 	var maxSec float64
 	switch stage {
@@ -445,16 +461,21 @@ func (s *Server) checkpointMaxSec(st *FishState, stage int) float64 {
 	return maxSec
 }
 
-// nextCheckpointStage 从本轮尚未抽过的档里，挑理论截止时刻（base+上限）最早的一档。
-// 正常配置下好档上限最小，顺序即好→中→差；用户配成倒序时也按"哪个定时器先结束
-// 就抽哪档"处理。全部抽过返回 0，表示本轮三档轮空、要重新起算。
+// checkpointDueForStage 该档下一次到期的理论时刻。三档共用落饵基准，
+// 第 n 次到期 = 基准 + n×本档上限，某档轮空只递增自己的 n。
+func (s *Server) checkpointDueForStage(st *FishState, stage int) time.Time {
+	if st == nil || stage < 1 || stage > 3 {
+		return time.Time{}
+	}
+	period := time.Duration(s.checkpointMaxSec(st, stage) * float64(time.Second))
+	return st.BaitFirstRerollBase.Add(time.Duration(uint64(st.BaitFirstTierTries[stage-1])+1) * period)
+}
+
+// nextCheckpointStage 挑下一次到期最早的档，三档每轮都参与竞争。
 func (s *Server) nextCheckpointStage(st *FishState) int {
 	best, bestDue := 0, time.Time{}
 	for stage := 1; stage <= 3; stage++ {
-		if st.BaitFirstRerollDone&(1<<uint(stage-1)) != 0 {
-			continue
-		}
-		due := st.BaitFirstRerollBase.Add(time.Duration(s.checkpointMaxSec(st, stage) * float64(time.Second)))
+		due := s.checkpointDueForStage(st, stage)
 		if best == 0 || due.Before(bestDue) {
 			best, bestDue = stage, due
 		}
@@ -462,18 +483,17 @@ func (s *Server) nextCheckpointStage(st *FishState) int {
 	return best
 }
 
-// armBaitFirstCheckpointLocked 把定时器 arm 到 stage 档的截止时刻。三档定时器从
-// resetBase 那一刻并行起算：截止 = BaitFirstRerollBase + 该档上限，单档轮空不改基准。
-// resetBase=true 表示开启新一轮（落饵轮空或三档全空）：重置基准与已抽掩码，并自动
-// 选截止最早的档。上限配成相同或倒序时多档会落在同一瞬间，相对当前定时器与 now
-// 顺延 500ms，保证每个检查点有独立窗口。调用方需持有 st.mu。
+// armBaitFirstCheckpointLocked 把定时器 arm 到下一档的到期时刻。三档从同一基准
+// 各自按自身周期独立到期。
+// resetBase=true 重置基准与三档计数并选最早到期的档；
+// 多档同一瞬间到期时相对当前定时器顺延 500ms，保证每档有独立窗口。调用方持 st.mu。
 func (s *Server) armBaitFirstCheckpointLocked(sess *Session, st *FishState, now time.Time, stage int, resetBase bool) {
 	if sess == nil || st == nil {
 		return
 	}
 	if resetBase || st.BaitFirstRerollBase.IsZero() {
 		st.BaitFirstRerollBase = now
-		st.BaitFirstRerollDone = 0
+		st.BaitFirstTierTries = [3]uint32{}
 		stage = s.nextCheckpointStage(st)
 	}
 	if stage < 1 || stage > 3 {
@@ -482,7 +502,7 @@ func (s *Server) armBaitFirstCheckpointLocked(sess *Session, st *FishState, now 
 	st.BaitFirstRerollStage = stage
 	maxSec := s.checkpointMaxSec(st, stage)
 	name := [...]string{"", "好", "中", "差"}[stage]
-	due := st.BaitFirstRerollBase.Add(time.Duration(maxSec * float64(time.Second)))
+	due := s.checkpointDueForStage(st, stage)
 	if !resetBase && !due.After(st.BiteAt.Add(500*time.Millisecond)) {
 		due = st.BiteAt.Add(500 * time.Millisecond)
 	}
@@ -492,40 +512,33 @@ func (s *Server) armBaitFirstCheckpointLocked(sess *Session, st *FishState, now 
 	s.armBiteTimerLocked(sess.Userid, st, due)
 	if s.log != nil {
 		s.log.Info("饵优先空轮检查点", "rod", shortGUID(st.GearGuid), "档", name,
-			"上限秒", roundTo(maxSec, 2), "抽档", due.Format(time.RFC3339),
-			"基准", st.BaitFirstRerollBase.Format(time.RFC3339), "已抽掩码", st.BaitFirstRerollDone)
+			"周期秒", roundTo(maxSec, 2), "第几次", st.BaitFirstTierTries[stage-1]+1,
+			"抽档", due.Format(time.RFC3339),
+			"基准", st.BaitFirstRerollBase.Format(time.RFC3339))
 	}
 }
 
-// advanceBaitFirstCheckpointLocked 本档到点抽空：只标记本档已抽过，基准不变，
-// 等下一个到期的档；三档全空才以 now 为新基准重新并行起算。调用方需持有 st.mu。
+// advanceBaitFirstCheckpointLocked 本档到期轮空：只把本档计数 +1，基准与其它档不动，
+// 再 arm 到下一次到期最早的档。任一档抽中不走这里，由调用方结束等待。调用方持 st.mu。
 func (s *Server) advanceBaitFirstCheckpointLocked(sess *Session, st *FishState, now time.Time) {
-	if st.BaitFirstRerollStage >= 1 && st.BaitFirstRerollStage <= 3 {
-		st.BaitFirstRerollDone |= 1 << uint(st.BaitFirstRerollStage-1)
+	stage := st.BaitFirstRerollStage
+	if stage >= 1 && stage <= 3 {
+		st.BaitFirstTierTries[stage-1]++
 	}
-	next := s.nextCheckpointStage(st)
-	if next == 0 {
-		s.armBaitFirstCheckpointLocked(sess, st, now, 0, true)
-		return
-	}
-	s.armBaitFirstCheckpointLocked(sess, st, now, next, false)
+	s.armBaitFirstCheckpointLocked(sess, st, now, s.nextCheckpointStage(st), false)
 }
 
-// baitFirstDielAllows 让昼夜曲线同时决定「这条鱼此刻在不在口」。
-// 只把它当相对权重时，动态分母会把夜行鱼白天掉下来的权重重新归一化掉，
-// 结果白天照样一堆欧鳊；低活跃段（<0.35）按曲线概率直接决定本轮是否入表。
-// 常见白天鱼（鲤/鲫/拟鲤等 diel 0.4~1）已经由生态权重压过，不再二次掷骰，
-// 否则白天鲤鲫会被无端砍掉将近一半开口机会。
-func (s *Server) baitFirstDielAllows(ctx context.Context, c fishRollContext, fishKey string) bool {
-	if s.tunableF("fish_ecology_enabled", 0) != 1 {
-		return true
+// baitFirstBaseActivity 返回鱼种自身的基础活跃度，供开口率使用。
+func (s *Server) baitFirstBaseActivity(ctx context.Context, c fishRollContext, fishKey string) float64 {
+	if s.tunableF("fish_ecology_enabled", 0) == 1 {
+		p := s.cachedFishEcology(ctx, c, fishKey)
+		return clampFloat(p.Activity, 0, 1)
 	}
-	_, hour := worldDayAndHour(c.now.Unix())
-	w := fishDielWeight(s.cachedFishEcology(ctx, c, fishKey), hour)
-	if w >= baitFirstDielGateFloor {
-		return true
+	// 生态关闭时仍要保留独立的天气与温度鱼口开关。
+	if s.tunableF("fish_weather_enabled", 0) == 1 {
+		return s.weatherFishActivity(fishKey, c)
 	}
-	return rand.Float64() < w
+	return 1
 }
 
 func primaryBaitID(baits []string) string {

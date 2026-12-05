@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 )
@@ -53,51 +52,51 @@ type FishZoneFish struct {
 
 func (z FishZone) Validate() error {
 	if strings.TrimSpace(z.Loc) == "" {
-		return fmt.Errorf("水域不能为空")
+		return validationError("zone_loc", "水域不能为空")
 	}
 	switch z.Kind {
 	case "sea_zone":
 		if len(z.SeaZones) > 0 {
 			if len(z.SeaZones) > 300 {
-				return fmt.Errorf("海图区号最多 300 个")
+				return validationError("zone_sea_limit", "海图区号最多 300 个")
 			}
 			for _, n := range z.SeaZones {
 				if n <= 0 {
-					return fmt.Errorf("海图区号必须是正整数")
+					return validationError("zone_sea_positive", "海图区号必须是正整数")
 				}
 			}
 		} else if z.SeaZone <= 0 {
-			return fmt.Errorf("海图区号必须是正整数")
+			return validationError("zone_sea_positive", "海图区号必须是正整数")
 		}
 	case "grid_rect":
 		if z.GX0 > z.GX1 || z.GZ0 > z.GZ1 {
-			return fmt.Errorf("网格矩形坐标颠倒：需要 gx0<=gx1、gz0<=gz1")
+			return validationError("zone_rectangle_order", "网格矩形坐标颠倒：需要 gx0<=gx1、gz0<=gz1")
 		}
 	case "grid_cells":
 		if len(z.Cells) == 0 {
-			return fmt.Errorf("格子区域至少要涂一个 40m 格子")
+			return validationError("zone_cells_empty", "格子区域至少要涂一个 40m 格子")
 		}
 		if len(z.Cells) > 2048 {
-			return fmt.Errorf("格子区域最多 2048 格")
+			return validationError("zone_cells_limit", "格子区域最多 2048 格")
 		}
 	case "circle":
 		if z.Radius < 2 || z.Radius > 500 {
-			return fmt.Errorf("圆形区域半径需在 2~500 米")
+			return validationError("zone_radius", "圆形区域半径需在 2~500 米")
 		}
 	default:
-		return fmt.Errorf("区域类型只能是 grid_rect、grid_cells、circle 或 sea_zone")
+		return validationError("zone_kind", "区域类型只能是 grid_rect、grid_cells、circle 或 sea_zone")
 	}
 	switch z.Mode {
 	case "exclusive", "boost":
 	default:
-		return fmt.Errorf("模式只能是 exclusive 或 boost")
+		return validationError("zone_mode", "模式只能是 exclusive 或 boost")
 	}
 	// 乘数离谱的增益区等于变相关区/爆权重：与 UI 输入约束同口径。
 	if z.Boost < 0.1 || z.Boost > 100 {
-		return fmt.Errorf("名单内乘数需在 0.1~100")
+		return validationError("zone_boost", "名单内乘数需在 0.1~100")
 	}
 	if z.KeepOthers < 0 || z.KeepOthers > 1 {
-		return fmt.Errorf("名单外保留系数需在 0~1")
+		return validationError("zone_keep", "名单外保留系数需在 0~1")
 	}
 	return nil
 }
@@ -287,7 +286,7 @@ func nullableCircle(z FishZone, col string) any {
 
 func (d *DB) DeleteFishZone(ctx context.Context, id int64) error {
 	if id <= 0 {
-		return fmt.Errorf("区域 ID 无效")
+		return validationError("zone_id", "区域 ID 无效")
 	}
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {

@@ -16,7 +16,7 @@ ifeq ($(OFFLINE_TOOLS),1)
 CMDS += import-character local-membership
 endif
 
-.PHONY: build test vet corpus clean doccheck hooks
+.PHONY: build test ui-test vet corpus clean doccheck hooks
 
 build:
 	@mkdir -p $(BIN)
@@ -33,10 +33,10 @@ endif
 test: vet doccheck
 	$(GO) test ./...
 
-# Requires playwright plus RF4_TEST_BROWSER pointing at an installed Chromium/Edge binary.
+# Panel JS/browser tests require Node 24, playwright and RF4_TEST_BROWSER pointing at Chromium/Edge.
 # 串行执行：多文件并行时浏览器实例与 CPU 抖动会让 2–3 秒级等待偶发超时。
 ui-test:
-	node --test --test-concurrency=1 internal/admin/*_ui_test.cjs
+	node --test --test-concurrency=1 internal/admin/*_test.cjs
 
 vet:
 	$(GO) vet ./...

@@ -44,7 +44,7 @@ async function openPlayers(browser, { deleteStatus = 200, deleteDelay = 0 } = {}
     return route.fulfill({ json });
   });
   await page.goto('http://player-delete.test/#players/42/profile');
-  await page.getByRole('heading', { name: /夹具角色（UID 42）/ }).waitFor();
+  await page.getByRole('heading', { name: `${PLAYER.name}（UID ${PLAYER.uid}）`, exact: true }).waitFor();
   return { page, writes };
 }
 

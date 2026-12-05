@@ -191,7 +191,7 @@ func (d *DB) SetMembership(ctx context.Context, uid, kind, expiresAt int64, admi
 		return err
 	}
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
-		return fmt.Errorf("本地角色不存在")
+		return validationError("membership_profile_missing", "本地角色不存在")
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO admin_queue(payload,created_ts) VALUES(?,?)", fmt.Sprintf(`{"op":"refresh_player","uid":%d}`, uid), now); err != nil {
 		return err

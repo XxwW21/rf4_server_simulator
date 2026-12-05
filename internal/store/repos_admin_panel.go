@@ -34,7 +34,7 @@ type AdminItemView struct {
 // 不是可分配技能点；节点等级单独存 skill_node。
 type AdminSkillView struct {
 	SkillID      int64   `json:"skill_id"`
-	Name         string  `json:"name"`
+	NameKey      string  `json:"name_key"`
 	CategoryKind int64   `json:"category_kind"`
 	Points       float64 `json:"points"`
 	NodeCount    int64   `json:"node_count"`
@@ -159,7 +159,7 @@ func (d *DB) ListPlayerItemsAdmin(ctx context.Context, uid int64) ([]*AdminItemV
 
 func (d *DB) ListPlayerSkillsAdmin(ctx context.Context, uid int64) ([]*AdminSkillView, error) {
 	rows, err := d.SQL.QueryContext(ctx, `
-		SELECT c.cat_id, COALESCE(c.title_key,''), COALESCE(c.category_kind,0),
+		SELECT c.cat_id, COALESCE(c.category_kind,0),
 		       COALESCE(s.points,0),
 		       (SELECT COUNT(*) FROM skill_def d WHERE d.cat_id=c.cat_id)
 		FROM skill_cat_def c
@@ -169,29 +169,35 @@ func (d *DB) ListPlayerSkillsAdmin(ctx context.Context, uid int64) ([]*AdminSkil
 		return nil, err
 	}
 	defer rows.Close()
-	names := adminSkillCategoryNames()
+	names := adminSkillCategoryNameKeys()
 	out := make([]*AdminSkillView, 0)
 	for rows.Next() {
 		v := &AdminSkillView{}
-		if err := rows.Scan(&v.SkillID, &v.Name, &v.CategoryKind, &v.Points, &v.NodeCount); err != nil {
+		if err := rows.Scan(&v.SkillID, &v.CategoryKind, &v.Points, &v.NodeCount); err != nil {
 			return nil, err
 		}
-		if zh := names[v.SkillID]; zh != "" {
-			v.Name = zh
-		}
-		if v.Name == "" {
-			v.Name = fmt.Sprintf("技能 %d", v.SkillID)
+		v.NameKey = names[v.SkillID]
+		if v.NameKey == "" {
+			v.NameKey = "admin.skills.unknown"
 		}
 		out = append(out, v)
 	}
 	return out, rows.Err()
 }
 
-func adminSkillCategoryNames() map[int64]string {
+func adminSkillCategoryNameKeys() map[int64]string {
 	return map[int64]string{
-		1: "浮子钓鱼", 2: "纺车钓鱼", 3: "底钓", 4: "饵料制作",
-		5: "技能 801-815", 6: "烹饪", 7: "混合诱饵", 8: "路亚手工",
-		9: "技能 1-18", 10: "技能 901-904", 11: "海钓",
+		1:  "admin.skills.float_fishing",
+		2:  "admin.skills.spin_fishing",
+		3:  "admin.skills.bottom_fishing",
+		4:  "admin.skills.bait_harvesting",
+		5:  "admin.skills.nodes_801_815",
+		6:  "admin.skills.cooking",
+		7:  "admin.skills.groundbait_mixing",
+		8:  "admin.skills.lure_crafting",
+		9:  "admin.skills.nodes_1_18",
+		10: "admin.skills.nodes_901_904",
+		11: "admin.skills.sea_fishing",
 	}
 }
 
@@ -429,7 +435,7 @@ func (d *DB) ListAdminStoreItems(ctx context.Context, storeID, query string, lim
 func (d *DB) ListAdminStoreItemsFiltered(ctx context.Context, storeID, query string, limit int, overridesOnly bool) ([]*AdminStoreItemView, error) {
 	storeID = strings.TrimSpace(storeID)
 	if storeID == "" {
-		return nil, fmt.Errorf("store_id 不能为空")
+		return nil, validationError("shop_store_required", "store_id 不能为空")
 	}
 	if limit <= 0 || limit > 2000 {
 		limit = 500
@@ -492,14 +498,14 @@ func (d *DB) SetAdminShopOverride(ctx context.Context, storeID, itemID string, s
 	storeID = strings.TrimSpace(storeID)
 	itemID = strings.TrimSpace(itemID)
 	if storeID == "" || itemID == "" {
-		return fmt.Errorf("store_id 和 item_id 不能为空")
+		return validationError("shop_ids_required", "store_id 和 item_id 不能为空")
 	}
 	if silver < 0 || gold < 0 || stock < 0 {
-		return fmt.Errorf("价格和库存不能为负数")
+		return validationError("shop_nonnegative", "价格和库存不能为负数")
 	}
 	if _, err := d.ShopItemGet(ctx, storeID, itemID); err != nil {
 		if err == sql.ErrNoRows {
-			return fmt.Errorf("商品不在该店生效货架: %s/%s", storeID, itemID)
+			return validationError("shop_item_missing", "商品不在该店生效货架: %s/%s", storeID, itemID)
 		}
 		return err
 	}
@@ -684,7 +690,7 @@ func applyBaitRotation(row *FishConfigRow, o FishBaitOverride) {
 
 func (d *DB) SaveAdminFishConfig(ctx context.Context, in FishConfigSave, updatedBy string) error {
 	if strings.TrimSpace(in.Area) == "" {
-		return fmt.Errorf("水域不能为空")
+		return validationError("zone_loc", "水域不能为空")
 	}
 	now := float64(time.Now().UnixNano()) / 1e9
 	tx, err := d.SQL.BeginTx(ctx, nil)
@@ -750,7 +756,7 @@ func (d *DB) SaveAdminFishConfig(ctx context.Context, in FishConfigSave, updated
 
 func (d *DB) ResetAdminFishConfig(ctx context.Context, loc string) error {
 	if strings.TrimSpace(loc) == "" {
-		return fmt.Errorf("水域不能为空")
+		return validationError("zone_loc", "水域不能为空")
 	}
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {

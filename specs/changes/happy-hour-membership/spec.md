@@ -1,5 +1,7 @@
 # 欢乐时光跟随会员：307.f24 状态映射
 
+> 后续变更：`specs/changes/happy-hour-daily-cap/spec.md` 恢复了每日 1 小时额度；本文中“永久会员不限时长 / 永久会员下发状态 1”的口径已被取代，其余资格判定仍有效。
+
 Status: done
 
 ## Problem Statement

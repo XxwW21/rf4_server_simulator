@@ -65,3 +65,27 @@ test('tuning shows pace rows when enabled and saves through tunables API',async(
   await context.close();
  }finally{await browser.close()}
 });
+
+test('tuning exposes configurable happy hour daily minutes',async()=>{
+ const browser=await chromium.launch({headless:true,executablePath:process.env.RF4_TEST_BROWSER});
+ try{
+  const context=await browser.newContext({viewport:{width:1280,height:900}});
+  await context.addInitScript(()=>localStorage.setItem('rf4_admin_token','fixture'));
+  const page=await context.newPage(),errors=[],posts=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  mockRoute(page,{},posts);
+  await page.goto('http://127.0.0.1:19216/#tuning/gameplay');
+  await page.getByRole('heading',{name:'游戏参数',exact:true}).waitFor();
+  const input=page.locator('[id^=f_happy_hour_daily_minutes_]');
+  await input.waitFor();
+  assert.equal(await input.inputValue(),'60','未配置时应显示默认 60 分钟');
+  await input.fill('120');
+  await page.getByRole('button',{name:'保存修改',exact:true}).click();
+  await page.getByText('已保存。服务端最多 30 秒生效。',{exact:true}).waitFor({timeout:5000});
+  const hit=posts.find(p=>p&&p.key==='happy_hour_daily_minutes');
+  assert.ok(hit,'应 POST happy_hour_daily_minutes');
+  assert.equal(String(hit.value),'120');
+  assert.deepEqual(errors,[]);
+  await context.close();
+ }finally{await browser.close()}
+});

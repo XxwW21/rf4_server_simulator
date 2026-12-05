@@ -3,7 +3,6 @@ package admin
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"math"
 	"net/http"
 	"sort"
@@ -32,10 +31,12 @@ type baitPrefRow struct {
 	Locs     []string           `json:"locs"`      // 出现水域（截断）
 	InStrict bool               `json:"in_strict"` // 严格模式下是否还能咬（规则命中或 tier>0）
 	// 这鱼吃不吃：把候选饵逐条过一遍运行时判定，给玩家一句人话结论。
-	BiteReady    int    `json:"bite_ready"`    // 会咬的饵数
-	BiteFallback int    `json:"bite_fallback"` // 只保底的饵数
-	BiteBlocked  int    `json:"bite_blocked"`  // 被规则挡掉的饵数
-	BiteVerdict  string `json:"bite_verdict"`  // 一句话结论
+	BiteReady       int            `json:"bite_ready"`    // 会咬的饵数
+	BiteFallback    int            `json:"bite_fallback"` // 只保底的饵数
+	BiteBlocked     int            `json:"bite_blocked"`  // 被规则挡掉的饵数
+	BiteVerdictKey  string         `json:"bite_verdict_key"`
+	BiteVerdictVars map[string]any `json:"bite_verdict_vars"`
+	BiteVerdict     string         `json:"bite_verdict"` // 一句话结论
 
 	// 鱼口画像（fish_ecology，与判鱼 G 层同表同源）：按类食性权重 + 水层 + 档位体重线。
 	Diet   map[string]float64 `json:"diet,omitempty"` // worm/fish/boilie/plant/crustacean/lure
@@ -130,7 +131,7 @@ func applyBiteVerdict(row *baitPrefRow, meta map[string]baitMeta) {
 		cands = append(cands, cand{b.BaitID, m.NameZh, m.Category, m.LureType, m.BaitType, 0, b.Tier})
 	}
 	if len(cands) == 0 {
-		row.BiteVerdict = "无可用饵"
+		row.setBiteVerdict("admin.bait_verdict.none")
 		return
 	}
 	for _, c := range cands {
@@ -146,13 +147,13 @@ func applyBiteVerdict(row *baitPrefRow, meta map[string]baitMeta) {
 	}
 	switch {
 	case row.BiteReady > 0 && row.BiteFallback > 0:
-		row.BiteVerdict = fmt.Sprintf("会咬 %d 种，另有 %d 种只能保底", row.BiteReady, row.BiteFallback)
+		row.setBiteVerdict("admin.bait_verdict.ready_fallback")
 	case row.BiteReady > 0:
-		row.BiteVerdict = fmt.Sprintf("会咬 %d 种", row.BiteReady)
+		row.setBiteVerdict("admin.bait_verdict.ready")
 	case row.BiteFallback > 0:
-		row.BiteVerdict = fmt.Sprintf("只能保底，%d 种都吃得很勉强", row.BiteFallback)
+		row.setBiteVerdict("admin.bait_verdict.fallback")
 	default:
-		row.BiteVerdict = "热门饵全被规则挡掉"
+		row.setBiteVerdict("admin.bait_verdict.blocked")
 	}
 }
 
@@ -387,4 +388,10 @@ func (s *Server) handleBaitPrefs(w http.ResponseWriter, r *http.Request) {
 		"rules_enabled": s.baitRulesEnabled(r.Context()),
 		"now":           now.Unix(),
 	})
+}
+
+func (row *baitPrefRow) setBiteVerdict(key string) {
+	row.BiteVerdictKey = key
+	row.BiteVerdictVars = map[string]any{"ready": row.BiteReady, "fallback": row.BiteFallback}
+	row.BiteVerdict = adminText(defaultLang, key, row.BiteVerdictVars)
 }

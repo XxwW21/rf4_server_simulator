@@ -87,6 +87,8 @@
   "chat.error.gear_break_canceled": "[Защита снастей] Поломка снаряжения отменена",
   "chat.error.gear_break": "Не удалось обработать поломку. Возьмите удилище заново и повторите попытку",
   "chat.error.public_profile_read": "Не удалось загрузить профиль игрока",
+  "chat.error.card_album_read": "Не удалось прочитать запись в альбоме карточек",
+  "chat.happy_hour.started": "«Счастливые часы» активированы.",
   "chat.fish.escape.super_trophy": "супертрофейная ",
   "chat.fish.escape.trophy": "трофейная "
 }

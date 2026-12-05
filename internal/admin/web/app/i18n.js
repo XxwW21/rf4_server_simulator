@@ -61,6 +61,9 @@ export function t(key, vars) {
   if (v === undefined || v === null) return key;
   return vars ? fill(v, vars) : v;
 }
+
+// Canonical rule terms are stored in the base language, independently of display language.
+export function sourceText(key) { return ZH[key] ?? key; }
 function fill(s, vars) {
   return String(s).replace(/\{(\w+)\}/g, (m, n) => (vars[n] === undefined ? m : String(vars[n])));
 }
@@ -149,49 +152,26 @@ export function tr(text) {
   return s;
 }
 
-const ATTRS = ['title', 'placeholder', 'aria-label', 'alt'];
-const SKIP = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'CODE', 'PRE']);
-
-// translateDom：把一棵子树上「用户看得见的字」换成当前语言。
-// 只对整段文本做字典命中，幂等（第二次跑已译文本不再命中中文）。
-export function translateDom(root) {
-  if (!NEEDS_TR || !root) return;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode(node) {
-      if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
-      const p = node.parentElement;
-      if (!p || SKIP.has(p.tagName)) return NodeFilter.FILTER_REJECT;
-      return NodeFilter.FILTER_ACCEPT;
-    },
-  });
-  const nodes = [];
-  while (walker.nextNode()) nodes.push(walker.currentNode);
-  for (const n of nodes) {
-    const next = tr(n.nodeValue);
-    if (next !== n.nodeValue) n.nodeValue = next;
+// Legacy validation comes from the shared game validators. Translate
+// its known sentences only at the API boundary, never by walking rendered data.
+const VALIDATION_ERROR_RULES = Object.entries(ZH).filter(([key]) => key.startsWith('admin.mail_validation.') || key.startsWith('admin.record_validation.')).sort(([, a], [, b]) => b.length - a.length).map(([key, source]) => {
+  const pattern = source.split(/(\{\w+\})/).map(part => /^\{\w+\}$/.test(part)
+    ? `(?<${part.slice(1, -1)}>[\\s\\S]*?)` : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('');
+  return [new RegExp('^' + pattern + '$'), key];
+});
+function validationError(text) {
+  for (const [pattern, key] of VALIDATION_ERROR_RULES) {
+    const match = pattern.exec(text);
+    if (!match) continue;
+    const vars = { ...match.groups };
+    // IDs and quantities are raw data; only a nested diagnostic is translated.
+    if (vars.detail !== undefined) vars.detail = validationError(vars.detail);
+    return t(key, vars);
   }
-  for (const el of root.querySelectorAll ? root.querySelectorAll('*') : []) {
-    for (const a of ATTRS) {
-      if (el.hasAttribute(a)) {
-        const v = el.getAttribute(a);
-        const next = tr(v);
-        if (next !== v) el.setAttribute(a, next);
-      }
-    }
-  }
+  return text;
 }
-
-// 动态内容（日志行、提示、弹窗）插入后也要翻；用一个节流的 observer 兜住。
-let started = false;
-export function startLangObserver() {
-  if (started || !NEEDS_TR || typeof MutationObserver !== 'function') return;
-  started = true;
-  let queued = false;
-  const obs = new MutationObserver(() => {
-    if (queued) return;
-    queued = true;
-    requestAnimationFrame(() => { queued = false; translateDom(document.body); });
-  });
-  obs.observe(document.body, { childList: true, subtree: true, characterData: true });
-  window.__rf4LangObserver = obs;
+export function trError(text) {
+  const source = String(text);
+  const translated = validationError(source);
+  return translated !== source ? translated : tr(source);
 }

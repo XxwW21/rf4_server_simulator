@@ -231,3 +231,29 @@ func TestBusinessWriteFailureResponseExplainsAppliedState(t *testing.T) {
 		t.Fatalf("审计失败后 admin_queue 不应留下 reload_tunables，实得 %d 条", n)
 	}
 }
+
+// TestHappyHourResetQueuesAndAudits 覆盖重置欢乐时光：接口投递 reset_happy_hour
+// 指令并写审计；玩家不存在时返回 404 且不投递。
+func TestHappyHourResetQueuesAndAudits(t *testing.T) {
+	db := testDB(t)
+	seedAdmin(t, db)
+	base, token := startQueueTestServer(t, db)
+
+	code, body := adminPost(t, base, token, "/api/players/happy-hour/reset", `{"uid":1000001}`)
+	if code != 200 || !strings.Contains(body, `"ok":true`) {
+		t.Fatalf("重置欢乐时光应 200 且返回 {ok:true}，实得状态 %d，响应 %s", code, body)
+	}
+	if n := countQueue(t, db, "reset_happy_hour", `"uid":1000001`); n != 1 {
+		t.Fatalf("admin_queue 应有 1 条 reset_happy_hour 指令，实得 %d 条", n)
+	}
+	if n := countAudit(t, db, "happy_hour_reset"); n != 1 {
+		t.Fatalf("audit_log 应有 1 条 happy_hour_reset 审计，实得 %d 条", n)
+	}
+
+	if code, _ := adminPost(t, base, token, "/api/players/happy-hour/reset", `{"uid":999999}`); code != 404 {
+		t.Fatalf("不存在的玩家应 404，实得 %d", code)
+	}
+	if n := countQueue(t, db, "reset_happy_hour", `"uid":999999`); n != 0 {
+		t.Fatalf("不存在的玩家不应投递指令，实得 %d 条", n)
+	}
+}

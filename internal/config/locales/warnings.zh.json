@@ -1,0 +1,6 @@
+{
+  "admin.password_empty": "管理后台密码为空：请设置 config.yaml 的 admin.password 或环境变量 RF4_ADMIN_PASSWORD",
+  "admin.credentials_fallback": "管理后台用户名 %s 来自缺省回退，实际使用默认密码 %s：请设置 config.yaml 的 admin.username 和 admin.password，开放到局域网前必须替换",
+  "admin.password_default": "管理后台仍使用默认密码 %s：请修改 config.yaml 的 admin.password 或环境变量 RF4_ADMIN_PASSWORD，开放到局域网前必须替换",
+  "admin.jwt_default": "管理后台 JWT 签名密钥仍为默认值：请修改 config.yaml 的 admin.jwt_secret 或环境变量 RF4_ADMIN_JWT_SECRET，否则知道默认值的人可以自行签发管理令牌"
+}

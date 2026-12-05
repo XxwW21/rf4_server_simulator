@@ -101,7 +101,7 @@ func (s *Server) emptyWeatherBiteLocked(sess *Session, st *FishState, now time.T
 		return
 	}
 	st.Resolved = false
-	// 生态发鱼空轮：路亚走独立重排间隔；其它钓法由三档检查点分别重抽。
+	// 生态发鱼空轮：路亚走独立重排间隔；其它钓法三档各自按周期重抽自己那档。
 	if s.baitFirstEnabled() && st.BaitFirstGeneration == st.castGeneration && st.BaitFirstEmpty {
 		if rigTypeLureFamily[st.RigType] {
 			s.armBaitFirstLureRerollLocked(sess, st, now)

@@ -64,6 +64,8 @@
 - [搏鱼物理 2/4：动作拉力与线物理](analysis-fish-fight-physics-pull-line-2026-11-07.md)。
 - [搏鱼物理 3/4：鱼的耐力（stamina）机制](analysis-fish-fight-physics-fish-stamina-2026-11-07.md)。
 - [搏鱼物理 4/4：玩家耐力/体力条（308.f0）](analysis-fish-fight-physics-player-energy-2026-11-07.md)。
+- [客户端搏鱼与装备计算证据（2026-12-05）](analysis-client-fight-equipment-evidence-2026-12-05.md)：
+  客户端 4.0.25034 的泄力曲线、装备版本刷新与断件选择证据补充，关联 #402。
 - [PR#285 合并后发鱼分布分析（2026-11-08）](analysis-pr285-fish-hunt-distribution-2026-11-08.md)：
   钩型嘬饵/四阶段大鱼狩猎/蓝冠天命。
 - [PR#304/#305 合并后发鱼逻辑分析（2026-11-09）](analysis-pr304-pr305-fish-hunt-spawn-2026-11-09.md)：

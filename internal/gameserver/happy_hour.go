@@ -13,43 +13,80 @@ func (sess *Session) updateHappyHour(now time.Time, closing bool) store.HappyHou
 	if sess == nil || sess.Srv == nil || sess.Srv.DB == nil {
 		return store.HappyHourStatus{}
 	}
+	closing = closing || sess.Closed()
+	status, _ := sess.advanceHappyHour(now, false, !closing)
+	return status
+}
+
+// startHappyHour 由当天首次抛竿/挖饵/制作触发；已激活时等价于一次普通推进。
+func (sess *Session) startHappyHour(now time.Time) store.HappyHourStatus {
+	if sess == nil || sess.Srv == nil || sess.Srv.DB == nil || sess.Closed() {
+		return store.HappyHourStatus{}
+	}
+	status, _ := sess.advanceHappyHour(now, true, true)
+	return status
+}
+
+// startHappyHourForAction 在当天首次抛竿/挖饵/制作时激活欢乐时光；
+// 返回 true 表示本次调用真正把状态从“就绪”翻到“进行中”，调用方应在应答后
+// 补推 307 并提示。该判定由存储层在同一事务里完成，避免多会话重复播报。
+func (sess *Session) startHappyHourForAction() bool {
+	if sess == nil {
+		return false
+	}
+	_, activated := sess.advanceHappyHour(time.Now(), true, true)
+	return activated
+}
+
+// announceHappyHour 在聊天框提示玩家欢乐时光已激活，避免无感知消耗。
+func (sess *Session) announceHappyHour() {
+	if sess == nil || sess.Srv == nil {
+		return
+	}
+	sess.pushSystemChat(sess.Srv.chatText(msgHappyHourStarted))
+}
+
+// resetHappyHour 把玩家恢复到当天首次登录、尚未激活的状态，并补推 307。
+func (sess *Session) resetHappyHour() {
+	if sess == nil || sess.Srv == nil || sess.Srv.DB == nil {
+		return
+	}
+	s := sess.Srv
+	sess.happyOpMu.Lock()
+	if err := s.DB.ResetHappyHour(s.dbCtx(), sess.Userid); err != nil {
+		sess.happyOpMu.Unlock()
+		s.log.Warn("欢乐时光重置失败", "err", err)
+		return
+	}
+	status, err := s.DB.GetHappyHourStatus(s.dbCtx(), sess.Userid, time.Now())
+	if err == nil {
+		sess.happyMu.Lock()
+		sess.happyStatus = status
+		sess.happyMu.Unlock()
+	}
+	sess.happyOpMu.Unlock()
+	if err != nil {
+		s.log.Warn("欢乐时光重置后状态读取失败", "err", err)
+		return
+	}
+	sess.Push2_1()
+}
+
+func (sess *Session) advanceHappyHour(now time.Time, start, online bool) (store.HappyHourStatus, bool) {
 	s := sess.Srv
 	sess.happyOpMu.Lock()
 	defer sess.happyOpMu.Unlock()
-	closing = closing || sess.Closed()
-	fishing := false
-	if !closing {
-		for _, st := range s.fishingStatesFor(sess.Userid) {
-			st.mu.Lock()
-			active := st.CastActive && st.InWater && !st.Resolved
-			gear, pending := st.GearGuid, st.Pending != nil
-			st.mu.Unlock()
-			if !active || gear == "" {
-				continue
-			}
-			rod, err := s.DB.GetItemByGUID(sess.pushCtx(), gear)
-			if err != nil || rod == nil || rod.UID != sess.Userid || rod.Durability <= 0 {
-				continue
-			}
-			def, err := s.itemDefForRow(sess.pushCtx(), rod)
-			if err == nil && def != nil && def.Category == gearCatRod && (pending || s.canFishWithBait(sess.pushCtx(), sess.Userid, gear)) {
-				fishing = true
-				break
-			}
-		}
-	}
-
 	owner := fmt.Sprintf("%d:%d", sess.ID, sess.startedAt.UnixNano())
-	status, err := s.DB.AdvanceHappyHour(s.dbCtx(), sess.Userid, owner, now, fishing, !closing,
+	status, activated, err := s.DB.AdvanceHappyHour(s.dbCtx(), sess.Userid, owner, now, start, online, online,
 		max(30*time.Second, 3*s.cfg.KeepaliveInterval()))
 	if err != nil {
 		s.log.Warn("欢乐时光状态未保存", "err", err)
-		return store.HappyHourStatus{}
+		return store.HappyHourStatus{}, false
 	}
 	sess.happyMu.Lock()
 	sess.happyStatus = status
 	sess.happyMu.Unlock()
-	return status
+	return status, activated
 }
 
 func (sess *Session) currentHappyHour() store.HappyHourStatus {

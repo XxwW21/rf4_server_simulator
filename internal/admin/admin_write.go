@@ -78,10 +78,10 @@ func (s *Server) commitAdmin(ctx context.Context, w http.ResponseWriter, aw admi
 		}
 		if aw.businessApplied {
 			s.log.l.Error("业务写入已生效，审计或指令写入失败", attrs...)
-			httpError(w, 500, "业务已生效，但审计或指令写入失败；请勿重复提交，先核对结果")
+			httpError(w, 500, apiMessage("admin.api.business_applied"))
 		} else {
 			s.log.l.Error("管理操作未生效：审计或指令写入失败", attrs...)
-			httpError(w, 500, "操作未生效：审计或指令写入失败，可重试")
+			httpError(w, 500, apiMessage("admin.api.business_not_applied"))
 		}
 		return false
 	}

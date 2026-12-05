@@ -1,3 +1,4 @@
+import { t, tr } from '../app/i18n.js';
 // 鱼群画笔编辑器：以鱼为中心，在纸地图上涂 8m 细格设置出鱼分布。
 // 每条鱼三种模式：global 全域 / deep 深水 / area 区域涂色。
 // 只有基础权重/格权重固定上限 199（2026-12-02 拍板），输入框直接填数、不再用滑条。
@@ -36,15 +37,15 @@ const CELL = 8;             // 8 米细格
 const CELL_ABS_MAX = 8192;
 const SIZE = 2048;
 const PALETTE = ['#ff6b6b', '#ff9f43', '#ffd93d', '#6bcB77', '#4d96ff', '#9b59b6', '#00d2d3', '#f368e0', '#a3e635', '#fd7e14', '#20c997', '#e83e8c'];
-const PALETTE_LABEL = ['红', '橙', '黄', '绿', '蓝', '紫', '青', '粉', '青柠', '橘', '薄荷', '玫红'];
-const MODE_NAME = { global: '全域', deep: '深水', area: '区域' };
+const PALETTE_LABEL = [t('admin.ecology.text_000'), t('admin.ecology.text_001'), t('admin.ecology.text_002'), t('admin.ecology.text_003'), t('admin.ecology.text_004'), t('admin.ecology.text_005'), t('admin.ecology.text_006'), t('admin.ecology.text_007'), t('admin.ecology.text_008'), t('admin.ecology.text_009'), t('admin.ecology.text_010'), t('admin.ecology.text_011')];
+const MODE_NAME = { global: t('admin.ecology.text_012'), deep: t('admin.ecology.text_013'), area: t('admin.ecology.text_014') };
 // 水域标记：固定四种颜色；alpha 通道 = 水深（0~255，1 单位 = 1 米）。
 const WATER = [
-  { key: 'river', label: '流动河水', color: '#34c759' },
-  { key: 'sea', label: '海水', color: '#3f7bff' },
-  { key: 'pond', label: '单独池塘', color: '#9b6b3f' },
-  { key: 'dead', label: '断头河', color: '#e3c53f' },
-  { key: 'erase', label: '擦除水域', color: '#888888' },
+  { key: 'river', label: t('admin.ecology.text_015'), color: '#34c759' },
+  { key: 'sea', label: t('admin.ecology.text_016'), color: '#3f7bff' },
+  { key: 'pond', label: t('admin.ecology.text_017'), color: '#9b6b3f' },
+  { key: 'dead', label: t('admin.ecology.text_018'), color: '#e3c53f' },
+  { key: 'erase', label: t('admin.ecology.text_019'), color: '#888888' },
 ];
 const WATER_COLOR = Object.fromEntries(WATER.map((w) => [w.key, w.color]));
 // 鱼群与水域共用同一套画笔大小；0 = 单格，适合描窄河沟或逐格微调。
@@ -138,9 +139,9 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     baitPage: { cat: 0, sub: 0, q: '', items: [], categories: [], loading: false, selected: null },
     // 鱼情浮框：view=cell 点位全部鱼 / bait 该饵的鱼 / fish 该鱼的适口饵排名。
     inspect: { open: false, gx: 0, gz: 0, view: 'cell', bait: '', baitName: '', fishKey: '', fishName: '',
-      cat: 0, sub: 0, rows: [], loading: false, hour: 0, zoneOn: false, denomFloor: 0, denom: 0,
+      cat: 0, sub: 0, rows: [], loading: false, hour: 0, zoneOn: false, denomFloor: 0, denom: 0, denomBase: 0,
       presentWeight: 0, totalWeight: 0, pointWeight: 0, total: 0, active: false,
-      expect: null, expectSeq: 0,
+      expect: null, expectSeq: 0, expectOpen: false, helpOpen: false,
       pos: null, drag: null },
   };
   setLeaveGuard(() => S.dirty || S.waterDirty);
@@ -214,7 +215,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     } catch (e) {
       // 自动保存失败保留脏标记，交给「保存」兜底，不静默吞错。
       S.dirty = true;
-      toast('自动保存失败，可点「保存」重试：' + errText(e), 'bad');
+      toast(t('admin.ecology.text_020') + errText(e), 'bad');
     } finally {
       autoSaving = false;
       if (autoSaveAgain) { autoSaveAgain = false; markDirty(); }
@@ -266,33 +267,33 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
   function renderToolbar() {
     for (const k of Object.keys(toolButtons)) delete toolButtons[k];
     toolbar.replaceChildren(
-      toolBtn('select', '查询', '鼠标箭头（V，默认）：配合右侧「鱼种 / 鱼饵」页，点地图有效格打开鱼情浮框；右侧选中鱼时查它的适口饵排名，选中饵时查该饵的鱼，都没选则显示本格全部鱼', () => setTool('select')),
-      toolBtn('brush', '画笔', '画笔：按住拖动涂色（B）；作用对象由顶部「活动区/热点区」视图决定', () => setTool('brush')),
-      toolBtn('erase', '橡皮', '橡皮：擦除当前作用对象的格子（E）', () => setTool('erase')),
-      !isWater ? toolBtn('pan', '移动', '移动地图（H）', () => setTool('pan')) : null,
-      !isWater ? toolBtn('pin', '证据点位', '左键标注这条鱼的官服证据点位（白心黑环，纯视觉），右键取消；每条鱼独立', () => setTool('pin')) : null,
-      !isWater ? toolBtn('inspect', '鱼情查看', '点一个格子打开可拖动的鱼情浮框（同鼠标箭头）；右侧鱼饵页选饵、鱼种页选鱼都会改变浮框内容', () => setTool('inspect')) : null,
+      toolBtn('select', t('admin.shop.t1032'), t('admin.ecology.text_022'), () => setTool('select')),
+      toolBtn('brush', t('admin.ecology.text_023'), t('admin.ecology.text_024'), () => setTool('brush')),
+      toolBtn('erase', t('admin.ecology.text_025'), t('admin.ecology.text_026'), () => setTool('erase')),
+      !isWater ? toolBtn('pan', t('admin.ecology.text_027'), t('admin.ecology.text_028'), () => setTool('pan')) : null,
+      !isWater ? toolBtn('pin', t('admin.ecology.text_029'), t('admin.ecology.text_030'), () => setTool('pin')) : null,
+      !isWater ? toolBtn('inspect', t('admin.ecology.text_031'), t('admin.ecology.text_032'), () => setTool('inspect')) : null,
       h('hr'),
-      !isWater ? h('button', { type: 'button', title: '显示/隐藏选中鱼的热点区', 'aria-label': '显示/隐藏选中鱼的热点区', class: S.showZones ? 'on' : '', onclick: (e) => {
+      !isWater ? h('button', { type: 'button', title: t('admin.ecology.text_033'), 'aria-label': t('admin.ecology.text_033'), class: S.showZones ? 'on' : '', onclick: (e) => {
         S.showZones = !S.showZones; e.currentTarget.classList.toggle('on', S.showZones); drawActive();
       } }, svg(SVG.eye, 18)) : null,
-      h('button', { type: 'button', title: '放大', 'aria-label': '放大', onclick: () => zoomBy(1.35) }, svg(SVG.plus, 18)),
-      h('button', { type: 'button', title: '缩小', 'aria-label': '缩小', onclick: () => zoomBy(1 / 1.35) }, svg(SVG.minus, 18)),
-      h('button', { type: 'button', title: '看全图', 'aria-label': '看全图', onclick: fit }, svg(SVG.fit, 18)));
+      h('button', { type: 'button', title: t('admin.zones.t1448'), 'aria-label': t('admin.zones.t1448'), onclick: () => zoomBy(1.35) }, svg(SVG.plus, 18)),
+      h('button', { type: 'button', title: t('admin.zones.t1450'), 'aria-label': t('admin.zones.t1450'), onclick: () => zoomBy(1 / 1.35) }, svg(SVG.minus, 18)),
+      h('button', { type: 'button', title: t('admin.zones.t1452'), 'aria-label': t('admin.zones.t1452'), onclick: fit }, svg(SVG.fit, 18)));
     for (const [k, b] of Object.entries(toolButtons)) b.classList.toggle('on', k === S.tool);
   }
   renderToolbar();
   // 画笔大小紧贴工具栏下方，两页共用同一组笔刷；切换页面时保留上次选择。
   const sizeButtons = {};
   const brushBox = h('div', { class: 'zmap-brush' },
-    h('div', { class: 'zmap-brush-label', text: '画笔大小' }),
+    h('div', { class: 'zmap-brush-label', text: t('admin.ecology.text_037') }),
     h('div', { class: 'zmap-brush-grid' }, ...RADII.map((r) => (
       sizeButtons[r] = h('button', {
         type: 'button', class: r === S.radius ? 'on' : '',
-        title: r === 0 ? '单格：逐格描边 / 微调' : `半径 ${r} 米`,
-        'aria-label': r === 0 ? '单格' : `${r} 米`,
+        title: r === 0 ? t('admin.ecology.text_038') : t('admin.ecology.text_039', { v0: r }),
+        'aria-label': r === 0 ? t('admin.ecology.text_040') : t('admin.ecology.text_041', { v0: r }),
         onclick: () => setRadius(r),
-      }, r === 0 ? '单格' : String(r))
+      }, r === 0 ? t('admin.ecology.text_040') : String(r))
     ))));
   const leftBar = h('div', { class: 'zmap-left' }, toolbar, brushBox);
   const status = h('div', { class: 'zmap-status' }, readout);
@@ -302,16 +303,16 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
   // 主视图顶部工具栏：活动区 / 热点区 / 水域，切换各自的左工具栏、右配置区与操作按钮。
   const viewBtns = {};
   const VIEW_DEFS = [
-    ['activity', '活动区', SVG.fishSingle, '一条描边的鱼：涂/擦鱼的活动分布格（区域模式）'],
-    ['hotspot', '热点区', SVG.fishDouble, '两条重叠的描边的鱼：涂/擦零和聚团热点格'],
-    ['water', '水域', SVG.water, '标出河、海、池塘和断头河，决定全域鱼落点范围'],
+    ['activity', t('admin.ecology.text_042'), SVG.fishSingle, t('admin.ecology.text_043')],
+    ['hotspot', t('admin.ecology.text_044'), SVG.fishDouble, t('admin.ecology.text_045')],
+    ['water', t('admin.shop.waters_4'), SVG.water, t('admin.ecology.text_047')],
   ];
   const viewBar = h('div', { class: 'zmap-viewbar' },
-    h('span', { class: 'zmap-viewbar-title', text: '生态编辑器' }),
+    h('span', { class: 'zmap-viewbar-title', text: t('admin.ecology.text_048') }),
     ...VIEW_DEFS.map(([k, label, icon, title]) =>
       (viewBtns[k] = h('button', { type: 'button', title, 'aria-label': label, onclick: () => switchView(k, true) }, svg(icon, 16), h('span', { text: label })))),
     h('span', { class: 'grow' }),
-    h('span', { class: 'muted small', text: '切换对象后，左侧工具、右侧配置与操作按钮随之切换' }));
+    h('span', { class: 'muted small', text: t('admin.ecology.text_049') }));
   function paintViewBar() {
     for (const [k, b] of Object.entries(viewBtns)) b.classList.toggle('on', k === S.ecoView);
   }
@@ -547,7 +548,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     cfg.zoneEnabled = enabled; cfg.touched = true; S.cfg.set(key, cfg);
     markDirty(); drawProps(); drawActive(); updateSideStats();
     refreshInspectIfOpen();
-    toast(enabled ? '已开启这条鱼的热点区（按手涂格聚团）' : '已关闭这条鱼的热点区');
+    toast(enabled ? t('admin.ecology.text_050') : t('admin.ecology.text_051'));
   }
   // 单鱼热点倍率：写 fish_active_boost 真源（保留稀有度分档），只丢缓存不重掷。
   async function saveBoost(key, value) {
@@ -564,7 +565,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       await post('/api/fish/paint/boost', { loc, fish_key: key, boost: v });
       S.boosts[key] = { boost: v, source: String(((S.boosts || {})[key] || {}).source || 'manual') };
       refreshInspectIfOpen();
-      toast('热点倍率已保存');
+      toast(t('admin.ecology.text_052'));
       return v;
     } catch (e) { toast(errText(e), 'bad'); return null; }
   }
@@ -623,8 +624,8 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     if (now - (S.lastFloorToast || 0) < 1600) return;
     S.lastFloorToast = now;
-    if (kind === 'boost') toast(`倍率上限 ${r2n(cap)}：再高会让非热点格权重低于 1，已自动设为 ${r2n(cap)}`, 'bad');
-    else toast(`热点区已达下限：再涂会让非热点格权重低于 1（当前最多 ${r2n(cap)} 倍），请先减少热点格`, 'bad');
+    if (kind === 'boost') toast(t('admin.ecology.text_053', { v0: r2n(cap), v1: r2n(cap) }), 'bad');
+    else toast(t('admin.ecology.text_054', { v0: r2n(cap) }), 'bad');
   }
 
   function hitsAt(pos, radius = S.radius) {
@@ -667,7 +668,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
   function paintPin(pos, erase) {
     const selected = S.sel.size ? [...S.sel] : (S.active ? [S.active] : []);
     const keys = selected.filter((k) => S.cfg.has(k));
-    if (!keys.length) { toast('先在右侧选中一条鱼，再标注证据点位', 'bad'); return; }
+    if (!keys.length) { toast(t('admin.ecology.text_055'), 'bad'); return; }
     let changed = false;
     for (const ck of hitsAt(pos, 0)) {
       const [gx, gz] = splitCK(ck);
@@ -778,7 +779,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         paintWater(pos, S.stroke.erase);
         drawAll(pos);
         const kind = WATER.find((w) => w.key === S.waterKind);
-        readout.textContent = `${S.stroke.erase ? '擦除水域' : '水域涂色'}：${S.water.size} 格 · ${S.stroke.erase ? '移除' : (kind ? kind.label + ' · 水深 ' + S.waterDepth + 'm（alpha ' + S.waterDepth + '）' : '')}`;
+        readout.textContent = t('admin.ecology.text_056', { v0: S.stroke.erase ? t('admin.ecology.text_019') : t('admin.ecology.text_057'), v1: S.water.size, v2: S.stroke.erase ? t('admin.event_gifts.t455') : (kind ? kind.label + t('admin.ecology.text_059') + t('admin.ecology.depth_alpha_suffix', { depth: S.waterDepth }) : '') });
         return;
       }
       if (e.button === 1 || S.tool === 'pan') { S.stroke = { pan: true, sx: e.clientX, sy: e.clientY, tx: S.view.tx, ty: S.view.ty }; return; }
@@ -793,7 +794,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         paintPin(pos, S.stroke.erase);
         const n = (S.sel.size ? [...S.sel] : (S.active ? [S.active] : []))
           .reduce((a, k) => a + (S.cfg.get(k)?.points.size || 0), 0);
-        readout.textContent = `证据点位：${S.stroke.erase ? '移除' : '标注'} · ${n} 格（${S.stroke.erase ? '右键' : '左键'}拖动，每条鱼独立）`;
+        readout.textContent = t('admin.ecology.text_060', { v0: S.stroke.erase ? t('admin.event_gifts.t455') : t('admin.ecology.text_061'), v1: n, v2: S.stroke.erase ? t('admin.ecology.text_062') : t('admin.ecology.text_063') });
         drawAll(pos);
         return;
       }
@@ -811,14 +812,14 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         paintWater(pos, st.erase);
         drawAll(pos);
         const kind = WATER.find((w) => w.key === S.waterKind);
-        readout.textContent = `${st.erase ? '擦除水域' : '水域涂色'}：${S.water.size} 格 · ${st.erase ? '移除' : (kind ? kind.label + ' · 水深 ' + S.waterDepth + 'm（alpha ' + S.waterDepth + '）' : '')}`;
+        readout.textContent = t('admin.ecology.text_056', { v0: st.erase ? t('admin.ecology.text_019') : t('admin.ecology.text_057'), v1: S.water.size, v2: st.erase ? t('admin.event_gifts.t455') : (kind ? kind.label + t('admin.ecology.text_059') + t('admin.ecology.depth_alpha_suffix', { depth: S.waterDepth }) : '') });
         return;
       }
       if (st && st.pin) {
         paintPin(pos, st.erase);
         const n = (S.sel.size ? [...S.sel] : (S.active ? [S.active] : []))
           .reduce((a, k) => a + (S.cfg.get(k)?.points.size || 0), 0);
-        readout.textContent = `证据点位：${st.erase ? '移除' : '标注'} · ${n} 格（停手自动保存）`;
+        readout.textContent = t('admin.ecology.text_064', { v0: st.erase ? t('admin.event_gifts.t455') : t('admin.ecology.text_061'), v1: n });
         drawAll(pos);
         return;
       }
@@ -828,12 +829,12 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         const keys = groupPeers(S.sel.size ? [...S.sel] : (S.active ? [S.active] : []));
         if (S.brushScope === 'hotspot') {
           const zones = keys.reduce((n, k) => n + (S.cfg.get(k)?.zoneCells.size || 0), 0);
-          readout.textContent = `热点区${st.erase ? '擦除中' : '涂色中'}：${zones} 格 · ${keys.length} 条鱼（基础权重 × 热点倍率在右侧属性栏设置）`;
+          readout.textContent = t('admin.ecology.text_065', { v0: st.erase ? t('admin.ecology.text_066') : t('admin.ecology.text_067'), v1: zones, v2: keys.length });
         } else {
           const cells = keys.reduce((n, k) => n + (S.cfg.get(k)?.cells.size || 0), 0);
           const ws = [...new Set(keys.map((k) => clampW(S.cfg.get(k)?.weight ?? 1)))].sort((a, b) => a - b);
-          const weightText = ws.length === 1 ? `w${ws[0]}（alpha ${alphaOf(ws[0])}）` : `各鱼默认权重 ${ws.map((v) => 'w' + v).join('/')}`;
-          readout.textContent = `活动区${st.erase ? '擦除中' : '涂色中'}：${cells} 格 · ${weightText} · ${keys.length} 条鱼`;
+          const weightText = ws.length === 1 ? t('admin.ecology.weight_alpha', { weight: ws[0], alpha: alphaOf(ws[0]) }) : t('admin.ecology.text_068', { v0: ws.map((v) => 'w' + v).join('/') });
+          readout.textContent = t('admin.ecology.text_069', { v0: st.erase ? t('admin.ecology.text_066') : t('admin.ecology.text_067'), v1: cells, v2: weightText, v3: keys.length });
         }
         return;
       }
@@ -841,17 +842,17 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       if (isWater) {
         // 水域画笔不依赖选鱼；状态栏只报水域格数，绝不显示鱼群页的选鱼提示。
         const kind = WATER.find((w) => w.key === S.waterKind);
-        readout.textContent = `水域涂色：${S.water.size} 格 · ${S.tool === 'erase' || S.waterKind === 'erase' ? '擦除' : (kind ? kind.label + ' · 水深 ' + S.waterDepth + 'm' : '拖动绘制')}`;
+        readout.textContent = t('admin.ecology.text_070', { v0: S.water.size, v1: S.tool === 'erase' || S.waterKind === 'erase' ? t('admin.ecology.text_071') : (kind ? kind.label + t('admin.ecology.text_059') + S.waterDepth + 'm' : t('admin.ecology.text_072')) });
       } else {
         const [wx, wz] = toWorld(pos[0], pos[1]);
         const [hx, hz] = hud(wx, wz);
         if (S.tool === 'select' || S.tool === 'inspect') {
           const focus = S.rightTab === 'bait'
-            ? (S.baitPage.selected ? `鱼饵：${S.baitPage.selected.name_zh || S.baitPage.selected.item_id}` : '未选鱼饵 → 点格显示本格全部鱼')
-            : (S.active ? `鱼种：${fishName.get(S.active) || S.active}` : '未选鱼种 → 点格显示本格全部鱼');
-          readout.textContent = `查询：映射 ${r0(hx)}:${r0(hz)} · ${focus} · 点格子打开鱼情浮框`;
+            ? (S.baitPage.selected ? t('admin.ecology.text_073', { v0: S.baitPage.selected.name_zh || S.baitPage.selected.item_id }) : t('admin.ecology.text_074'))
+            : (S.active ? t('admin.ecology.text_075', { v0: fishName.get(S.active) || S.active }) : t('admin.ecology.text_076'));
+          readout.textContent = t('admin.ecology.text_077', { v0: r0(hx), v1: r0(hz), v2: focus });
         } else {
-          readout.textContent = S.active ? `当前鱼：${fishName.get(S.active) || S.active} · 游戏坐标 ${r0(hx)}:${r0(hz)}` : '先在右边选一条鱼';
+          readout.textContent = S.active ? t('admin.ecology.text_078', { v0: fishName.get(S.active) || S.active, v1: r0(hx), v2: r0(hz) }) : t('admin.ecology.text_079');
         }
       }
     });
@@ -875,7 +876,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     // 离开页面时立即摘掉全局快捷键，避免旧实例在切页后继续改工具状态。
     setPageCleanup(() => document.removeEventListener('keydown', onKey));
     img.onload = () => { S.imgOk = true; drawAll(); };
-    img.onerror = () => { S.imgOk = false; mapBox.replaceChildren(callout('warn', '读不到这张地图的图片，请确认游戏路径设置正确。')); };
+    img.onerror = () => { S.imgOk = false; mapBox.replaceChildren(callout('warn', t('admin.ecology.text_080'))); };
     img.src = webURL('/' + area.texture);
   }
 
@@ -902,14 +903,14 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     // 默认工具：初始化/水域=鼠标箭头或画笔按各自视图；用户主动切换时一律给画笔，
     // 因为切视图通常就是要开始涂（活动区涂分布、热点区涂聚团、水域涂水面）。
     setTool(byUser ? 'brush' : (isWater ? 'brush' : 'select'));
-    readout.textContent = isWater ? '当前：水域画笔（涂水面 / 水深）'
-      : (v === 'hotspot' ? '当前：热点区（涂零和聚团格）' : '当前：活动区（涂鱼分布格）');
+    readout.textContent = isWater ? t('admin.ecology.text_081')
+      : (v === 'hotspot' ? t('admin.ecology.text_082') : t('admin.ecology.text_083'));
     updateSideStats();
     refreshInspectIfOpen();
   }
 
   // ---------- 鱼情浮框：点位鱼 / 该饵的鱼 / 该鱼的适口饵 ----------
-  const inspectTierNames = ['好饵组', '中饵组', '差饵组', '不吃组', '在场鱼'];
+  const inspectTierNames = [t('admin.ecology.text_084'), t('admin.ecology.text_085'), t('admin.ecology.text_086'), t('admin.ecology.text_087'), t('admin.ecology.text_088')];
   const inspectTierColors = ['#2ecc71', '#f1c40f', '#ff9f43', '#9ca3af', '#4d96ff'];
   const fmtW = (v) => {
     const n = Number(v);
@@ -930,7 +931,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
   function inspectCellLabel() {
     const gx = S.inspect.gx, gz = S.inspect.gz;
     const [hx, hz] = hud((gx + 0.5) * CELL, (gz + 0.5) * CELL);
-    return `格 (${gx}, ${gz}) · 映射 ${r0(hx)}:${r0(hz)}`;
+    return t('admin.ecology.text_089', { v0: gx, v1: gz, v2: r0(hx), v3: r0(hz) });
   }
   function ensureInspectCatalog() {
     if (S.baitPage.categories.length) return Promise.resolve();
@@ -974,6 +975,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       ins.active = !!d.active;
       ins.denomFloor = Number(d.denom_floor) || 0;
       ins.denom = Number(d.denom) || 0;
+      ins.denomBase = Number(d.denom_base) || 0;
       ins.presentWeight = Number(d.present_weight) || 0;
       ins.totalWeight = Number(d.total_weight) || 0;
       ins.pointWeight = Number(d.point_weight) || 0;
@@ -1026,7 +1028,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     S.inspect.bait = bait.item_id;
     S.inspect.baitName = bait.name_zh || bait.item_id;
     fetchInspectWeights();
-    toast(`鱼情浮框已切换到：${S.inspect.baitName}`);
+    toast(t('admin.ecology.text_090', { v0: S.inspect.baitName }));
   });
   function tierHead(tier, n, unit) {
     return h('div', { style: { marginTop: tier === 0 ? '4px' : '12px' } },
@@ -1035,130 +1037,141 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         h('span', { class: 'muted small', text: `${n} ${unit}` })),
       h('div', { style: { height: '3px', background: inspectTierColors[tier], borderRadius: '2px', margin: '6px 0 8px' } }));
   }
+  function foldBlock(title, openKey, body) {
+    const details = h('details', {
+      style: { margin: '6px 12px 0', border: '1px solid var(--line)', borderRadius: '8px', background: 'var(--surface-2)' },
+      open: S.inspect[openKey] || null,
+      ontoggle: (e) => { S.inspect[openKey] = e.currentTarget.open; },
+    });
+    details.append(h('summary', { style: { cursor: 'pointer', padding: '7px 10px', fontSize: '12px', color: 'var(--muted)' } }, title));
+    details.append(h('div', { style: { padding: '0 10px 8px' } }, body));
+    return details;
+  }
   function renderInspect() {
     const ins = S.inspect;
     const title = ins.view === 'fish'
-      ? `适口饵排名 · ${ins.fishName || ins.fishKey}`
+      ? t('admin.ecology.text_091', { v0: ins.fishName || ins.fishKey })
       : ins.view === 'bait'
-        ? `饵效鱼情 · ${ins.baitName || ins.bait}`
-        : '点位鱼情';
+        ? t('admin.ecology.text_092', { v0: ins.baitName || ins.bait })
+        : t('admin.ecology.text_093');
     // 标题栏是唯一拖拽把手；关闭按钮不触发拖动。
     const head = h('div', { class: 'zside-head', style: { gap: '8px', cursor: 'move', touchAction: 'none', userSelect: 'none' }, onpointerdown: startInspectDrag },
       h('b', { class: 'grow', text: title }),
-      h('button', { type: 'button', class: 'btn ghost sm', title: '关闭鱼情浮框', 'aria-label': '关闭鱼情浮框', style: { padding: '0 8px' },
+      h('button', { type: 'button', class: 'btn ghost sm', title: t('admin.ecology.text_094'), 'aria-label': t('admin.ecology.text_094'), style: { padding: '0 8px' },
         onpointerdown: (e) => e.stopPropagation(), onclick: closeInspect }, svg(SVG.close, 15)));
-    // 常驻信息：格子中心映射坐标 + 本格全部鱼的真实权重总和。
+    // 常驻信息：格子坐标 + 判鱼概率分母 + 诊断用真实权重和。
     const info = h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', padding: '6px 12px', borderBottom: '1px solid var(--line)' } },
       badge(inspectCellLabel()),
-      badge(`总真实权重 ${fmtW(ins.presentWeight)}`),
-      ins.view === 'fish' ? badge(`本鱼权重 ${fmtW(ins.pointWeight)}`) : null,
-      badge(`世界 ${ins.hour} 时`));
+      badge(t('admin.ecology.probability_denominator', { v0: fmtW(ins.denom) })),
+      badge(t('admin.ecology.text_095', { v0: fmtW(ins.presentWeight) })),
+      ins.view === 'fish' ? badge(t('admin.ecology.text_096', { v0: fmtW(ins.pointWeight) })) : null,
+      badge(t('admin.ecology.text_097', { v0: ins.hour })));
     // 查询上下文：删掉鱼饵即可回到「本格全部鱼」。
     const ctxChildren = [];
     if (ins.view === 'bait') {
-      ctxChildren.push(h('span', { class: 'muted small', text: '当前鱼饵：' }), badge(ins.baitName || ins.bait));
+      ctxChildren.push(h('span', { class: 'muted small', text: t('admin.ecology.text_098') }), badge(ins.baitName || ins.bait));
     } else if (ins.view === 'fish') {
-      ctxChildren.push(h('span', { class: 'muted small', text: '当前鱼种：' }), badge(ins.fishName || ins.fishKey));
+      ctxChildren.push(h('span', { class: 'muted small', text: t('admin.ecology.text_099') }), badge(ins.fishName || ins.fishKey));
     } else {
-      ctxChildren.push(h('span', { class: 'muted small', text: '未选鱼饵 / 鱼种：展示本格全部在场鱼' }));
+      ctxChildren.push(h('span', { class: 'muted small', text: t('admin.ecology.text_100') }));
     }
     if (ins.view !== 'cell') {
-      ctxChildren.push(h('button', { type: 'button', class: 'btn ghost sm', title: '清除当前鱼饵/鱼种，恢复点位全部鱼', style: { padding: '0 8px', marginLeft: 'auto' }, onclick: () => {
+      ctxChildren.push(h('button', { type: 'button', class: 'btn ghost sm', title: t('admin.ecology.text_101'), style: { padding: '0 8px', marginLeft: 'auto' }, onclick: () => {
         ins.view = 'cell'; ins.bait = ''; ins.baitName = ''; ins.fishKey = ''; ins.fishName = '';
         fetchInspectWeights();
-      } }, '× 恢复点位鱼'));
+      } }, t('admin.ecology.text_102')));
     }
     const ctx = h('div', { class: 'row', style: { gap: '6px', alignItems: 'center', padding: '6px 12px', flexWrap: 'wrap', background: 'var(--surface-2)' } }, ...ctxChildren);
 
-    // 浮框顶部：当前查询格的一昼夜鱼获预期。鱼种视角=这条鱼，鱼饵视角=这款饵。
+    // 一昼夜鱼获预期与口径说明默认收起，让饵效统计优先占满浮框。
     // 逐格独立计算，不列杂鱼；点热点格、非热点格、活动区外格会得到各自的数值。
-    let expectCard = null;
+    let expectFold = null;
     if (ins.view === 'fish' || ins.view === 'bait') {
       const isFish = ins.view === 'fish';
       const exp = ins.expect;
       if (!exp) {
-        expectCard = h('div', { class: 'muted small', style: { padding: '8px 12px 0' },
-          text: isFish ? '正在估算这条鱼在本格的一昼夜鱼获…' : '正在估算这款饵在本格的一昼夜鱼获…' });
+        expectFold = foldBlock(t('admin.ecology.text_112'), 'expectOpen',
+          h('div', { class: 'muted small', style: { padding: '4px 0 0' },
+            text: isFish ? t('admin.ecology.text_103') : t('admin.ecology.text_104') }));
       } else if (exp.ok) {
         const segLine = (label, seg) => h('div', { style: { flex: '1', minWidth: '126px' } },
           h('div', { class: 'muted small', text: `${label} ${seg.hours}h` }),
-          h('div', { class: 'mono', text: `${n1(seg.target)} 条 · ${n1(seg.share_pct)}%` }));
+          h('div', { class: 'mono', text: t('admin.ecology.text_105', { v0: n1(seg.target), v1: n1(seg.share_pct) }) }));
         const targetName = isFish ? (exp.fish_name || exp.fish_key) : (exp.bait_name || exp.bait);
         const detail = isFish
-          ? `本格${exp.cell_in_hotspot ? `在该鱼热点区（${exp.zone_cells} 格、实际倍率 ${exp.effective_boost}、零和因子 ×${exp.cell_factor}）` : '不在该鱼热点区'}；目标饵 ${exp.bait_name || exp.bait}`
-          : `本格${exp.cell_in_hotspot ? `命中 ${exp.zone_cells} 条鱼的热点区` : '不在热点区'}；按好饵档等待节奏`;
-        expectCard = h('div', { style: { margin: '8px 12px 0', padding: '8px 10px', borderRadius: '8px', background: 'var(--surface-2)', border: '1px solid var(--line)' } },
-          h('div', { class: 'row', style: { justifyContent: 'space-between', alignItems: 'baseline', gap: '6px' } },
-            h('b', { text: '一昼夜鱼获预期（本格）' }),
-            h('span', { class: 'muted small', text: `${targetName} · ${exp.method} ${exp.rods}竿 · ${n1(exp.cycle_sec)}s/轮` })),
+          ? t('admin.ecology.text_106', { v0: exp.cell_in_hotspot ? t('admin.ecology.text_107', { v0: exp.zone_cells, v1: exp.effective_boost, v2: exp.cell_factor }) : t('admin.ecology.text_108'), v1: exp.bait_name || exp.bait })
+          : t('admin.ecology.text_109', { v0: exp.cell_in_hotspot ? t('admin.ecology.text_110', { v0: exp.zone_cells }) : t('admin.ecology.text_111') });
+        expectFold = foldBlock(t('admin.ecology.text_112'), 'expectOpen',
+          h('div', { style: { paddingTop: '6px' } },
+            h('span', { class: 'muted small', text: t('admin.ecology.text_113', { v0: targetName, v1: tr(exp.method), v2: exp.rods, v3: n1(exp.cycle_sec) }) })),
           h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap', marginTop: '6px' } },
-            segLine('白天', exp.day), segLine('夜间', exp.night),
+            segLine(t('admin.ecology.text_114'), exp.day), segLine(t('admin.ecology.text_115'), exp.night),
             h('div', { style: { flex: '1', minWidth: '126px' } },
-              h('div', { class: 'muted small', text: '全天合计' }),
-              h('div', { class: 'mono', text: `${n1(exp.all.target)} / ${n1(exp.all.total)} 条 · ${n1(exp.all.share_pct)}%` }))),
+              h('div', { class: 'muted small', text: t('admin.ecology.text_116') }),
+              h('div', { class: 'mono', text: t('admin.ecology.text_117', { v0: n1(exp.all.target), v1: n1(exp.all.total), v2: n1(exp.all.share_pct) }) }))),
           h('div', { class: 'muted', style: { fontSize: '11px', marginTop: '5px' },
-            text: `按格 (${exp.cell[0]},${exp.cell[1]})：${detail}；无窝料，含溜鱼/换饵约 18 秒。${exp.note || ''}` }));
+            text: t('admin.ecology.text_118', { v0: exp.cell[0], v1: exp.cell[1], v2: detail, v3: tr(exp.note || '') }) }));
       }
     }
 
     const items = [];
     if (ins.loading) {
-      items.push(callout('info', '正在计算鱼情…'));
+      items.push(callout('info', t('admin.ecology.text_119')));
     } else if (!ins.rows.length) {
-      items.push(callout('warn', ins.view === 'fish' ? '这条鱼此刻在这个格子没有可吃的饵。' : ins.view === 'bait' ? '这个格子按当前鱼饵没有可刷出的鱼。' : '这个格子没有在场的鱼。'));
+      items.push(callout('warn', ins.view === 'fish' ? t('admin.ecology.text_120') : ins.view === 'bait' ? t('admin.ecology.text_121') : t('admin.ecology.text_122')));
     } else if (ins.view === 'fish') {
       // 鱼种视角：这条鱼会吃的全部鱼饵，按好/中/差三档排名，附饵效参数。
-      if (ins.pointWeight <= 0) items.push(callout('warn', '这条鱼此刻不在这个格子里（真实权重 0）；下面列的是它的常规适口饵，实际抽中比例为 0。'));
+      if (ins.pointWeight <= 0) items.push(callout('warn', t('admin.ecology.text_123')));
       for (let tier = 0; tier < 3; tier++) {
         const group = ins.rows.filter((r) => r.tier === tier);
         if (!group.length) continue;
-        items.push(tierHead(tier, group.length, '款饵'));
+        items.push(tierHead(tier, group.length, t('admin.ecology.text_124')));
         for (const row of group) {
           items.push(h('div', { class: 'list-item', style: { padding: '8px 10px', gap: '10px', alignItems: 'center', borderBottom: '1px solid var(--line)' } },
             h('div', { class: 'grow', style: { minWidth: 0 } },
-              h('div', { class: 'small', text: `${row.name_zh || row.item_id} · ${row.category_name}${row.sub_label && row.sub_label !== '其他' ? '/' + row.sub_label : ''}` }),
+              h('div', { class: 'small', text: `${row.name_zh || row.item_id} · ${tr(row.category_name)}${row.sub_label && row.sub_label !== '其他' ? '/' + tr(row.sub_label) : ''}` }),
               h('div', { class: 'muted', style: { fontSize: '11px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-                text: `${row.item_id} · 证据 T${row.evidence_tier} · 官服占比 ${Number(row.official_pct).toFixed(1)}% · 档位系数 ×${row.strength} · ${row.reason || ''}` })),
+                text: t('admin.ecology.text_125', { v0: row.item_id, v1: row.evidence_tier, v2: Number(row.official_pct).toFixed(1), v3: row.strength, v4: tr(row.reason || '') }) })),
             h('div', { style: { textAlign: 'right', flex: 'none' } },
-              h('div', { class: 'mono small', title: '来自「鱼饵偏好 → 鱼的习性（按类）」的食性数值，不是档位倍率',
-                text: `饵强度 ${row.diet_strength !== undefined ? Number(row.diet_strength).toFixed(2) : '—'}${row.diet_label ? '（' + row.diet_label + '）' : ''}` }),
-              h('div', { class: 'muted small', text: `权重 ${fmtW(row.weight)} · 抽中 ${Number(row.share).toFixed(1)}%` }))));
+              h('div', { class: 'mono small', title: t('admin.ecology.text_126'),
+                text: t('admin.ecology.text_127', { v0: row.diet_strength !== undefined ? Number(row.diet_strength).toFixed(2) : '—', v1: row.diet_label ? t('admin.common.parenthesized_label', { label: tr(row.diet_label) }) : '' }) }),
+              h('div', { class: 'muted small', text: t('admin.ecology.text_128', { v0: fmtW(row.weight), v1: Number(row.share).toFixed(1) }) }))));
         }
       }
-      if (ins.total > ins.rows.length) items.push(callout('info', `这条鱼共 ${ins.total} 款适口饵，浮框按好/中/差各取前 80 名。`));
+      if (ins.total > ins.rows.length) items.push(callout('info', t('admin.ecology.text_129', { v0: ins.total })));
     } else {
       // 点位鱼 / 鱼饵视角：按好/中/差/不吃/在场分组列鱼。
       const tierCount = ins.view === 'bait' ? 4 : 5;
       for (let tier = 0; tier < tierCount; tier++) {
         const group = ins.rows.filter((r) => r.tier === tier);
         if (!group.length) continue;
-        items.push(tierHead(tier, group.length, '种鱼'));
+        items.push(tierHead(tier, group.length, t('admin.ecology.text_130')));
         for (const row of group) {
           items.push(h('div', { class: 'list-item', style: { padding: '8px 10px', gap: '10px', alignItems: 'center', borderBottom: '1px solid var(--line)' } },
             h('div', { class: 'grow', style: { minWidth: 0 } },
-              h('div', { class: 'small', text: `${row.fish_name || row.fish_key}${row.active ? ' · 热点区' : ''}` }),
-              h('div', { class: 'muted', style: { fontSize: '11px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, text: `${row.fish_key} · ${row.reason || ''}` })),
+              h('div', { class: 'small', text: `${row.fish_name || row.fish_key}${row.active ? t('admin.ecology.text_131') : ''}` }),
+              h('div', { class: 'muted', style: { fontSize: '11px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, text: `${row.fish_key} · ${tr(row.reason || '')}` })),
             h('div', { style: { textAlign: 'right', flex: 'none' } },
-              h('div', { class: 'mono small', text: `真实权重 ${fmtW(row.weight)}` }),
-              h('div', { class: 'muted small', text: `抽中 ${Number(row.share).toFixed(1)}%${row.base_weight !== undefined && Math.abs(Number(row.base_weight) - Number(row.weight)) > 1e-9 ? ` · 基础 ${fmtW(row.base_weight)}` : ''}` }))));
+              h('div', { class: 'mono small', text: t('admin.ecology.text_132', { v0: fmtW(row.weight) }) }),
+              h('div', { class: 'muted small', text: t('admin.ecology.text_133', { v0: Number(row.share).toFixed(1), v1: row.base_weight !== undefined && Math.abs(Number(row.base_weight) - Number(row.weight)) > 1e-9 ? t('admin.ecology.text_134', { v0: fmtW(row.base_weight) }) : '' }) }))));
         }
       }
     }
     const list = h('div', { style: { overflow: 'auto', flex: '1', minHeight: 0, margin: '8px 12px' } }, ...items);
     let helpText;
     if (ins.view === 'fish') {
-      helpText = `顶部一昼夜鱼获预期 = 这条鱼在本格用好饵、持续守竿的粗估：浮/底钓按 3 竿、路亚 1 竿，白天夜里分开，占比 = 本鱼预期条数 ÷ 用同款饵在本格钓到的全部鱼预期条数（不列杂鱼）。换格会按该格自己的权重/水深/热点重算：非热点格也可能有鱼，活动区外或不在场的鱼该格为 0。下面的适口饵排名按好/中/差三档；「饵强度」是「鱼饵偏好 → 鱼的习性（按类）」里的食性数值（拟饵/蠕虫/饵鱼/煮饵/植物/甲壳），不是倍率；档位系数 ×1＝规则允许或官服高频，×0.6＝玩家实测常用，×0.1＝同类白名单/保底，只用于算抽中比例 = 该饵对这条鱼的有效权重 ÷ 本格全部在场鱼权重 ${fmtW(ins.denom)}。`;
+      helpText = t('admin.ecology.text_135', { v0: fmtW(ins.denom), v1: fmtW(ins.denomBase) });
     } else if (ins.view === 'bait') {
-      helpText = `顶部一昼夜鱼获预期 = 用这款饵在本格、持续守竿的粗估：浮/底钓按 3 竿、路亚 1 竿，白天夜里分开，占比 = 这款饵钓获 ÷ 本格满配钓获（每条鱼各用自己最适口饵的上限），不列杂鱼。换格会按该格自己的权重/水深/热点重算。分母 ${fmtW(ins.denom)} = 本格全部在场鱼真实权重 ${fmtW(ins.presentWeight)}，吃这款饵的有效权重 ${fmtW(ins.totalWeight)}。`;
+      helpText = t('admin.ecology.text_136', { v0: fmtW(ins.denom), v1: fmtW(ins.denomBase), v2: fmtW(ins.totalWeight), v3: fmtW(ins.presentWeight) });
     } else {
-      helpText = `权重已按此刻天气/温度/昼夜修正；分母 ${fmtW(ins.denom)} = 本格全部在场鱼真实权重 ${fmtW(ins.presentWeight)}${ins.denomFloor > 0 ? `，下限 ${fmtW(ins.denomFloor)}` : '（下限开关关闭）'}。未选饵时展示本格所有在场的鱼，鱼都在场，吃饵的鱼要从其它鱼的缝隙里挤过去。${ins.rows.some((r) => r.active) ? ' 带「热点区」标记的鱼已按零和折算：倍率受「非热点格权重不低于 1」上限截断，所以热点格权重会出现两位小数，非热点格最低仍保留 ≥1。' : ''}`;
+      helpText = t('admin.ecology.text_137', { v0: fmtW(ins.denom), v1: fmtW(ins.denomBase), v2: ins.denomFloor > 0 ? t('admin.ecology.text_138', { v0: fmtW(ins.denomFloor) }) : t('admin.ecology.text_139'), v3: ins.rows.some((r) => r.active) ? t('admin.ecology.text_140') : '', v4: fmtW(ins.presentWeight) });
     }
-    const help = h('div', { class: 'help', style: { padding: '0 12px 10px' }, text: helpText });
-    inspectBox.replaceChildren(...[head, info, ctx, expectCard, list, help].filter(Boolean));
+    const help = foldBlock(t('admin.ecology.probability_method'), 'helpOpen', h('div', { class: 'help', text: helpText }));
+    inspectBox.replaceChildren(...[head, info, ctx, list, expectFold, help].filter(Boolean));
   }
   // 用鼠标箭头 / 鱼情工具点格，或从右侧拖饵到地图格：打开同一个浮框。
   async function queryCell(gx, gz, baitOverride) {
-    if (S.water.size > 0 && !S.water.has(cellKey(gx, gz))) { toast('这个格子不在绘制的水域内，请在涂过水域的格子上查询', 'bad'); return; }
+    if (S.water.size > 0 && !S.water.has(cellKey(gx, gz))) { toast(t('admin.ecology.text_141'), 'bad'); return; }
     if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null; await flushAutoSave(); }
     const ins = S.inspect;
     ins.gx = gx; ins.gz = gz; ins.open = true; ins.rows = [];
@@ -1192,7 +1205,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     const n = S.cfg.size;
     const cells = [...S.cfg.values()].reduce((a, c) => a + (c.mode === 'area' ? c.cells.size : 0), 0);
     const zones = [...S.cfg.values()].reduce((a, c) => a + (c.zoneCells ? c.zoneCells.size : 0), 0);
-    statsEl.textContent = `${n} 条鱼 · 活动 ${cells} 格 · 热点 ${zones} 格 · 水域 ${S.water.size} 格`;
+    statsEl.textContent = t('admin.ecology.text_142', { v0: n, v1: cells, v2: zones, v3: S.water.size });
   }
   async function loadWater() {
     try {
@@ -1214,7 +1227,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       if (trimmed > 0) await reload();
       drawActive(); refreshProps && refreshProps(); updateSideStats();
       refreshInspectIfOpen();
-      toast(`已保存 ${res.cells ?? cells.length} 格水域${trimmed ? `；裁剪了 ${trimmed} 个水外热点格` : ''}`);
+      toast(t('admin.ecology.text_143', { v0: res.cells ?? cells.length, v1: trimmed ? t('admin.ecology.text_144', { v0: trimmed }) : '' }));
     } catch (e) { toast(errText(e), 'bad'); }
   }
   function renderSide() {
@@ -1245,7 +1258,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
           if (peer) peer.touched = true;
         }
         markDirty(); drawList(); drawActive(); drawProps(); updateSideStats();
-        toast(name ? `已加入分组「${name}」：同组鱼共用涂色格与热点格，新组员已自动套用组内数据` : '已移出分组（仅清组归属，本鱼已有数据保留；已自动保存）');
+        toast(name ? t('admin.ecology.text_145', { v0: name }) : t('admin.ecology.text_146'));
       };
       const rows = (roster || []).filter((f) => !q || `${f.fish_key} ${f.name_zh}`.toLowerCase().includes(q));
       list.replaceChildren(...rows.map((f) => {
@@ -1255,16 +1268,16 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         const g = groupOf(key);
         const sw = h('span', { style: { width: '12px', height: '12px', borderRadius: '3px', background: cfg ? cfg.color : autoColor(key), display: 'inline-block', flex: 'none' } });
         const groupSel = h('select', {
-          class: 'select', title: '分组：同组鱼视为同一科，共用涂色格与热点格；拆组只清归属不清数据',
+          class: 'select', title: t('admin.ecology.text_147'),
           style: { width: '84px', fontSize: '11px', padding: '2px 4px', flex: 'none' },
           onclick: (e) => e.stopPropagation(),
           onchange: (e) => {
             const v = e.target.value;
             if (v !== '__new') { applyGroup(key, v); return; }
-            const input = h('input', { class: 'input', placeholder: '输入分组名（例如 鲤科）' });
-            dialog({ title: '新建鱼分组', desc: '同组鱼共用涂色格与热点格；拆组只清归属、不清本鱼数据，新组员自动套用组内数据。', body: input, actions: [
-              { label: '取消', kind: 'ghost' },
-              { label: '创建', kind: 'primary', onClick: () => {
+            const input = h('input', { class: 'input', placeholder: t('admin.ecology.text_148') });
+            dialog({ title: t('admin.ecology.text_149'), desc: t('admin.ecology.text_150'), body: input, actions: [
+              { label: t('admin.hooks.cancel'), kind: 'ghost' },
+              { label: t('admin.ecology.text_152'), kind: 'primary', onClick: () => {
                 const name = (input.value || '').trim();
                 if (!name) return true;
                 applyGroup(key, name);
@@ -1272,20 +1285,20 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
             ] });
           },
         },
-          h('option', { value: '', text: '无分组', selected: !g }),
+          h('option', { value: '', text: t('admin.ecology.text_153'), selected: !g }),
           ...groups.map((name) => h('option', { value: name, text: name, selected: g === name })),
-          h('option', { value: '__new', text: '＋新建分组' }));
+          h('option', { value: '__new', text: t('admin.ecology.text_154') }));
         return h('div', {
           class: 'list-item clickable' + (on ? ' on' : ''), style: { padding: '6px 9px', gap: '8px' },
           onclick: () => toggleFish(key),
         }, sw, groupSel,
           h('div', { class: 'grow', style: { minWidth: 0 } },
             h('div', { class: 'small', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, text: f.name_zh || key }),
-            cfg ? h('div', { class: 'muted', style: { fontSize: '11px' }, text: `${MODE_NAME[cfg.mode]} · w${cfg.weight}${cfg.mode === 'area' ? ' · ' + cfg.cells.size + '格' : ''}${g ? ' · ' + fishInGroup(g).length + '鱼共组' : ''}` }) : h('div', { class: 'muted', style: { fontSize: '11px' }, text: '未配置' })),
+            cfg ? h('div', { class: 'muted', style: { fontSize: '11px' }, text: `${MODE_NAME[cfg.mode]} · w${cfg.weight}${cfg.mode === 'area' ? ' · ' + cfg.cells.size + t('admin.ecology.text_155') : ''}${g ? ' · ' + fishInGroup(g).length + t('admin.ecology.text_156') : ''}` }) : h('div', { class: 'muted', style: { fontSize: '11px' }, text: t('admin.ecology.text_157') })),
           h('span', { class: 'muted small', text: on ? '✓' : '' }));
       }));
     };
-    const search = h('input', { class: 'input', placeholder: '筛选鱼种', oninput: (e) => { S.filter = e.target.value; drawList(); } });
+    const search = h('input', { class: 'input', placeholder: t('admin.ecology.text_158'), oninput: (e) => { S.filter = e.target.value; drawList(); } });
 
     // 鱼饵页：筛选出的饵可拖到地图格，或点选后用鼠标箭头点格子查询。
     const baitList = h('div', { class: 'list', style: { maxHeight: 'calc(100vh - 380px)', overflow: 'auto' } });
@@ -1297,15 +1310,15 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         bp.cat = Number(e.target.value) || 0; bp.sub = 0;
         try { await loadBaitItems(); } catch (err) { toast(errText(err), 'bad'); }
       } },
-        h('option', { value: '0', text: '全部大类', selected: !bp.cat }),
-        ...bp.categories.map((c) => h('option', { value: String(c.key), text: `${c.label}（${c.count}）`, selected: bp.cat === c.key })));
+        h('option', { value: '0', text: t('admin.ecology.text_159'), selected: !bp.cat }),
+        ...bp.categories.map((c) => h('option', { value: String(c.key), text: t('admin.common.label_count', { label: c.label_key ? t(c.label_key) : tr(c.label), count: c.count }), selected: bp.cat === c.key })));
       const subSel = h('select', { class: 'select', style: { minWidth: '132px' }, onchange: async (e) => {
         bp.sub = Number(e.target.value) || 0;
         try { await loadBaitItems(); } catch (err) { toast(errText(err), 'bad'); }
       } },
-        h('option', { value: '0', text: '全部系列', selected: !bp.sub }),
-        ...((cat && cat.children) || []).map((s) => h('option', { value: String(s.sub), text: `${s.label}（${s.count}）`, selected: bp.sub === s.sub })));
-      const qInput = h('input', { class: 'input', placeholder: '搜索饵名 / item_id', value: bp.q, style: { width: '100%' }, onchange: async (e) => {
+        h('option', { value: '0', text: t('admin.ecology.text_160'), selected: !bp.sub }),
+        ...((cat && cat.children) || []).map((s) => h('option', { value: String(s.sub), text: t('admin.common.label_count', { label: s.label_key ? t(s.label_key) : tr(s.label), count: s.count }), selected: bp.sub === s.sub })));
+      const qInput = h('input', { class: 'input', placeholder: t('admin.ecology.text_161'), value: bp.q, style: { width: '100%' }, onchange: async (e) => {
         bp.q = e.target.value.trim();
         try { await loadBaitItems(); } catch (err) { toast(errText(err), 'bad'); }
       } });
@@ -1316,12 +1329,12 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         const on = bp.selected && bp.selected.item_id === b.item_id;
         return h('div', {
           class: 'list-item clickable' + (on ? ' on' : ''), draggable: 'true',
-          title: '拖到地图格子直接查鱼情；或点选后用左侧鼠标箭头点格子',
+          title: t('admin.ecology.text_162'),
           style: { padding: '6px 9px', gap: '8px', alignItems: 'center', cursor: 'grab' },
           onclick: () => {
             bp.selected = on ? null : b;
             drawBaitList();
-            toast(on ? '已取消选饵' : `已选中鱼饵：${b.name_zh || b.item_id}，点地图格子或拖到格子上查询`);
+            toast(on ? t('admin.ecology.text_163') : t('admin.ecology.text_164', { v0: b.name_zh || b.item_id }));
           },
           ondragstart: (e) => {
             e.dataTransfer.setData(DRAG_BAIT, JSON.stringify({ item_id: b.item_id, name_zh: b.name_zh || b.item_id }));
@@ -1333,12 +1346,12 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
           h('span', { style: { width: '10px', height: '10px', borderRadius: '3px', background: b.category === 17 ? '#4d96ff' : '#ff9f43', display: 'inline-block', flex: 'none' } }),
           h('div', { class: 'grow', style: { minWidth: 0 } },
             h('div', { class: 'small', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, text: b.name_zh || b.item_id }),
-            h('div', { class: 'muted', style: { fontSize: '11px' }, text: `${b.category_name || (b.category === 17 ? '拟饵' : '饵料')} · ${b.sub_label || ''}${on ? ' · 已选中' : ''}` })),
+            h('div', { class: 'muted', style: { fontSize: '11px' }, text: `${tr(b.category_name) || (b.category === 17 ? t('admin.bait.t170') : t('admin.bait.t289'))} · ${tr(b.sub_label || '')}${on ? t('admin.ecology.text_167') : ''}` })),
           h('span', { class: 'muted small', text: on ? '✓' : '⠿' }));
       });
-      if (bp.loading) rows.unshift(h('div', { class: 'muted small', style: { padding: '8px' }, text: '正在加载鱼饵目录…' }));
-      else if (!rows.length) rows.push(h('div', { class: 'muted small', style: { padding: '8px' }, text: '没有匹配的鱼饵，试试改大类/系列或搜索关键字。' }));
-      if (bp.items.length > 200) rows.push(h('div', { class: 'muted small', style: { padding: '8px' }, text: `只显示前 200 条（共 ${bp.items.length} 条），可继续用上面的筛选缩小范围。` }));
+      if (bp.loading) rows.unshift(h('div', { class: 'muted small', style: { padding: '8px' }, text: t('admin.ecology.text_168') }));
+      else if (!rows.length) rows.push(h('div', { class: 'muted small', style: { padding: '8px' }, text: t('admin.ecology.text_169') }));
+      if (bp.items.length > 200) rows.push(h('div', { class: 'muted small', style: { padding: '8px' }, text: t('admin.ecology.text_170', { v0: bp.items.length }) }));
       baitList.replaceChildren(...rows);
     }
     async function loadBaitItems() {
@@ -1354,11 +1367,11 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       } catch (e) { toast(errText(e), 'bad'); bp.items = []; }
       bp.loading = false; drawBaitList();
     }
-    baitFilterEls = h('div', { class: 'zsec', style: { gap: '8px' } }, h('div', { class: 'zsec-title', text: '鱼饵筛选' }));
+    baitFilterEls = h('div', { class: 'zsec', style: { gap: '8px' } }, h('div', { class: 'zsec-title', text: t('admin.ecology.text_171') }));
     drawBaitList();
     ensureInspectCatalog().then(drawBaitList).catch(() => {});
     const baitPane = h('div', { class: 'zside-body', style: { display: S.rightTab === 'bait' ? '' : 'none' } },
-      h('div', { class: 'help', text: '筛出鱼饵后可以①直接把条目拖到地图上的有效水域格，②点选条目后用左侧鼠标箭头点格子。两种操作都会打开同一个鱼情浮框，显示这款饵在该格对应的鱼种、真实权重与抽中比例；也可以把饵条目拖到已打开的浮框里直接刷新。' }),
+      h('div', { class: 'help', text: t('admin.ecology.text_172') }),
       baitFilterEls,
       h('div', { class: 'card' }, baitList));
 
@@ -1366,26 +1379,26 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     const waterPanel = h('div', { class: 'zsec' });
     drawWaterPanel = () => {
       const seg = segmented(WATER.map((w) => [w.key, w.label]), S.waterKind, (v) => { S.waterKind = v; drawWaterPanel(); });
-      const depthVal = h('span', { class: 'muted small', text: `水深 ${S.waterDepth} m（alpha ${S.waterDepth}）` });
+      const depthVal = h('span', { class: 'muted small', text: t('admin.ecology.text_173', { v0: S.waterDepth, v1: S.waterDepth }) });
       const depth = h('input', { type: 'range', min: '1', max: '255', value: String(S.waterDepth), style: { width: '100%' }, oninput: (e) => {
         S.waterDepth = Number(e.target.value);
-        depthVal.textContent = `水深 ${S.waterDepth} m（alpha ${S.waterDepth}）`;
+        depthVal.textContent = t('admin.ecology.text_173', { v0: S.waterDepth, v1: S.waterDepth });
       } });
       waterPanel.replaceChildren(
-        h('div', { class: 'zsec-title' }, '水域属性', h('span', { class: 'muted small', style: { marginLeft: '8px' }, text: `${S.water.size} 格${S.waterDirty ? ' · 未保存' : ''}` })),
-        h('div', { class: 'help', text: '用左侧画笔在地图上涂水面；绿色=流动河水、蓝色=海水、棕色=单独池塘、黄色=不流动的断头河。水域是鱼群落点的范围：全域鱼热点只能涂在水域格内，水域更新会自动裁掉落在水外的热点。没涂水域的地图视为全图水域。画笔大小在左侧工具栏下方，与鱼群画笔共用。' }),
-        h('div', { class: 'field' }, h('label', {}, '水域类型'), seg),
-        h('div', { class: 'field' }, h('label', {}, '水深（1 单位 = 1 米，对应 alpha 0–255）'), depth, depthVal));
+        h('div', { class: 'zsec-title' }, t('admin.ecology.text_174'), h('span', { class: 'muted small', style: { marginLeft: '8px' }, text: t('admin.ecology.text_175', { v0: S.water.size, v1: S.waterDirty ? t('admin.ecology.text_176') : '' }) })),
+        h('div', { class: 'help', text: t('admin.ecology.text_177') }),
+        h('div', { class: 'field' }, h('label', {}, t('admin.ecology.text_178')), seg),
+        h('div', { class: 'field' }, h('label', {}, t('admin.ecology.text_179')), depth, depthVal));
     };
 
     // 当前选中鱼的属性面板
     const props = h('div', { class: 'zsec' });
     const drawProps = () => {
-      if (!S.active) { props.replaceChildren(h('div', { class: 'muted small', text: '选中一条或多条鱼后可设置分布模式、基础权重、热点倍率与颜色（只作用于最后选中的鱼）；在地图上涂色会同步写到所有选中的鱼，并自动切到区域模式。' })); return; }
+      if (!S.active) { props.replaceChildren(h('div', { class: 'muted small', text: t('admin.ecology.text_180') })); return; }
       const key = S.active;
       let cfg = S.cfg.get(key);
       if (!cfg) { cfg = freshCfg(key); S.cfg.set(key, cfg); }
-      const modeSeg = segmented([['global', '全域'], ['deep', '深水'], ['area', '区域']], cfg.mode, (v) => {
+      const modeSeg = segmented([['global', t('admin.ecology.text_012')], ['deep', t('admin.ecology.text_013')], ['area', t('admin.ecology.text_014')]], cfg.mode, (v) => {
         cfg.mode = v;
         // 切模式后原热点格可能不再合法（区域鱼热点须在活动区内）：切到区域时
         // 裁掉活动区外的热点；全域/深水时热点须在水域内，水域为空则全图皆水域。
@@ -1407,8 +1420,8 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         hotWeightInput.value = String(info && Number.isFinite(info.cap) ? info.hotWeight : r2n(base * Math.max(1, Number(boostInput.value) || 1)));
         clampHelp.textContent = !info || !Number.isFinite(info.cap) ? ''
           : info.eff >= info.set - 1e-9
-            ? `生效倍率 ${info.eff}（上限 ${info.cap}）：热点格实际权重 ${info.hotWeight}，非热点格最低权重 ${info.coldWeight}（≥1）。改基础权重会同步刷新两档权重。`
-            : `⚠ 最低权重上限 ${info.cap}：设定 ${info.set} 倍会截到 ${info.eff} 倍；热点格实际 ${info.hotWeight}（${info.sampleHot}×${info.eff}，小数由此而来），非热点格最低 ${info.coldWeight}。要让 ${info.set} 倍完整生效，请减少热点格或扩大活动区。`;
+            ? t('admin.ecology.text_181', { v0: info.eff, v1: info.cap, v2: info.hotWeight, v3: info.coldWeight })
+            : t('admin.ecology.text_182', { v0: info.cap, v1: info.set, v2: info.eff, v3: info.hotWeight, v4: info.sampleHot, v5: info.eff, v6: info.coldWeight, v7: info.set });
       };
       const baseInput = h('input', { class: 'input num', type: 'number', min: '1', max: String(W_MAX), step: '1', value: String(cfg.weight),
         oninput: refreshHotWeight, onchange: (e) => {
@@ -1428,7 +1441,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       } });
       const colorRow = h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } },
         ...PALETTE.map((c, i) => h('button', {
-          type: 'button', title: PALETTE_LABEL[i], 'aria-label': '颜色 ' + PALETTE_LABEL[i],
+          type: 'button', title: PALETTE_LABEL[i], 'aria-label': t('admin.ecology.text_183') + PALETTE_LABEL[i],
           style: { width: '22px', height: '22px', borderRadius: '5px', border: cfg.color.toLowerCase() === c.toLowerCase() ? '2px solid #fff' : '1px solid var(--line)', background: c, cursor: 'pointer' },
           onclick: () => { cfg.color = c; cfg.touched = true; markDirty(); drawProps(); drawPaint(); drawActive(); drawList(); },
         })));
@@ -1469,7 +1482,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         if (cfg.points.delete(ck)) {
           if (S.hoverPoint === ck) S.hoverPoint = null;
           cfg.touched = true; markDirty(); drawActive(); drawTop(); refreshProps(); updateSideStats();
-          toast('已删除 1 个证据点位，已自动保存');
+          toast(t('admin.ecology.text_184'));
         }
       };
       const pointRows = pointSorted.length
@@ -1478,37 +1491,37 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
           const row = h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '8px', padding: '3px 0', borderTop: '1px solid var(--line)', cursor: 'default' },
             onmouseenter: () => { S.hoverPoint = ck; row.style.background = 'var(--accent-soft)'; drawTop(); },
             onmouseleave: () => { if (S.hoverPoint === ck) S.hoverPoint = null; row.style.background = ''; drawTop(); } },
-            h('span', { class: 'mono small', text: `格 (${gx}, ${gz})` }),
-            h('button', { type: 'button', class: 'btn ghost sm', title: '删除这个点位', 'aria-label': '删除点位 ' + ck, style: { padding: '0 8px', color: '#f08a97' }, onclick: () => removePoint(ck) }, '×'));
+            h('span', { class: 'mono small', text: t('admin.ecology.text_185', { v0: gx, v1: gz }) }),
+            h('button', { type: 'button', class: 'btn ghost sm', title: t('admin.ecology.text_186'), 'aria-label': t('admin.ecology.text_187') + ck, style: { padding: '0 8px', color: '#f08a97' }, onclick: () => removePoint(ck) }, '×'));
           return row;
         })
-        : [h('div', { class: 'muted small', text: '暂无证据点位（用左侧「证据点位」工具在地图上标注，白心黑环，纯视觉）' })];
+        : [h('div', { class: 'muted small', text: t('admin.ecology.text_188') })];
       const pointDropdown = h('details', { class: 'advanced', style: { marginTop: '8px' }, open: S.pointListOpen || null,
         ontoggle: (e) => { S.pointListOpen = e.currentTarget.open; if (!e.currentTarget.open && S.hoverPoint) { S.hoverPoint = null; drawTop(); } } },
-        h('summary', {}, `证据点位列表 `, h('small', { text: `（${pointSorted.length} 个；悬停定位地图，点 X 删除）` })),
+        h('summary', {}, t('admin.ecology.text_189'), h('small', { text: t('admin.ecology.text_190', { v0: pointSorted.length }) })),
         h('div', { style: { paddingTop: '6px' } }, ...pointRows));
       props.replaceChildren(
         h('div', { class: 'zsec-title', text: fishName.get(key) || key }),
-        h('div', { class: 'muted small', style: { marginBottom: '8px' }, text: `已选中 ${S.sel.size} 条鱼 · 属性只改当前鱼；涂色会同步写到所有选中的鱼（活动区涂色自动切到区域模式）` }),
-        h('div', { class: 'field', style: { marginBottom: '10px' } }, h('label', { text: '分布模式' }), modeSeg,
-          h('div', { class: 'help', text: cfg.mode === 'global' ? '全域：全图按该权重均匀出这条鱼。' : cfg.mode === 'deep' ? '深水：落点水深达阈值才出（水深为服务端模拟值）。' : '区域：只在图上涂过的活动区格按格权重出鱼。' })),
-        cfg.mode === 'deep' ? h('div', { class: 'field', style: { marginBottom: '10px' } }, h('label', { text: '水深阈值（米）' }), deepInput,
-          h('div', { class: 'help', text: '落点水深 ≥ 此值才出这条鱼。' })) : null,
-        h('div', { class: 'field', style: { marginBottom: '10px' } }, h('label', { text: `基础权重（≤${W_MAX}） × 生效倍率 = 热点权重（只读）` }),
+        h('div', { class: 'muted small', style: { marginBottom: '8px' }, text: t('admin.ecology.text_191', { v0: S.sel.size }) }),
+        h('div', { class: 'field', style: { marginBottom: '10px' } }, h('label', { text: t('admin.ecology.text_192') }), modeSeg,
+          h('div', { class: 'help', text: cfg.mode === 'global' ? t('admin.ecology.text_193') : cfg.mode === 'deep' ? t('admin.ecology.text_194') : t('admin.ecology.text_195') })),
+        cfg.mode === 'deep' ? h('div', { class: 'field', style: { marginBottom: '10px' } }, h('label', { text: t('admin.ecology.text_196') }), deepInput,
+          h('div', { class: 'help', text: t('admin.ecology.text_197') })) : null,
+        h('div', { class: 'field', style: { marginBottom: '10px' } }, h('label', { text: t('admin.ecology.text_198', { v0: W_MAX }) }),
           h('div', { class: 'row', style: { gap: '6px', alignItems: 'flex-end', flexWrap: 'wrap' } },
-            h('div', { style: { width: '76px' } }, h('div', { class: 'muted small', text: '基础权重' }), baseInput),
+            h('div', { style: { width: '76px' } }, h('div', { class: 'muted small', text: t('admin.ecology.text_199') }), baseInput),
             h('span', { class: 'mono', style: { paddingBottom: '6px' }, text: '×' }),
-            h('div', { style: { width: '76px' } }, h('div', { class: 'muted small', text: '热点倍率' }), boostInput),
+            h('div', { style: { width: '76px' } }, h('div', { class: 'muted small', text: t('admin.ecology.text_200') }), boostInput),
             h('span', { class: 'mono', style: { paddingBottom: '6px' }, text: '=' }),
-            h('div', { style: { width: '92px' } }, h('div', { class: 'muted small', text: '热点权重（只读）' }), hotWeightInput),
+            h('div', { style: { width: '92px' } }, h('div', { class: 'muted small', text: t('admin.ecology.text_201') }), hotWeightInput),
           ),
-          h('div', { class: 'help', text: `基础权重决定这条鱼在格子里的数量（1–${W_MAX}，只有它有上限）；热点倍率没有固定上限，但已有热点区时会被动态封顶：必须保证非热点格折算后权重不低于 1。热点权重 = 基础权重 × 生效倍率，是只读计算值、只用于手涂热点格的零和聚团。改基础权重会同步刷新热点格与非热点格的实际权重。没有热点区时倍率按 1 显示；涂了热点格会自动回读真实分档（普通鱼 12），手改过的倍率会保留。` }),
+          h('div', { class: 'help', text: t('admin.ecology.text_202', { v0: W_MAX }) }),
           clampHelp,
         ),
-        h('div', { class: 'field', style: { marginBottom: '10px' } }, h('label', { text: '涂色' }), colorRow),
-        h('div', { class: 'field' }, h('label', { text: '热点区（手涂聚团）' }),
-          h('div', { class: 'row', style: { gap: '8px', alignItems: 'center', marginBottom: '6px' } }, zoneToggle, h('span', { class: 'muted small', text: cfg.zoneEnabled !== false ? '已启用热点区' : '已关闭热点区' })),
-          h('div', { class: 'help', text: `当前已涂 ${zoneCount} 个热点格；用左侧「热点区画笔」在地图上涂/擦（涂格即自动启用热点区）。聚团是零和的：热点格按生效倍率升高、其余格等比例压低，这条鱼在水域里的总数不变。硬约束：任何鱼在自己活动区的非热点格权重不得低于 1——继续涂热点或把倍率调过高都会被拦下并提示；因此热点格实际权重可能是两位小数。环境只改咬钩意愿不改位置。默认倍率按稀有度分档（极其罕见×3、罕见×6、普通×12），上方第二个输入框可手改（改高会被自动截到上限）。` }),
+        h('div', { class: 'field', style: { marginBottom: '10px' } }, h('label', { text: t('admin.ecology.text_203') }), colorRow),
+        h('div', { class: 'field' }, h('label', { text: t('admin.ecology.text_204') }),
+          h('div', { class: 'row', style: { gap: '8px', alignItems: 'center', marginBottom: '6px' } }, zoneToggle, h('span', { class: 'muted small', text: cfg.zoneEnabled !== false ? t('admin.ecology.text_205') : t('admin.ecology.text_206') })),
+          h('div', { class: 'help', text: t('admin.ecology.text_207', { v0: zoneCount }) }),
           pointDropdown,
         ),
       );
@@ -1526,7 +1539,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         await post('/api/tunables', { key, value: String(value) });
         zoneTunables[key] = String(value);
         refreshInspectIfOpen();
-        toast('已生效；判鱼侧约 30 秒内同步');
+        toast(t('admin.ecology.text_208'));
       } catch (e) {
         toast(errText(e), 'bad');
         drawZoneSec();
@@ -1535,9 +1548,9 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     const drawZoneSec = () => {
       if (!zoneTunablesLoaded) {
         zoneSec.replaceChildren(
-          h('div', { class: 'zsec-title' }, '热点区（生态聚团）'),
-          h('div', { class: 'help', text: zoneTunablesError ? '运行参数读取失败，不能安全显示或修改生态开关。' : '正在读取运行参数…' }),
-          zoneTunablesError ? btn('重试', () => loadZoneTunables(), 'sm') : null);
+          h('div', { class: 'zsec-title' }, t('admin.ecology.text_209')),
+          h('div', { class: 'help', text: zoneTunablesError ? t('admin.ecology.text_210') : t('admin.ecology.text_211') }),
+          zoneTunablesError ? btn(t('admin.hooks.t495'), () => loadZoneTunables(), 'sm') : null);
         return;
       }
       const on = (key, def) => String(zoneTunables[key] ?? def) === '1';
@@ -1550,17 +1563,17 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
           await setZoneTunable(key, v);
         } }));
       zoneSec.replaceChildren(
-        h('div', { class: 'zsec-title' }, '热点区（生态聚团）'),
-        h('div', { class: 'help', text: '生态化发鱼分两层：①零和恒定控制——基础权重经手涂热点、窝料各做一次零和搬运，总权重（抽象鱼数）守恒；②实际鱼权重——拿零和结果叠钓点、天气、水温、昼夜、拟饵等，得到落饵点真实在场的鱼，再按食性分档抽吃饵鱼。环境只改咬钩意愿，不参与第一层、不改鱼的位置；热点唯一来源是画笔手涂格，无自动选块/重掷。' }),
+        h('div', { class: 'zsec-title' }, t('admin.ecology.text_209')),
+        h('div', { class: 'help', text: t('admin.ecology.text_213') }),
         h('div', { class: 'field' }, h('label', { class: 'muted small' },
-          h('input', { type: 'checkbox', checked: on('bait_first_roll_enabled', 0), onchange: (e) => setZoneTunable('bait_first_roll_enabled', e.target.checked ? '1' : '0') }), ' 启用饵优先发鱼链（默认关闭）')),
+          h('input', { type: 'checkbox', checked: on('bait_first_roll_enabled', 0), onchange: (e) => setZoneTunable('bait_first_roll_enabled', e.target.checked ? '1' : '0') }), t('admin.ecology.text_214'))),
         h('div', { class: 'field' }, h('label', { class: 'muted small' },
-          h('input', { type: 'checkbox', checked: on('fish_active_zone_enabled', 0), onchange: (e) => setZoneTunable('fish_active_zone_enabled', e.target.checked ? '1' : '0') }), ' 启用热点区聚团')),
-        numRow('fish_active_zone_boost', '兜底热点倍率（查不到分档时用，默认 12；倍率不设上限）', 1, 1000000, 0.1, 12),
+          h('input', { type: 'checkbox', checked: on('fish_active_zone_enabled', 0), onchange: (e) => setZoneTunable('fish_active_zone_enabled', e.target.checked ? '1' : '0') }), t('admin.ecology.text_215'))),
+        numRow('fish_active_zone_boost', t('admin.ecology.text_216'), 1, 1000000, 0.1, 12),
         h('div', { class: 'field', style: { marginTop: '8px' } }, h('label', { class: 'muted small' },
-          h('input', { type: 'checkbox', checked: on('bait_first_denom_floor_enabled', 0), onchange: (e) => setZoneTunable('bait_first_denom_floor_enabled', e.target.checked ? '1' : '0') }), ' 启用总权重下限（默认关闭）')),
-        numRow('bait_first_denom_floor', '总权重下限（默认 124，需先开启开关）', 1, 100000, 1, 124),
-        h('div', { class: 'help', text: '饵优先发鱼链默认关闭，确认迁移、区域名册和鱼口门都符合预期后再开启。默认热点倍率按 (水域,鱼种) 权重稀有度分档：1–5 极其罕见×3、6–12 罕见×6、13+ 普通×12；查不到时按兜底值，单鱼可在上方属性栏手改且分档标签不变。已有热点区时倍率动态封顶，保证非热点格权重不低于 1，判鱼折算也按同一口径截断。区域鱼热点须至少留 1 格活动区在热点之外；全域鱼热点落在已涂水域内（水域更新会裁掉水外热点）。概率分母是落饵点全部在场鱼的权重和（含不吃这款饵的鱼），分子才是吃饵鱼份额；总权重下限默认关闭，开启后分母不足下限时按下限算，模拟鱼少区域鱼口下降。' }));
+          h('input', { type: 'checkbox', checked: on('bait_first_denom_floor_enabled', 0), onchange: (e) => setZoneTunable('bait_first_denom_floor_enabled', e.target.checked ? '1' : '0') }), t('admin.ecology.text_217'))),
+        numRow('bait_first_denom_floor', t('admin.ecology.text_218'), 1, 100000, 1, 124),
+        h('div', { class: 'help', text: t('admin.ecology.text_219') }));
     };
     refreshZoneSec = drawZoneSec;
     loadZoneTunables = () => {
@@ -1591,17 +1604,17 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     updateSideStats();
     drawList(); drawProps(); drawZoneSec(); drawWaterPanel();
 
-    const resetBtn = btn('清空此图', async () => {
+    const resetBtn = btn(t('admin.ecology.text_220'), async () => {
       const ok = await confirmClear();
       if (!ok) return;
       try {
         await post('/api/fish/paint/clear', { loc });
         S.cfg.clear(); S.dirty = false; renderSide(); drawPaint(); updateSideStats();
         refreshInspectIfOpen();
-        toast('已清空此图的画笔配置');
+        toast(t('admin.ecology.text_221'));
       } catch (e) { toast(errText(e), 'bad'); }
     }, 'danger sm', { icon: 'trash' });
-    const syncBtn = btn('同步默认权重', () => {
+    const syncBtn = btn(t('admin.ecology.text_222'), () => {
       let fishes = 0, cells = 0;
       for (const cfg of S.cfg.values()) {
         if (cfg.mode !== 'area' || !cfg.cells.size) continue;
@@ -1612,17 +1625,17 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         }
         if (changed) { cfg.touched = true; fishes++; }
       }
-      if (!fishes) { toast('没有需要同步的区域格子', 'bad'); return; }
+      if (!fishes) { toast(t('admin.ecology.text_223'), 'bad'); return; }
       markDirty(); drawPaint(); updateSideStats();
-      toast(`已把 ${fishes} 条鱼的 ${cells} 格改为各自默认权重，正在自动保存`);
-    }, 'sm', { title: '修复旧数据：此前多选涂色曾把所有鱼统一写成 30，点此按每条鱼属性里的默认权重重设已涂格' });
-    const hotBtn = btn('按渔获点预标活动区', async () => {
+      toast(t('admin.ecology.text_224', { v0: fishes, v1: cells }));
+    }, 'sm', { title: t('admin.ecology.text_225') });
+    const hotBtn = btn(t('admin.ecology.text_226'), async () => {
       const keys = S.sel.size ? [...S.sel] : (S.active ? [S.active] : []);
-      if (!keys.length) { toast('先在左侧鱼列表里选中鱼', 'bad'); return; }
+      if (!keys.length) { toast(t('admin.ecology.text_227'), 'bad'); return; }
       const ok = await new Promise((resolve) => {
-        dialog({ title: '按历史渔获点预标活动区？', desc: '把选中鱼的历史渔获点位预标成活动区格（不是热点格）：次数 ≥8 标 3×3，其余标单格；合并进已有涂色，不删除已有格子。预标后自动写入，可再手动微调。', actions: [
-          { label: '取消', kind: 'ghost', onClick: () => resolve(false) },
-          { label: '预标', kind: 'primary', onClick: () => resolve(true) },
+        dialog({ title: t('admin.ecology.text_228'), desc: t('admin.ecology.text_229'), actions: [
+          { label: t('admin.hooks.cancel'), kind: 'ghost', onClick: () => resolve(false) },
+          { label: t('admin.ecology.text_230'), kind: 'primary', onClick: () => resolve(true) },
         ], onClose: () => resolve(false) });
       });
       if (!ok) return;
@@ -1643,31 +1656,31 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
           }
           if (changed) { cfg.touched = true; fishes++; }
         }
-        if (!fishes) { toast('选中的鱼没有历史渔获点数据', 'bad'); return; }
+        if (!fishes) { toast(t('admin.ecology.text_231'), 'bad'); return; }
         markDirty(); drawPaint(); if (refreshProps) refreshProps(); updateSideStats();
-        toast(`已为 ${fishes} 条鱼预标 ${cells} 格活动区，正在自动保存`);
+        toast(t('admin.ecology.text_232', { v0: fishes, v1: cells }));
       } catch (e) { toast(errText(e), 'bad'); }
-    }, 'sm', { title: '用服务端历史渔获点位给选中的鱼预标活动区格（非热点格），改动会自动写入' });
-    const saveBtn = btn('保存', saveAll, 'primary');
-    const clearWaterBtn = btn('清除水域', async () => {
-      const ok = await new Promise((resolve) => dialog({ title: '清除本图水域标记？', desc: '清掉后本图视为全图水域，全域鱼热点不再受水域裁剪。', actions: [
-        { label: '取消', kind: 'ghost', onClick: () => resolve(false) },
-        { label: '清除', kind: 'danger', onClick: () => resolve(true) },
+    }, 'sm', { title: t('admin.ecology.text_233') });
+    const saveBtn = btn(t('admin.bait.save_5'), saveAll, 'primary');
+    const clearWaterBtn = btn(t('admin.ecology.text_235'), async () => {
+      const ok = await new Promise((resolve) => dialog({ title: t('admin.ecology.text_236'), desc: t('admin.ecology.text_237'), actions: [
+        { label: t('admin.hooks.cancel'), kind: 'ghost', onClick: () => resolve(false) },
+        { label: t('admin.ecology.text_238'), kind: 'danger', onClick: () => resolve(true) },
       ], onClose: () => resolve(false) }));
       if (!ok) return;
       try {
         await post('/api/fish/water', { loc, cells: [] });
         await loadWater();
-        toast('已清除水域标记，本图按全图水域处理');
+        toast(t('admin.ecology.text_239'));
       } catch (e) { toast(errText(e), 'bad'); }
     }, 'danger sm', { icon: 'trash' });
-    const waterSaveBtn = btn('保存水域', saveWater, 'primary sm');
-    const waterVisBtn = btn(S.waterVisible ? '隐藏水域' : '显示水域', () => {
+    const waterSaveBtn = btn(t('admin.ecology.text_240'), saveWater, 'primary sm');
+    const waterVisBtn = btn(S.waterVisible ? t('admin.ecology.text_241') : t('admin.ecology.text_242'), () => {
       S.waterVisible = !S.waterVisible;
-      waterVisBtn.textContent = S.waterVisible ? '隐藏水域' : '显示水域';
+      waterVisBtn.textContent = S.waterVisible ? t('admin.ecology.text_241') : t('admin.ecology.text_242');
       waterVisBtn.classList.toggle('primary', S.waterVisible);
       drawWater();
-    }, S.waterVisible ? 'sm primary' : 'sm', { title: '在鱼群地图上开关已编辑的水域（斜线填充）' });
+    }, S.waterVisible ? 'sm primary' : 'sm', { title: t('admin.ecology.text_243') });
 
     // 整图配置导入/导出：导出写到地图贴图同级的 ref/fish_paint 或 ref/water_paint，
     // 导入读本地 JSON 并覆盖当前地图；两种画笔共用这组按钮，按 format 分流。
@@ -1678,16 +1691,16 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       let payload;
       try {
         payload = JSON.parse(await f.text());
-      } catch (err) { toast('JSON 解析失败：' + errText(err), 'bad'); e.target.value = ''; return; }
+      } catch (err) { toast(t('admin.ecology.text_244') + errText(err), 'bad'); e.target.value = ''; return; }
       const fishFile = payload && payload.format === 'rf4-fish-paint';
       const waterFile = payload && payload.format === 'rf4-water-paint';
-      if (!fishFile && !waterFile) { toast('不是画笔导出的 JSON（format 字段不正确）', 'bad'); e.target.value = ''; return; }
+      if (!fishFile && !waterFile) { toast(t('admin.ecology.text_245'), 'bad'); e.target.value = ''; return; }
       const ok = await new Promise((resolve) => dialog({
-        title: '导入并覆盖当前地图配置？',
-        desc: `将从 ${f.name} 导入${fishFile ? '鱼群' : '水域'}配置，覆盖当前地图「${loc}」的现有配置，不能撤销。建议先点「导出 JSON」备份。`,
+        title: t('admin.ecology.text_246'),
+        desc: t('admin.ecology.text_247', { v0: f.name, v1: fishFile ? t('admin.ecology.text_248') : t('admin.shop.waters_4'), v2: loc }),
         actions: [
-          { label: '取消', kind: 'ghost', onClick: () => resolve(false) },
-          { label: '导入覆盖', kind: 'danger', onClick: () => resolve(true) },
+          { label: t('admin.hooks.cancel'), kind: 'ghost', onClick: () => resolve(false) },
+          { label: t('admin.ecology.text_249'), kind: 'danger', onClick: () => resolve(true) },
         ],
         onClose: () => resolve(false),
       }));
@@ -1700,45 +1713,45 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
           S.dirty = false;
           await reload();
           refreshProps(); refreshList(); drawPaint(); drawActive(); updateSideStats();
-          toast(`已导入 ${res.rows ?? 0} 条鱼的配置`);
+          toast(t('admin.ecology.text_250', { v0: res.rows ?? 0 }));
         } else {
           S.waterDirty = false;
           await loadWater();
           await reload();
-          toast(`已导入 ${res.cells ?? 0} 格水域${Number(res.trim_cells) ? `，裁剪了 ${res.trim_cells} 个水外热点格` : ''}`);
+          toast(t('admin.ecology.text_251', { v0: res.cells ?? 0, v1: Number(res.trim_cells) ? t('admin.ecology.text_252', { v0: res.trim_cells }) : '' }));
         }
         refreshInspectIfOpen();
       } catch (err) { toast(errText(err), 'bad'); }
     });
-    const exportBtn = btn('导出 JSON', async () => {
+    const exportBtn = btn(t('admin.ecology.text_253'), async () => {
       try {
         const url = (isWater ? '/api/fish/water/export?loc=' : '/api/fish/paint/export?loc=') + encodeURIComponent(loc);
         const res = await api(url);
-        toast(`已导出 ${res.file}：${res.path}`);
+        toast(t('admin.ecology.text_254', { v0: res.file, v1: res.path }));
       } catch (err) { toast(errText(err), 'bad'); }
-    }, 'sm', { title: '把当前地图的完整配置写成 JSON 文件，放在地图贴图同级的 ref/fish_paint 或 ref/water_paint 文件夹，供其他玩家传递' });
-    const importBtn = btn('导入 JSON', () => fileInput.click(), 'sm', { title: '从本地 JSON 导入配置，覆盖当前地图的对应配置（会先弹窗确认）' });
+    }, 'sm', { title: t('admin.ecology.text_255') });
+    const importBtn = btn(t('admin.ecology.text_256'), () => fileInput.click(), 'sm', { title: t('admin.ecology.text_257') });
     if (isWater) {
       actions.replaceChildren(waterSaveBtn, clearWaterBtn, exportBtn, importBtn, fileInput);
       side.replaceChildren(
-        h('div', { class: 'zside-head' }, h('b', { class: 'grow', text: '水域画笔' }), badge(loc)),
+        h('div', { class: 'zside-head' }, h('b', { class: 'grow', text: t('admin.ecology.text_258') }), badge(tr(loc))),
         h('div', { class: 'zside-body' }, waterPanel,
-          callout('info', '绿色=流动河水、蓝色=海水、棕色=单独池塘、黄色=断头河；水深 1 单位 = 1 米，对应 alpha 0–255。水域决定鱼的落点范围：全域鱼热点只能涂在水域格内，保存水域时会自动裁掉落在水外的热点；没涂水域则视为全图水域。画笔大小在左侧工具栏下方调整，与鱼群画笔共用同一套笔刷。「导出 JSON」把整图水域写到地图贴图同级的 ref/water_paint 文件夹，「导入 JSON」用本地文件覆盖本图水域。')));
+          callout('info', t('admin.ecology.text_259'))));
     } else {
       actions.replaceChildren(saveBtn, resetBtn, syncBtn, hotBtn,
         h('div', { class: 'zmap-action-sep' }), exportBtn, importBtn, fileInput, waterVisBtn);
       const fishPane = h('div', { class: 'zside-body', style: { display: S.rightTab === 'fish' ? '' : 'none' } },
-          h('div', { class: 'zsec' }, h('div', { class: 'zsec-title', text: '画笔设置' }, statsEl), search, h('div', { class: 'card' }, list)),
+          h('div', { class: 'zsec' }, h('div', { class: 'zsec-title', text: t('admin.ecology.text_260') }, statsEl), search, h('div', { class: 'card' }, list)),
           props,
           zoneSec,
           callout('info', h('div', { style: { display: 'grid', gap: '6px' } },
-            h('div', { text: `① 权重：只有基础权重有上限 1–${W_MAX}，输入框直接填数，越高这条鱼越多（地图透明度 1→alpha 21、${W_MAX}→alpha 150）；热点倍率无固定上限但有动态上限——涂热点或调倍率都必须保证非热点格折算后权重不低于 1，超了就会被拦下并提示。热点权重 = 基础权重 × 生效倍率，是只读结果、不是独立参数；默认倍率按稀有度分档：极其罕见×3、罕见×6、普通×12；没有热点区的鱼显示 1，手改过的倍率会保留并照常参与计算。` }),
-            h('div', { text: '② 涂色：左侧切「活动区画笔 / 热点区画笔」——活动区涂这条鱼在哪些格出鱼（自动切区域模式），热点区涂零和聚团格；橡皮作用对象跟随当前画笔。先选鱼再涂，多选时各鱼按自己的基础权重落格；描窄河沟可切「单格」。' }),
-            h('div', { text: '③ 生态口径：第一层是基础权重经手涂热点与窝料的零和搬运，总权重（抽象鱼数）守恒、不造鱼；第二层拿零和结果叠钓点/天气/水温/昼夜/拟饵，得到落饵点真实在场的鱼，再按食性分档抽吃饵鱼。环境只改咬钩意愿不改鱼的位置；概率分母是落饵点全部在场鱼的权重和（含不吃这款饵的鱼），分子才是吃饵鱼份额。' }),
-            h('div', { text: '④ 热点规则：区域鱼热点只能涂在自己的活动区内，且至少留 1 格活动区在热点之外；全域/深水鱼热点只能涂在已涂水域格（水域更新会裁掉水外热点）。每条鱼可单独开关热点、单独改倍率。' }),
-            h('div', { text: '⑤ 点位与分组：白心黑环是每条鱼自身的官服证据点位，纯视觉提示、不与同科共享、不参与排布。鱼列表「分组」把同科鱼归到一起：同组共用涂色格与热点格，拆组只清归属不清数据，新组员自动继承组内数据。' }),
-            h('div', { text: '⑥ 鱼情查询：左侧鼠标箭头默认选中。右侧切「鱼种」页选一条鱼、或切「鱼饵」页筛出并选一款饵，再用箭头点地图上的有效水域格，即打开可拖动的鱼情浮框——选鱼时按好/中/差三档列出这条鱼在该格会吃的所有饵（含饵效强度、证据等级、官服占比、真实权重与抽中比例）；选饵时列出该饵在该格的适口鱼；都没选则展示本格全部在场鱼及真实权重。鱼饵条目也能直接拖到地图格、或拖到已打开的浮框里直接刷新；浮框里可删除鱼饵恢复点位鱼展示。浮框顶部常显格子映射坐标与本格总真实权重，可关闭、可拖动避让。' }),
-            h('div', { text: '⑦ 保存与交换：涂色/权重/热点/分组/点位/参数任何改动都会自动写库并让浮框重算，右侧「保存」只是离开页面时的兜底。「导出 JSON」写到 ref/fish_paint，「导入 JSON」用本地文件覆盖本图配置（兼容旧格式）。' }),
+            h('div', { text: t('admin.ecology.text_261', { v0: W_MAX, v1: W_MAX }) }),
+            h('div', { text: t('admin.ecology.text_262') }),
+            h('div', { text: t('admin.ecology.text_263') }),
+            h('div', { text: t('admin.ecology.text_264') }),
+            h('div', { text: t('admin.ecology.text_265') }),
+            h('div', { text: t('admin.ecology.text_266') }),
+            h('div', { text: t('admin.ecology.text_267') }),
           )));
       // 页签直接在右侧栏顶部自绘：不依赖通用 .tabs 样式，保证「鱼饵」始终可见可点。
       const rightTabBtns = {};
@@ -1768,11 +1781,11 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         class: 'zmap-right-tabs', role: 'tablist',
         style: { flex: 'none', display: 'flex', gap: '6px', padding: '8px 12px', borderBottom: '1px solid var(--line)', background: 'var(--surface-2)' },
       },
-        rightTabBtn('fish', '鱼种', SVG.fishSingle, '鱼种页：选鱼后点地图格子，查这条鱼的三档适口饵排名'),
-        rightTabBtn('bait', '鱼饵', SVG.bait, '鱼饵页：筛选并选中鱼饵，点格子或拖到地图查这款饵的适口鱼'));
+        rightTabBtn('fish', t('admin.players.fish_2'), SVG.fishSingle, t('admin.ecology.text_269')),
+        rightTabBtn('bait', t('admin.ecology.text_270'), SVG.bait, t('admin.ecology.text_271')));
       paintRightTabs();
       side.replaceChildren(
-        h('div', { class: 'zside-head' }, h('b', { class: 'grow', text: '鱼群画笔' }), badge(loc)),
+        h('div', { class: 'zside-head' }, h('b', { class: 'grow', text: t('admin.ecology.text_272') }), badge(tr(loc))),
         rightTabs, fishPane, baitPane);
     }
   }
@@ -1781,9 +1794,9 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     return new Promise((resolve) => {
       let settled = false;
       const done = (v) => { if (!settled) { settled = true; resolve(v); } };
-      dialog({ title: '清空整张地图的画笔配置？', desc: '这张地图所有鱼的画笔分布都会被删除，不能撤销。', actions: [
-        { label: '取消', kind: 'ghost', onClick: () => done(false) },
-        { label: '清空', kind: 'danger', onClick: () => done(true) },
+      dialog({ title: t('admin.ecology.text_273'), desc: t('admin.ecology.text_274'), actions: [
+        { label: t('admin.hooks.cancel'), kind: 'ghost', onClick: () => done(false) },
+        { label: t('admin.zones.empty'), kind: 'danger', onClick: () => done(true) },
       ], onClose: () => done(false) });
     });
   }
@@ -1806,7 +1819,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       }
       toSave.push([key, cfg]);
     }
-    if (!toSave.length && !toDelete.length) { toast('还没有实际改动任何鱼（只选中不算配置）', 'bad'); return; }
+    if (!toSave.length && !toDelete.length) { toast(t('admin.ecology.text_276'), 'bad'); return; }
     try {
       for (const [key, cfg] of toSave) {
         await post('/api/fish/paint', cfgBody(key, cfg));
@@ -1818,13 +1831,13 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       }
       if (saveSeq !== (S.changeSeq || 0)) {
         S.dirty = true;
-        toast('保存期间产生了新的修改，旧请求已提交，新改动仍保留为待保存', 'warn');
+        toast(t('admin.ecology.text_277'), 'warn');
         return;
       }
       S.dirty = false;
       refreshProps(); refreshList(); drawPaint(); drawActive(); updateSideStats();
       refreshInspectIfOpen();
-      toast(`已保存 ${toSave.length} 条鱼${toDelete.length ? '，删除 ' + toDelete.length + ' 条空配置' : ''}`);
+      toast(t('admin.ecology.text_278', { v0: toSave.length, v1: toDelete.length ? t('admin.ecology.text_279') + toDelete.length + t('admin.ecology.text_280') : '' }));
     } catch (e) { toast(errText(e), 'bad'); }
   }
 
@@ -1862,7 +1875,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
   let mapArea;
   if (canDraw) mapArea = h('div', { class: 'zmap-main' }, viewBar, mapBox);
   else mapArea = h('div', { class: 'zmap-main' }, viewBar,
-    callout('info', kind === 'sea' ? '挪威海不划分鱼群画笔，按全图鱼种出鱼。' : '这张地图没有可用的纸地图，无法在图上涂色。'));
+    callout('info', kind === 'sea' ? t('admin.ecology.text_281') : t('admin.ecology.text_282')));
   // VS 官方 theme-aerial.css 把 .zmap 强制改成单列，右侧详情栏会掉到底部；
   // 用专用 eco-zmap 类配合 app.css 末尾的兼容覆盖层，保证地图+右侧详情始终两列。
   return h('div', { class: 'zmap eco-zmap' + (canDraw ? '' : ' no-map') }, mapArea, inspectBox, side);

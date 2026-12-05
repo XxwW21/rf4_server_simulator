@@ -7,10 +7,19 @@
 <script>
 // 首屏前先恢复主题：样式表解析前就把 data-theme 挂到 <html> 上，
 // 避免刷新时先画浅色再跳成深色。取值与 app/main.js 的 THEME_KEY 保持一致。
+// 跟随系统时也设置 data-theme（light 或 dark），让 CSS 中硬编码颜色的覆盖规则
+// 能全部命中——theme-aerial.css 里大量规则只在 html[data-theme=dark] 下才变成正确值。
 (function () {
   try {
     var v = localStorage.getItem('rf4.theme');
-    if (v === 'light' || v === 'dark') document.documentElement.dataset.theme = v;
+    var root = document.documentElement;
+    if (v === 'light' || v === 'dark') {
+      root.dataset.theme = v;
+    } else {
+      // system（默认）或被写坏 → 跟随系统
+      var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      root.dataset.theme = prefersDark ? 'dark' : 'light';
+    }
   } catch (e) {}
 })();
 </script>

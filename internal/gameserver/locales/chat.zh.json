@@ -87,6 +87,8 @@
   "chat.error.gear_break_canceled": "【满红不爆】已取消装备破坏",
   "chat.error.gear_break": "断件处理失败，请重新取竿后重试",
   "chat.error.public_profile_read": "玩家档案读取失败",
+  "chat.error.card_album_read": "卡册记录读取失败",
+  "chat.happy_hour.started": "欢乐时光已激活",
   "chat.fish.escape.super_trophy": "超级稀有 ",
   "chat.fish.escape.trophy": "稀有 "
 }

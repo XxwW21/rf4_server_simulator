@@ -87,6 +87,8 @@
   "chat.error.gear_break_canceled": "[Gear protection] Equipment breakage canceled",
   "chat.error.gear_break": "Could not process broken gear. Re-equip the rod and try again",
   "chat.error.public_profile_read": "Could not load the player profile",
+  "chat.error.card_album_read": "Could not read the card album record",
+  "chat.happy_hour.started": "Happy Hour has started.",
   "chat.fish.escape.super_trophy": "super trophy ",
   "chat.fish.escape.trophy": "trophy "
 }

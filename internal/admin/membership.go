@@ -13,11 +13,11 @@ func (s *Server) handlePlayerMembership(w http.ResponseWriter, r *http.Request) 
 		ExpiresAt int64 `json:"expiresAt"`
 	}
 	if err := readJSON(r, &req); err != nil || req.UID <= 0 {
-		httpError(w, 400, "参数错误")
+		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
 	}
 	if err := s.db.SetMembership(r.Context(), req.UID, req.Kind, req.ExpiresAt, adminOf(r), time.Now().Unix()); err != nil {
-		httpError(w, 400, err.Error())
+		httpError(w, 400, err)
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true})

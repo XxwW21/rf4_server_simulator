@@ -1,33 +1,34 @@
+import { t } from '../i18n.js';
 // 商店：货架价格 / 库存。结构照演示页——hero + 二级页签 + 两栏（左表格右信息块）。
 import { h, apiList, post, errText, pageHead, work, ib, h2s, h3s, hint, kv, pill, empty, btn, confirmDialog, replaceHash, pushHash, setCrumbTail } from '../core.js';
 import gameStorePrices from './game-store.js';
 
 const plain = (c) => String(c / 100);
-const effective = (x) => `${plain(x.silver)} 银 / ${plain(x.gold)} 金 / ${x.stock} 件`;
+const effective = (x) => t('admin.shop.effective_values', { v0: plain(x.silver), v1: plain(x.gold), v2: x.stock });
 
 const STORE_KIND = [
-  [/^fishing_?store/, '渔具店'], [/^food_?store/, '食品店'], [/^tool_store/, '工具店'], [/^workshop/, '工坊'], [/^boatstation/, '船坞'],
-  [/^atm/, '取款机'], [/^admin/, '水域商店'], [/^monkeycola/, '饮料售货机'], [/^ny_?ba+za+r/i, '新年集市'], [/^cafestore/, '咖啡馆'],
-  [/^bakery/, '面包店'], [/^craft_baits/, '饵料制作'], [/^craft_lures/, '拟饵制作'], [/^farmstore/, '农场商店'], [/^fishstore/, '鱼店'],
-  [/^housestore/, '房屋商店'], [/^milkstore/, '乳品店'], [/^sawmill/, '锯木厂'], [/^mill/, '磨坊'], [/^paseka/, '养蜂场'],
-  [/^rentbike/, '租车'], [/^tours/, '旅行社'], [/^arbuz/, '西瓜摊'],
+  [/^fishing_?store/, t('admin.shop.t940')], [/^food_?store/, t('admin.shop.t941')], [/^tool_store/, t('admin.shop.t942')], [/^workshop/, t('admin.shop.t943')], [/^boatstation/, t('admin.shop.t944')],
+  [/^atm/, t('admin.shop.t945')], [/^admin/, t('admin.shop.waters')], [/^monkeycola/, t('admin.shop.t947')], [/^ny_?ba+za+r/i, t('admin.shop.t948')], [/^cafestore/, t('admin.shop.t949')],
+  [/^bakery/, t('admin.shop.t950')], [/^craft_baits/, t('admin.shop.t951')], [/^craft_lures/, t('admin.shop.t952')], [/^farmstore/, t('admin.shop.shop')], [/^fishstore/, t('admin.shop.t954')],
+  [/^housestore/, t('admin.shop.shop_2')], [/^milkstore/, t('admin.shop.t956')], [/^sawmill/, t('admin.shop.t957')], [/^mill/, t('admin.shop.t958')], [/^paseka/, t('admin.shop.t959')],
+  [/^rentbike/, t('admin.shop.t960')], [/^tours/, t('admin.shop.t961')], [/^arbuz/, t('admin.shop.t962')],
 ];
 const storeKind = (id) => (STORE_KIND.find(([re]) => re.test(id)) || [null, id])[1];
 
 // 物品类别：真服 item_id 前缀本身就带品类，按前缀读，不猜。
 const ITEM_KIND = [
-  [/^rod_/, '鱼竿'], [/^reel_/, '渔线轮'], [/^line_/, '鱼线'], [/^bait_boil/, '饵料'], [/^bait_/, '饵料'],
-  [/^lure_/, '拟饵'], [/^hook_/, '鱼钩'], [/^float_/, '浮漂'], [/^feeder/, '喂食器'], [/^container/, '容器'], [/^food_/, '食品'],
-  [/^papermap|^map_/, '地图'], [/^spare_/, '备件'], [/^tool_/, '工具'],
+  [/^rod_/, t('admin.shop.t963')], [/^reel_/, t('admin.shop.t964')], [/^line_/, t('admin.shop.t965')], [/^bait_boil/, t('admin.shop.t966')], [/^bait_/, t('admin.shop.t966')],
+  [/^lure_/, t('admin.shop.t968')], [/^hook_/, t('admin.shop.t969')], [/^float_/, t('admin.shop.t970')], [/^feeder/, t('admin.shop.t971')], [/^container/, t('admin.shop.t972')], [/^food_/, t('admin.shop.t973')],
+  [/^papermap|^map_/, t('admin.shop.t974')], [/^spare_/, t('admin.shop.t975')], [/^tool_/, t('admin.shop.t976')],
 ];
 const itemKind = (id) => (ITEM_KIND.find(([re]) => re.test(id || '')) || [null, ''])[1];
 
-const tabs = { price: '货架价格', stock: '库存' };
-const units = { silver: '银', gold: '金', stock: '件' };
-const fieldName = { silver: '银价', gold: '金币价', stock: '库存' };
+const tabs = { price: t('admin.shop.price'), stock: t('admin.shop.stock') };
+const units = { silver: t('admin.shop.t979'), gold: t('admin.shop.t980'), stock: t('admin.shop.t981') };
+const fieldName = { silver: t('admin.shop.t982'), gold: t('admin.shop.gold'), stock: t('admin.shop.stock') };
 const LIMIT = 2000; // ListAdminStoreItems 先按 q 过滤，再截取 limit；没有 offset。
 const storeLabel = (s) => (s.map_key || s.store_id).replace(/^level_\d+_?/, '') || s.map_key;
-const label = (x) => `${x.name || x.item_id}（${x.item_id}）`;
+const label = (x) => t('admin.common.named_id', { name: x.name || x.item_id, id: x.item_id });
 
 export default function shop(params, scope) {
   if (params[0] === 'game-currency') return gameStorePrices(scope);
@@ -51,7 +52,7 @@ export default function shop(params, scope) {
   const readItems = (q, filtered = false) => apiList('/api/stores/items?' + new URLSearchParams({ store_id: cur.store_id, q, limit: LIMIT, ...(filtered ? {overrides_only:'1'} : {}) }));
   const readItem = async (id) => {
     const x = (await readItems(id)).find(x => x.store_id === cur.store_id && x.item_id === id);
-    if (!x) throw new Error('未取得该商品，无法核对');
+    if (!x) throw new Error(t('admin.shop.t985'));
     return x;
   };
   function follow(e, action) {
@@ -60,12 +61,12 @@ export default function shop(params, scope) {
   }
   function selectStore(id) {
     if (busy || !id || id === storeId) return;
-    if (drafts.size && !window.confirm('切换店铺会放弃未保存的修改，确定切换吗？')) return;
+    if (drafts.size && !window.confirm(t('admin.shop.switch'))) return;
     drafts.clear(); storeId = id; cur = stores.find(s => s.store_id === id);
     report.textContent = ''; shown = 50;
     pushHash(hash(id, tab)); syncNavigation(); drawAside(); reload();
   }
-  const waterSelect = h('select', { 'aria-label': '按水域定位店铺', onchange: e => {
+  const waterSelect = h('select', { 'aria-label': t('admin.shop.waters_2'), onchange: e => {
     water = e.target.value;
     if (storeId) replaceHash(hash(storeId, tab));
     syncStores(); syncNavigation();
@@ -73,35 +74,35 @@ export default function shop(params, scope) {
   const storeSelect = h('select', { id: 'storeSel', onchange: e => {
     const id = e.target.value; e.target.value = cur?.store_id || ''; selectStore(id);
   } });
-  const picker = h('div', { class:'storebar' }, h('label', {}, '水域 ', waterSelect), h('label', {}, ' 当前商店 ', storeSelect));
+  const picker = h('div', { class:'storebar' }, h('label', {}, t('admin.shop.waters_3'), waterSelect), h('label', {}, t('admin.shop.shop_3'), storeSelect));
   function syncStores() {
     const options = stores.filter(s => !water || s.map_key === water);
-    waterSelect.replaceChildren(h('option', {value:''}, '全部水域'), ...[...new Set(stores.map(s => s.map_key).filter(Boolean))].sort().map(k => h('option', {value:k}, k)));
+    waterSelect.replaceChildren(h('option', {value:''}, t('admin.shop.all')), ...[...new Set(stores.map(s => s.map_key).filter(Boolean))].sort().map(k => h('option', {value:k}, k)));
     waterSelect.value = water;
-    storeSelect.replaceChildren(h('option', {value:''}, '请选择店铺'),
-      ...(cur && !options.includes(cur) ? [h('option', {value:cur.store_id}, `${cur.store_id}（当前编辑，不在所选水域）`)] : []),
+    storeSelect.replaceChildren(h('option', {value:''}, t('admin.shop.select')),
+      ...(cur && !options.includes(cur) ? [h('option', {value:cur.store_id}, t('admin.shop.editing_other_water', { v0: cur.store_id }))] : []),
       ...options.map(s => h('option', {value:s.store_id}, `${storeKind(s.store_id)} · ${storeLabel(s)} · ${s.store_id}`)));
     listSlot.replaceChildren(storesBlock());
   }
   function storesBlock() {
     const rows = stores.filter(s => !water || s.map_key === water);
-    return h('div', {}, h3s(`店铺列表（${rows.length} 家）`), h('div', { class: 'tbl shops' }, h('table', {},
-      h('thead', {}, h('tr', {}, ['店铺', '水域', '商品', '覆盖'].map(t => h('th', {}, t)))),
+    return h('div', {}, h3s(t('admin.shop.store_count', { v0: rows.length })), h('div', { class: 'tbl shops' }, h('table', {},
+      h('thead', {}, h('tr', {}, [t('admin.shop.t994'), t('admin.shop.waters_4'), t('admin.shop.t1004'), t('admin.shop.t1012')].map(t => h('th', {}, t)))),
       h('tbody', {}, rows.map(s => h('tr', { dataset:{store:s.store_id}, onclick: e => { if (!e.target.closest('a')) selectStore(s.store_id); } },
         h('td', {}, h('a', { href: hash(s.store_id, tab), onclick:e => follow(e, () => selectStore(s.store_id)) }, s.store_id)),
         h('td', {}, storeLabel(s)), h('td', {}, s.item_count), h('td', {}, s.override_count)))))));
   }
 
-  const save = btn('核对并保存', () => write(), 'primary');
+  const save = btn(t('admin.shop.save'), () => write(), 'primary');
   function syncSave() {
     save.disabled = busy || loading || !!error || !drafts.size;
-    save.textContent = drafts.size ? `核对并保存（${drafts.size} 件）` : '核对并保存';
+    save.textContent = drafts.size ? t('admin.shop.save_count', { v0: drafts.size }) : t('admin.shop.save');
   }
   const display = (field, n) => field === 'stock' ? String(n) : plain(n);
   function cell(x, field) {
     const id = x.item_id, original = x.has_override ? display(field, x[field]) : '';
     const input = h('input', { class: 'input num', type: 'number', min: 0, step: field === 'stock' ? 1 : '0.01',
-      'aria-label': `${x.name || id}覆盖${fieldName[field]}`, value: drafts.get(id)?.fields[field]?.raw ?? original,
+      'aria-label': t('admin.shop.override_field', { v0: x.name || id, v1: fieldName[field] }), value: drafts.get(id)?.fields[field]?.raw ?? original,
       placeholder: display(field, x['base_' + field]), oninput: () => {
         const draft = drafts.get(id) || { name: label(x), fields: {} };
         if (input.validity.valid && input.value === original) delete draft.fields[field];
@@ -113,17 +114,17 @@ export default function shop(params, scope) {
   }
   function table() {
     const rows = items, price = tab === 'price';
-    return h('div', {}, hint(`本次查询显示 ${Math.min(shown, rows.length)} / ${rows.length} 件` + (items.length === LIMIT ? `；接口最多返回 ${LIMIT} 件，请缩小商品搜索范围。` : '')),
+    return h('div', {}, hint(t('admin.shop.visible_items', { v0: Math.min(shown, rows.length), v1: rows.length }) + (items.length === LIMIT ? t('admin.shop.query_limit', { v0: LIMIT }) : '')),
       h('div', { class: 'tbl shop' }, h('table', {},
-        h('thead', {}, h('tr', {}, ['商品', '基础值', price ? '覆盖价格' : '覆盖库存', '当前生效', '操作'].map(t => h('th', {}, t)))),
+        h('thead', {}, h('tr', {}, [t('admin.shop.t1004'), t('admin.shop.base'), price ? t('admin.shop.price_2') : t('admin.shop.stock_3'), t('admin.shop.t1008'), t('admin.shop.t1009')].map(t => h('th', {}, t)))),
         h('tbody', {}, rows.slice(0, shown).map(x => h('tr', {},
           h('td', {}, h('b', {}, x.name || x.item_id), h('div', { class: 'mono' }, x.item_id), itemKind(x.item_id)),
-          h('td', { class: 'num' }, price ? `${plain(x.base_silver)} 银 / ${plain(x.base_gold)} 金` : `${x.base_stock} 件`),
+          h('td', { class: 'num' }, price ? t('admin.shop.base_price', { v0: plain(x.base_silver), v1: plain(x.base_gold) }) : t('admin.shop.stock_count', { v0: x.base_stock })),
           h('td', { class: 'num' }, price ? [cell(x, 'silver'), cell(x, 'gold')] : cell(x, 'stock')),
-          h('td', {}, pill(x.has_override ? '覆盖' : '默认', x.has_override ? 'ok' : ''), h('div', {}, effective(x))),
-          h('td', {}, x.has_override ? btn('恢复默认', () => write(x), 'ghost') : '—')))))),
-      !rows.length ? empty('没有匹配的商品') : null,
-      rows.length > shown ? btn('显示更多', () => { shown += 50; drawShelf(); }, 'ghost') : null);
+          h('td', {}, pill(x.has_override ? t('admin.shop.t1012') : t('admin.shop.t1013'), x.has_override ? 'ok' : ''), h('div', {}, effective(x))),
+          h('td', {}, x.has_override ? btn(t('admin.shop.t1014'), () => write(x), 'ghost') : '—')))))),
+      !rows.length ? empty(t('admin.shop.none')) : null,
+      rows.length > shown ? btn(t('admin.shop.t1016'), () => { shown += 50; drawShelf(); }, 'ghost') : null);
   }
 
   async function write(resetItem) {
@@ -131,14 +132,14 @@ export default function shop(params, scope) {
     const batch = resetItem ? [[resetItem.item_id, { name: label(resetItem) }]] : [...drafts];
     if (!batch.length) return;
     if (!resetItem && batch.some(([,d]) => Object.entries(d.fields).some(([k,v]) => !v.valid || (v.raw !== '' && !Number.isSafeInteger(Math.round(Number(v.raw) * (k === 'stock' ? 1 : 100))))))) {
-      report.textContent = '有无效数值：库存须为非负整数，价格最多两位小数。'; return;
+      report.textContent = t('admin.shop.stock_4'); return;
     }
     busy = true; body.inert = true;
     try {
-      const ok = await confirmDialog({ title: resetItem ? `恢复「${label(resetItem)}」的整件覆盖？` : `保存 ${batch.length} 件商品？`,
-        desc: `${cur.store_id}：` + (resetItem ? '同时恢复银价、金币价和库存，并放弃这件商品的草稿。其他商品不变。'
-          : batch.map(([,d]) => d.name + '：' + Object.entries(d.fields).map(([k,v]) => `${fieldName[k]} ${v.raw === '' ? '取当前基础值' : v.raw + units[k]}`).join('、')).join('；') + '。按整件保存，未编辑项取当前生效值，不支持单项动态继承。'),
-        confirm: resetItem ? '恢复' : '保存' });
+      const ok = await confirmDialog({ title: resetItem ? t('admin.shop.restore_item', { v0: label(resetItem) }) : t('admin.shop.save_confirm', { v0: batch.length }),
+        desc: cur.store_id + t('admin.common.colon') + (resetItem ? t('admin.shop.gold_2')
+          : batch.map(([,d]) => d.name + t('admin.common.colon') + Object.entries(d.fields).map(([k,v]) => `${fieldName[k]} ${v.raw === '' ? t('admin.shop.use_base_value') : v.raw + units[k]}`).join(t('admin.common.list_separator'))).join(t('admin.common.semicolon')) + t('admin.shop.save_5')),
+        confirm: resetItem ? t('admin.shop.t1023') : t('admin.shop.save_6') });
       if (!ok || !active) return;
       const saved = [], failed = [];
       for (const [id, draft] of batch) {
@@ -157,32 +158,32 @@ export default function shop(params, scope) {
             await post('/api/stores/items/update', target);
           }
           drafts.delete(id);
-          try { const x = await readItem(id); saved.push(`${draft.name}：${effective(x)}（${x.has_override ? '覆盖' : '默认'}）`); }
-          catch (e) { saved.push(`${draft.name}：已写入，回读失败（${errText(e)}）`); }
-        } catch (e) { failed.push(`${draft.name}：${errText(e)}`); }
+          try { const x = await readItem(id); saved.push(draft.name + t('admin.common.colon') + effective(x) + t('admin.common.open_parenthesis') + (x.has_override ? t('admin.shop.t1012') : t('admin.shop.t1013')) + t('admin.common.close_parenthesis')); }
+          catch (e) { saved.push(t('admin.shop.written_read_failed', { v0: draft.name, v1: errText(e) })); }
+        } catch (e) { failed.push(draft.name + t('admin.common.colon') + errText(e)); }
       }
-      report.textContent = [saved.length && '成功：' + saved.join('；') + '（立即生效）', failed.length && '待重试：' + failed.join('；')].filter(Boolean).join('。');
+      report.textContent = [saved.length && t('admin.shop.success') + saved.join(t('admin.common.semicolon')) + t('admin.shop.t1028'), failed.length && t('admin.shop.t1029') + failed.join(t('admin.common.semicolon'))].filter(Boolean).join(t('admin.common.period'));
       if (active) await reload(true);
     } finally { busy = false; body.inert = !active; syncSave(); }
   }
 
   const heading = h2s(tabs[tab]), shelf = h('div'), listSlot = h('div');
   const progress = h('span', {class:'hint', role:'status'});
-  const search = h('input', {type:'search', 'aria-label':'搜索商品名称或 ID', placeholder:'商品名称或 ID'});
+  const search = h('input', {type:'search', 'aria-label':t('admin.shop.search'), placeholder:t('admin.shop.name')});
   const form = h('form', {class:'actions shop-filters', onsubmit:e => {
     e.preventDefault(); if (busy || !cur) return;
     query = search.value.trim(); shown = 50; reload();
-  }}, search, h('button', {class:'ghost', type:'submit'}, '查询'),
-    h('label', {}, h('input', {type:'checkbox', onchange:e => { changedOnly = e.target.checked; shown = 50; reload(); }}), '只看改过的'),
-    btn('刷新', () => { if (!busy && !loading) reload(true); }, 'ghost'), progress);
-  const footer = h('footer', {class:'actions'}, hint('货架价格和库存保存后立即生效。'),
-    btn('放弃修改', () => { drafts.clear(); report.textContent = ''; drawShelf(); }, 'ghost'), save);
-  const links = Object.entries(tabs).map(([k,t]) => h('a', {href:hash(storeId,k), dataset:{tab:k}, onclick:e => follow(e, () => {
+  }}, search, h('button', {class:'ghost', type:'submit'}, t('admin.shop.t1032')),
+    h('label', {}, h('input', {type:'checkbox', onchange:e => { changedOnly = e.target.checked; shown = 50; reload(); }}), t('admin.shop.t1033')),
+    btn(t('admin.shop.refresh'), () => { if (!busy && !loading) reload(true); }, 'ghost'), progress);
+  const footer = h('footer', {class:'actions'}, hint(t('admin.shop.price_3')),
+    btn(t('admin.shop.discard'), () => { drafts.clear(); report.textContent = ''; drawShelf(); }, 'ghost'), save);
+  const links = Object.entries(tabs).map(([k,title]) => h('a', {href:hash(storeId,k), dataset:{tab:k}, onclick:e => follow(e, () => {
     if (busy || k === tab) return;
-    tab = k; pushHash(hash(storeId,tab)); setCrumbTail(t); syncNavigation();
+    tab = k; pushHash(hash(storeId,tab)); setCrumbTail(title); syncNavigation();
     if (!loading) drawShelf();
-  })}, t));
-  tabBar.append(h('nav', {class:'tabs','aria-label':'二级分类'}, links));
+  })}, title));
+  tabBar.append(h('nav', {class:'tabs','aria-label':t('admin.shop.t1037')}, links));
   body.append(heading, picker, form, report, shelf, footer, listSlot);
   function syncNavigation() {
     heading.textContent = tabs[tab]; storeSelect.value = cur?.store_id || '';
@@ -197,19 +198,19 @@ export default function shop(params, scope) {
   }
   function drawShelf() {
     if (!active || loading) return;
-    shelf.replaceChildren(error ? h('div', {role:'alert'}, empty('读取失败', error), btn('重试读取', () => reload(true), 'ghost')) : cur ? table() : empty('请选择有效店铺', storeId ? `找不到店铺：${storeId}` : '未登记店铺'));
+    shelf.replaceChildren(error ? h('div', {role:'alert'}, empty(t('admin.shop.fail_2'), error), btn(t('admin.shop.t1039'), () => reload(true), 'ghost')) : cur ? table() : empty(t('admin.shop.select_2'), storeId ? t('admin.shop.store_not_found', { v0: storeId }) : t('admin.shop.t1042')));
     syncSave();
   }
   function drawAside() {
-    aside.replaceChildren(ib('正在编辑', cur ? `${storeKind(cur.store_id)} · ${storeLabel(cur)}` : '未选择商店', kv([['店 ID', cur?.store_id || '—'], ['货架条目', cur?.item_count ?? '—'], ['整件覆盖', cur?.override_count ?? '—']]),
-      hint('没有整件覆盖时按默认值。保存任一项会同时写入银价、金币价和库存；清空已填项取当前基础值，不会随基础值变化。要重新继承请恢复整件。'),
-      hint('填 0 是显式覆盖。库存为 0 时服务端会补至 1000 件，以回读值为准。')));
+    aside.replaceChildren(ib(t('admin.shop.edit_2'), cur ? `${storeKind(cur.store_id)} · ${storeLabel(cur)}` : t('admin.shop.select_3'), kv([[t('admin.shop.t1045'), cur?.store_id || '—'], [t('admin.shop.t1046'), cur?.item_count ?? '—'], [t('admin.shop.t1047'), cur?.override_count ?? '—']]),
+      hint(t('admin.m3.t035')),
+      hint(t('admin.shop.stock_5'))));
   }
 
   async function reload(refreshStores = false) {
     const id = ++generation;
     loading = true; error = ''; shelf.inert = true; shelf.setAttribute('aria-busy','true');
-    progress.textContent = '正在读取货架…'; syncSave();
+    progress.textContent = t('admin.shop.t1050'); syncSave();
     try {
       if (refreshStores || !stores.length) {
         const list = await apiList('/api/stores');
@@ -229,7 +230,7 @@ export default function shop(params, scope) {
       }
     }
   }
-  syncNavigation(); shelf.append(empty('读取中…'));
+  syncNavigation(); shelf.append(empty(t('admin.shop.t1051')));
   reload();
-  return [pageHead('商店与库存', '按商店查看、调整商品价格和库存。', { facts: [['作用范围', '当前商店'], ['恢复范围', '整件商品']] }), h('p', {}, h('a', { href: '#shop/game-currency' }, '金币与会员价格')), tabBar, work(body, aside)];
+  return [pageHead(t('admin.shop.shop_4'), t('admin.shop.shop_5'), { facts: [[t('admin.shop.t1054'), t('admin.shop.shop_6')], [t('admin.shop.t1056'), t('admin.shop.t1057')]] }), h('p', {}, h('a', { href: '#shop/game-currency' }, t('admin.shop.game_currency'))), tabBar, work(body, aside)];
 }

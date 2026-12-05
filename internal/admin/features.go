@@ -15,21 +15,23 @@ import (
 )
 
 type catalogItem struct {
-	ItemID    string `json:"item_id"`
-	NumericID int64  `json:"numeric_id"`
-	Name      string `json:"name"`
-	Category  int64  `json:"category"`
-	Kind      string `json:"kind"`
-	Brand     string `json:"brand"`
-	Group     string `json:"group"`
-	GroupKey  string `json:"group_key"`
+	ItemID       string `json:"item_id"`
+	NumericID    int64  `json:"numeric_id"`
+	Name         string `json:"name"`
+	Category     int64  `json:"category"`
+	Kind         string `json:"kind"`
+	Brand        string `json:"brand"`
+	Group        string `json:"group"`
+	GroupKey     string `json:"group_key"`
+	GroupNameKey string `json:"group_name_key"`
 }
 
 type catalogGroup struct {
-	Key   string `json:"key"`
-	Name  string `json:"name"`
-	Count int64  `json:"count"`
-	Order int    `json:"-"`
+	Key     string `json:"key"`
+	Name    string `json:"name"`
+	NameKey string `json:"name_key"`
+	Count   int64  `json:"count"`
+	Order   int    `json:"-"`
 }
 
 const catalogKindExpr = `COALESCE(NULLIF(c.kind,''),NULLIF(d.kind,''),'')`
@@ -37,22 +39,22 @@ const catalogKindExpr = `COALESCE(NULLIF(c.kind,''),NULLIF(d.kind,''),'')`
 func catalogGroupFor(kind string, category int64) (key, name string, order int) {
 	switch {
 	case category == 6 || kind == "reel":
-		return "reel", "完整渔轮", 10
+		return "reel", adminText(defaultLang, "admin.catalog.reel", nil), 10
 	case category == 27 || kind == "bait" || kind == "bait_boil":
-		return "bait", "饵料", 20
+		return "bait", adminText(defaultLang, "admin.catalog.bait", nil), 20
 	case category == 26:
-		return "food", "食物与饮料", 30
+		return "food", adminText(defaultLang, "admin.catalog.food", nil), 30
 	case kind == "rod" || kind == "rod_casting" || kind == "rod_match" ||
 		kind == "rod_spinning" || kind == "rod_telescopic" || kind == "feeder":
-		return "rod", "鱼竿", 40
+		return "rod", adminText(defaultLang, "admin.catalog.rod", nil), 40
 	case strings.HasPrefix(kind, "lure_"):
-		return "lure", "拟饵", 50
+		return "lure", adminText(defaultLang, "admin.catalog.lure", nil), 50
 	case kind == "float":
-		return "float", "浮漂", 60
+		return "float", adminText(defaultLang, "admin.catalog.float", nil), 60
 	case kind == "container":
-		return "container", "套装与容器", 70
+		return "container", adminText(defaultLang, "admin.catalog.container", nil), 70
 	default:
-		return "other", "其他商品", 100
+		return "other", adminText(defaultLang, "admin.catalog.other", nil), 100
 	}
 }
 
@@ -103,7 +105,7 @@ func (s *Server) handleCatalogGroups(w http.ResponseWriter, r *http.Request) {
 	if group := strings.TrimSpace(r.URL.Query().Get("group")); group != "" {
 		where, ok := catalogGroupCondition(group)
 		if !ok {
-			httpError(w, 400, "未知商品分类")
+			httpError(w, 400, apiMessage("admin.api.catalog_group_unknown"))
 			return
 		}
 		conditions = append(conditions, where)
@@ -117,7 +119,7 @@ func (s *Server) handleCatalogGroups(w http.ResponseWriter, r *http.Request) {
 		WHERE `+strings.Join(conditions, " AND ")+`
 		GROUP BY d.category,c.kind,d.kind`, args...)
 	if err != nil {
-		httpError(w, 500, err.Error())
+		httpError(w, 500, err)
 		return
 	}
 	defer rows.Close()
@@ -126,13 +128,13 @@ func (s *Server) handleCatalogGroups(w http.ResponseWriter, r *http.Request) {
 		var category, count int64
 		var kind string
 		if err := rows.Scan(&category, &kind, &count); err != nil {
-			httpError(w, 500, err.Error())
+			httpError(w, 500, err)
 			return
 		}
 		key, name, order := catalogGroupFor(kind, category)
 		g := groups[key]
 		if g == nil {
-			g = &catalogGroup{Key: key, Name: name, Order: order}
+			g = &catalogGroup{Key: key, Name: name, NameKey: "admin.catalog." + key, Order: order}
 			groups[key] = g
 		}
 		g.Count += count
@@ -160,7 +162,7 @@ func (s *Server) handleCatalogItems(w http.ResponseWriter, r *http.Request) {
 	if group := strings.TrimSpace(r.URL.Query().Get("group")); group != "" {
 		where, ok := catalogGroupCondition(group)
 		if !ok {
-			httpError(w, 400, "未知商品分类")
+			httpError(w, 400, apiMessage("admin.api.catalog_group_unknown"))
 			return
 		}
 		conditions = append(conditions, where)
@@ -178,7 +180,7 @@ func (s *Server) handleCatalogItems(w http.ResponseWriter, r *http.Request) {
 	args = append(args, q, limit)
 	rows, err := s.db.SQL.QueryContext(ctx, query, args...)
 	if err != nil {
-		httpError(w, 500, err.Error())
+		httpError(w, 500, err)
 		return
 	}
 	defer rows.Close()
@@ -187,13 +189,14 @@ func (s *Server) handleCatalogItems(w http.ResponseWriter, r *http.Request) {
 		var v catalogItem
 		var catalogKind string
 		if err := rows.Scan(&v.ItemID, &v.NumericID, &v.Name, &v.Category, &v.Kind, &v.Brand, &catalogKind); err != nil {
-			httpError(w, 500, err.Error())
+			httpError(w, 500, err)
 			return
 		}
 		if catalogKind == "" {
 			catalogKind = v.Kind
 		}
 		v.GroupKey, v.Group, _ = catalogGroupFor(catalogKind, v.Category)
+		v.GroupNameKey = "admin.catalog." + v.GroupKey
 		out = append(out, v)
 	}
 	writeJSON(w, out)
@@ -202,7 +205,7 @@ func (s *Server) handleCatalogItems(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleStores(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.db.ListAdminStores(r.Context())
 	if err != nil {
-		httpError(w, 500, err.Error())
+		httpError(w, 500, err)
 		return
 	}
 	writeJSON(w, rows)
@@ -213,7 +216,7 @@ func (s *Server) handleStoreItems(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	rows, err := s.db.ListAdminStoreItemsFiltered(r.Context(), q.Get("store_id"), q.Get("q"), limit, q.Get("overrides_only") == "1")
 	if err != nil {
-		httpError(w, 400, err.Error())
+		httpError(w, 400, err)
 		return
 	}
 	writeJSON(w, rows)
@@ -228,12 +231,12 @@ func (s *Server) handleStoreItemUpdate(w http.ResponseWriter, r *http.Request) {
 		Stock   int64  `json:"stock"`
 	}
 	if err := readJSON(r, &req); err != nil || req.StoreID == "" || req.ItemID == "" {
-		httpError(w, 400, "参数错误")
+		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
 	}
 	if err := s.db.SetAdminShopOverride(r.Context(), req.StoreID, req.ItemID,
 		req.Silver, req.Gold, req.Stock, adminOf(r)); err != nil {
-		httpError(w, 400, err.Error())
+		httpError(w, 400, err)
 		return
 	}
 	aw := adminWrite{admin: adminOf(r)}
@@ -252,11 +255,11 @@ func (s *Server) handleStoreItemReset(w http.ResponseWriter, r *http.Request) {
 		ItemID  string `json:"item_id"`
 	}
 	if err := readJSON(r, &req); err != nil || req.StoreID == "" || req.ItemID == "" {
-		httpError(w, 400, "参数错误")
+		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
 	}
 	if err := s.db.ResetAdminShopOverride(r.Context(), req.StoreID, req.ItemID); err != nil {
-		httpError(w, 500, err.Error())
+		httpError(w, 500, err)
 		return
 	}
 	aw := adminWrite{admin: adminOf(r)}
@@ -321,7 +324,7 @@ func (s *Server) handleFishSeaNow(w http.ResponseWriter, r *http.Request) {
 			`SELECT loc, ts FROM catch_log WHERE loc LIKE 'loc12_%' ORDER BY ts DESC LIMIT 1`).Scan(&loc, &ts)
 	}
 	if err != nil {
-		httpError(w, 404, "没有进行中的海钓，也没有海钓记录")
+		httpError(w, 404, apiMessage("admin.api.sea_state_missing"))
 		return
 	}
 	zone := 0
@@ -331,7 +334,7 @@ func (s *Server) handleFishSeaNow(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if zone <= 0 {
-		httpError(w, 500, "区号解析失败: "+loc)
+		httpError(w, 500, apiMessage("admin.api.sector_parse_failed", map[string]any{"v0": loc}))
 		return
 	}
 	writeJSON(w, map[string]any{"zone": zone, "loc": loc, "ts": ts, "live": live})
@@ -348,7 +351,7 @@ func (s *Server) handleFishSeaZoneLatest(w http.ResponseWriter, r *http.Request)
 		`SELECT loc, COALESCE(name_zh,fish_key), ts FROM catch_log
 		 WHERE loc LIKE 'loc12_%' ORDER BY ts DESC LIMIT 1`).Scan(&loc, &fish, &ts)
 	if err != nil {
-		httpError(w, 404, "还没有海钓记录——去钓一条鱼再回来点")
+		httpError(w, 404, apiMessage("admin.api.sea_catch_missing"))
 		return
 	}
 	zone := 0
@@ -358,7 +361,7 @@ func (s *Server) handleFishSeaZoneLatest(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	if zone <= 0 {
-		httpError(w, 500, "区号解析失败: "+loc)
+		httpError(w, 500, apiMessage("admin.api.sector_parse_failed", map[string]any{"v0": loc}))
 		return
 	}
 	writeJSON(w, map[string]any{"zone": zone, "loc": loc, "fish": fish, "ts": ts})
@@ -369,7 +372,7 @@ func (s *Server) handleFishSeaZoneLatest(w http.ResponseWriter, r *http.Request)
 func (s *Server) handleFishSeaZones(w http.ResponseWriter, r *http.Request) {
 	grids, err := fishmaps.SeaZoneGrids()
 	if err != nil {
-		httpError(w, 500, err.Error())
+		httpError(w, 500, err)
 		return
 	}
 	writeJSON(w, map[string]any{"zones": grids})
@@ -378,7 +381,7 @@ func (s *Server) handleFishSeaZones(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleFishAreas(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.db.ListFishAreasAdmin(r.Context())
 	if err != nil {
-		httpError(w, 500, err.Error())
+		httpError(w, 500, err)
 		return
 	}
 	out := make([]*fishAreaRow, 0, len(rows))
@@ -422,12 +425,12 @@ func (s *Server) handleFishAreas(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleFishConfig(w http.ResponseWriter, r *http.Request) {
 	loc := strings.TrimSpace(r.URL.Query().Get("loc"))
 	if loc == "" {
-		httpError(w, 400, "缺少 loc")
+		httpError(w, 400, apiMessage("admin.api.location_required"))
 		return
 	}
 	cfg, err := s.db.GetAdminFishConfig(r.Context(), loc)
 	if err != nil {
-		httpError(w, 500, err.Error())
+		httpError(w, 500, err)
 		return
 	}
 	writeJSON(w, cfg)
@@ -436,11 +439,11 @@ func (s *Server) handleFishConfig(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleFishConfigSave(w http.ResponseWriter, r *http.Request) {
 	var req store.FishConfigSave
 	if err := readJSON(r, &req); err != nil || strings.TrimSpace(req.Area) == "" {
-		httpError(w, 400, "参数错误")
+		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
 	}
 	if err := s.db.SaveAdminFishConfig(r.Context(), req, adminOf(r)); err != nil {
-		httpError(w, 400, err.Error())
+		httpError(w, 400, err)
 		return
 	}
 	aw := adminWrite{admin: adminOf(r)}
@@ -461,11 +464,11 @@ func (s *Server) handleFishConfigReset(w http.ResponseWriter, r *http.Request) {
 		Area string `json:"area"`
 	}
 	if err := readJSON(r, &req); err != nil || strings.TrimSpace(req.Area) == "" {
-		httpError(w, 400, "参数错误")
+		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
 	}
 	if err := s.db.ResetAdminFishConfig(r.Context(), req.Area); err != nil {
-		httpError(w, 500, err.Error())
+		httpError(w, 500, err)
 		return
 	}
 	aw := adminWrite{admin: adminOf(r)}
@@ -492,7 +495,7 @@ func (s *Server) handleFishPool(w http.ResponseWriter, r *http.Request) {
 		WHERE w.fish_key LIKE ? OR l.name_zh LIKE ?
 		GROUP BY w.fish_key ORDER BY w.fish_key LIMIT ?`, like, like, limit)
 	if err != nil {
-		httpError(w, 500, err.Error())
+		httpError(w, 500, err)
 		return
 	}
 	defer rows.Close()
@@ -501,7 +504,7 @@ func (s *Server) handleFishPool(w http.ResponseWriter, r *http.Request) {
 		var key, name string
 		var minG, maxG int64
 		if err := rows.Scan(&key, &name, &minG, &maxG); err != nil {
-			httpError(w, 500, err.Error())
+			httpError(w, 500, err)
 			return
 		}
 		out = append(out, map[string]any{"fish_key": key, "name_zh": name, "min_g": minG, "max_g": maxG})
@@ -516,11 +519,11 @@ func (s *Server) handlePlayerSkillUpdate(w http.ResponseWriter, r *http.Request)
 		Points  float64 `json:"points"`
 	}
 	if err := readJSON(r, &req); err != nil || req.UID == 0 || req.SkillID == 0 {
-		httpError(w, 400, "参数错误")
+		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
 	}
 	if err := s.db.SetPlayerSkillPointsAdmin(r.Context(), req.UID, req.SkillID, req.Points); err != nil {
-		httpError(w, 400, err.Error())
+		httpError(w, 400, err)
 		return
 	}
 	aw := adminWrite{admin: adminOf(r)}
@@ -545,7 +548,7 @@ func (s *Server) handlePlayerSkillPoints(w http.ResponseWriter, r *http.Request)
 		Points int64 `json:"points"`
 	}
 	if err := readJSON(r, &req); err != nil || req.UID == 0 || req.Points < 0 {
-		httpError(w, 400, "参数错误")
+		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
 	}
 	if req.Points > 1000000 {
@@ -554,7 +557,7 @@ func (s *Server) handlePlayerSkillPoints(w http.ResponseWriter, r *http.Request)
 	total, spent, _, _ := s.db.SkillPointsAvailable(r.Context(), req.UID)
 	bonus := req.Points - (total - spent)
 	if err := s.db.SetSkillBonus(r.Context(), req.UID, bonus); err != nil {
-		httpError(w, 500, err.Error())
+		httpError(w, 500, err)
 		return
 	}
 	aw := adminWrite{admin: adminOf(r)}
@@ -577,7 +580,7 @@ func (s *Server) handlePlayerItemDelete(w http.ResponseWriter, r *http.Request) 
 		GUIDs []string `json:"guids"`
 	}
 	if err := readJSON(r, &req); err != nil || req.UID == 0 || len(req.GUIDs) == 0 {
-		httpError(w, 400, "参数错误")
+		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
 	}
 	aw := adminWrite{admin: adminOf(r)}
@@ -602,7 +605,7 @@ func (s *Server) handlePlayerMailDelete(w http.ResponseWriter, r *http.Request) 
 		IDs []int64 `json:"ids"`
 	}
 	if err := readJSON(r, &req); err != nil || req.UID == 0 || len(req.IDs) == 0 {
-		httpError(w, 400, "参数错误")
+		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
 	}
 	ids := make([]string, 0, len(req.IDs))
@@ -614,7 +617,7 @@ func (s *Server) handlePlayerMailDelete(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if len(ids) == 0 {
-		httpError(w, 400, "参数错误")
+		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
 	}
 	aw := adminWrite{admin: adminOf(r)}
@@ -642,7 +645,7 @@ func (s *Server) handlePlayerKeepnetAdd(w http.ResponseWriter, r *http.Request) 
 		KeepLevel string  `json:"keep_level"`
 	}
 	if err := readJSON(r, &req); err != nil || req.UID == 0 || strings.TrimSpace(req.Species) == "" || req.WeightG <= 0 {
-		httpError(w, 400, "参数错误：需要 uid、鱼种和正数重量")
+		httpError(w, 400, apiMessage("admin.api.catch_parameters"))
 		return
 	}
 	if req.Cat < 1 || req.Cat > 4 {
@@ -671,7 +674,7 @@ func (s *Server) handlePlayerKeepnetDelete(w http.ResponseWriter, r *http.Reques
 		GUIDs []string `json:"guids"`
 	}
 	if err := readJSON(r, &req); err != nil || req.UID == 0 || len(req.GUIDs) == 0 {
-		httpError(w, 400, "参数错误")
+		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
 	}
 	aw := adminWrite{admin: adminOf(r)}
@@ -693,7 +696,7 @@ func (s *Server) handleMailSend(w http.ResponseWriter, r *http.Request) {
 		Items []store.MailItem `json:"items"`
 	}
 	if err := readJSON(r, &req); err != nil || req.UID == 0 || (strings.TrimSpace(req.Text) == "" && len(req.Items) == 0) {
-		httpError(w, 400, "参数错误：需要 uid、正文或附件")
+		httpError(w, 400, apiMessage("admin.api.mail_parameters"))
 		return
 	}
 	for i := range req.Items {
@@ -707,7 +710,7 @@ func (s *Server) handleMailSend(w http.ResponseWriter, r *http.Request) {
 	err := s.validateMailAttachments(vctx, req.Items)
 	cancel()
 	if err != nil {
-		httpError(w, 400, err.Error())
+		httpError(w, 400, err)
 		return
 	}
 	detail, _ := json.Marshal(req)

@@ -81,6 +81,12 @@ func activityMultiplier(species string, hour int64) float64 {
 }
 
 func distributionMultiplier(area, species string, now time.Time, share float64) float64 {
+	return distributionMultiplierEx(area, species, now, share, false)
+}
+
+// distributionMultiplierEx 计算鱼群散布。baitFirst 时跳过硬编码昼夜档，
+// 昼夜已由饵优先候选表的 baitFirstDielWeight 统一作用一次。
+func distributionMultiplierEx(area, species string, now time.Time, share float64, baitFirst bool) float64 {
 	_, hour := worldDayAndHour(now.Unix())
 	period := (now.Unix() - worldDayEpochUnix) / (distributionPeriodRealHours * 3600)
 	v := fishVariation(fmt.Sprintf("%s/%s/%d", area, species, period))
@@ -92,7 +98,11 @@ func distributionMultiplier(area, species string, now time.Time, share float64) 
 	if v < distributionZeroFloor(share, fishRarityOf(species)) {
 		return 0
 	}
-	return (0.55 + 0.90*v) * activityMultiplier(species, hour)
+	m := 0.55 + 0.90*v
+	if !baitFirst {
+		m *= activityMultiplier(species, hour)
+	}
+	return m
 }
 
 func applyFishDistribution(loc string, keys []string, weights []float64, c fishRollContext) {
@@ -108,7 +118,7 @@ func applyFishDistribution(loc string, keys []string, weights []float64, c fishR
 		if total > 0 && weights[i] > 0 {
 			share = weights[i] / total
 		}
-		m := distributionMultiplier(area, key, c.now, share)
+		m := distributionMultiplierEx(area, key, c.now, share, c.baitFirst)
 		// 保底杂口：本时段本格散布为 0 的鱼保底 0.15，避免连续空杆死寂；
 		// 仅 pityEnv 重掷路径生效，正常判鱼不动。
 		if m == 0 && c.pityEnv {

@@ -1,0 +1,6 @@
+{
+  "admin.password_empty": "The admin password is empty: set admin.password in config.yaml or the RF4_ADMIN_PASSWORD environment variable",
+  "admin.credentials_fallback": "The admin username %s comes from fallback defaults and uses the default password %s: set admin.username and admin.password in config.yaml before allowing LAN access",
+  "admin.password_default": "The admin console still uses the default password %s: change admin.password in config.yaml or the RF4_ADMIN_PASSWORD environment variable before allowing LAN access",
+  "admin.jwt_default": "The admin JWT signing key is still the default: change admin.jwt_secret in config.yaml or the RF4_ADMIN_JWT_SECRET environment variable; anyone who knows the default can issue admin tokens"
+}

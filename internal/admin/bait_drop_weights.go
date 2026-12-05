@@ -16,11 +16,10 @@ import (
 )
 
 // 饵落点查看：按编辑器点选的 8m 格，给出当前鱼饵下所有本图鱼种的点位权重。
-// 口径与生态化发鱼链一致（2026-12-02）：
-//   画笔格权重 → 手涂热点区零和聚团 → 昼夜生态权重（咬钩意愿）
-//   → 饵规则/证据分档 → 真实动态分母。
-// 分母 = 本点位所有会出现的鱼的权重和（含不吃这款饵的鱼），分子才是该鱼
-// 吃这款饵的有效权重；吃饵鱼要从其它鱼的缝隙里挤过去。
+// 口径与生态化发鱼链一致：
+//   画笔格后的基准权重 × 昼夜 → 概率分母；
+//   再由热点/窝料/钓点/环境/食性修正候选分子。
+// 分母含不吃这款饵的本格在场鱼；热点与环境等只改分子。
 // suppress/inhibit/污染池已废弃；诊断接口只读，不掷骰、不写库。
 
 // baitDropTierBlocked 表示这款饵被规则判定为不吃（无权重）。
@@ -287,6 +286,9 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 	//   点位底权重（roster/override/paint）→ 手涂热点零和聚团 → 环境咬钩意愿。
 	// suppress / inhibit / 污染池已废弃。
 	x, z := (float64(gx)+0.5)*paint.CellM, (float64(gz)+0.5)*paint.CellM
+	// denomBase 为本格在场鱼基准权重和（手涂后、热点前）× 昼夜，与判鱼共用同一求和函数。
+	denomKeys := make([]string, 0, len(roster))
+	denomWts := make([]float64, 0, len(roster))
 	envBase := make(map[string]float64, len(roster))
 	hotspotFactor := map[string]float64{}
 	hotspotActive := map[string]bool{}
@@ -310,6 +312,9 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 		if base <= 0 || math.IsNaN(base) || math.IsInf(base, 0) {
 			continue
 		}
+		// 分母基准在热点折算前收集，随后与判鱼共用同一函数按昼夜求和。
+		denomKeys = append(denomKeys, key)
+		denomWts = append(denomWts, base)
 
 		// 热点零和折算：热区内格 ×hotFactor，其余 ×coldFactor，总量守恒。
 		if zoneOn && hasPaint && p.ZoneEnabled && len(p.ZoneCells) > 0 {
@@ -340,6 +345,13 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 			envBase[key] = base
 		}
 	}
+	denomBase := gameserver.ExportedBaitFirstDenomSum(denomKeys, denomWts, func(key string) float64 {
+		if !ecologyOn {
+			return 1
+		}
+		row := ecology[key]
+		return gameserver.ExportedFishDielWeight(key, hour, row.dielCurve, row.dielMask)
+	})
 
 	// companion 证据与官服渔获占比共同决定好/中/差档，顺序与 baitFirstTier 一致。
 	evidence := map[string][]baitDropEvidence{}
@@ -482,14 +494,14 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// totalWeight 仍是吃这款饵的有效权重合计，仅作展示；
-	// 分母取点位全鱼权重和 presentWeight——与判鱼同口径，含不吃饵的鱼。
+	// denom 由 denomBase 计算；presentWeight 仅作诊断展示。
 	totalWeight := 0.0
 	for _, row := range rows {
 		if row.Weight > 0 {
 			totalWeight += row.Weight
 		}
 	}
-	denom := baitDropDenom(presentWeight, denomFloor)
+	denom := baitDropDenom(denomBase, denomFloor)
 	if denom > 0 {
 		for i := range rows {
 			rows[i].Share = rows[i].Weight / denom * 100
@@ -508,7 +520,7 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
 		"loc": loc, "gx": gx, "gz": gz, "bait": baitID, "bait_name": baitName,
 		"hour": hour, "zone_on": zoneOn,
-		"denom_floor": denomFloor, "denom": denom,
+		"denom_floor": denomFloor, "denom": denom, "denom_base": denomBase,
 		"present_weight": presentWeight, "total_weight": totalWeight,
 		"rows": rows,
 	})

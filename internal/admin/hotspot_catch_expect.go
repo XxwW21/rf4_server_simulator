@@ -26,15 +26,67 @@ import (
 //     分母 = 本格「满配」鱼获（每条鱼各用自己最适口饵的理论钓获之和），占比反映
 //     这款饵对本格鱼口的覆盖效率。
 //   - 逐游戏小时重算点位权重链（底权重 → 热点零和 → 昼夜生态）与抽鱼命中概率，
-//     分母和判鱼一致：本格全部在场鱼权重和（含不吃这款饵的鱼）；
-//   - 浮钓/底钓按 3 竿、路亚按 1 竿；等待取好饵档的平均咬钩间隔，
-//     好档 pace 概率（路亚单独取）也乘进命中概率；
+//     分母和判鱼一致：本格在场鱼基准权重和 × 昼夜（含不吃这款饵的鱼）；
+//   - 浮钓/底钓按 3 竿、路亚按 1 竿；每条鱼按自己对目标饵的适口档取等待与概率门，
+//     与判鱼「按鱼定档」一致；份额超过分母按必中计；
 //   - 白天/夜里分开累计，不返回杂鱼明细。
 // 这是给调热点/选饵时的粗估，不掷骰、不写库，也不模拟收线/溜鱼/换饵耗时。
 
 // hotspotExpectHandlingSec 一条鱼上钩后的溜鱼/入护/重新抛投折算时间。
 // 一昼夜鱼获是「持续守竿」的粗估，不计这段等待会得到失真的上千条。
 const hotspotExpectHandlingSec = 18.0
+
+// hotspotExpectPace 按适口档取该鱼的平均等待与概率门，与判鱼「按鱼定档」同口径。
+// pace 关闭时所有档回到同一等待窗、概率门恒为 1。
+func hotspotExpectPace(tier int, lure bool, paceOn bool, tunables map[string]string) (meanWait, prob float64) {
+	if !paceOn {
+		if fixed := baitDropFloat(tunables["bite_delay_fixed"], 0); fixed > 0 {
+			return fixed, 1
+		}
+		var lo, hi float64
+		if lure {
+			lo = 1.5
+			hi = math.Min(6, baitDropFloat(tunables["bite_delay_lure_max"], 6))
+		} else {
+			lo, hi = baitDropFloat(tunables["bite_delay_min"], 6), baitDropFloat(tunables["bite_delay_max"], 20)
+		}
+		return (lo + hi) / 2 * baitDropFloat(tunables["bite_delay_scale"], 1), 1
+	}
+	if lure {
+		var lo, hi float64
+		switch tier {
+		case baitfirst.TierGood:
+			lo = math.Max(1.5, baitDropFloat(tunables["pace_lure_min"], 1.5))
+			hi = math.Min(baitDropFloat(tunables["pace_lure_max"], 6), math.Min(6, baitDropFloat(tunables["bite_delay_lure_max"], 6)))
+			prob = baitDropFloat(tunables["pace_lure_prob_good"], 1)
+		case baitfirst.TierMid:
+			lo = baitDropFloat(tunables["pace_lure_mid_min"], 10)
+			hi = baitDropFloat(tunables["pace_lure_mid_max"], 60)
+			prob = baitDropFloat(tunables["pace_lure_prob_mid"], 0.5)
+		default:
+			lo = baitDropFloat(tunables["pace_lure_bad_min"], 20)
+			hi = baitDropFloat(tunables["pace_lure_bad_max"], 60)
+			prob = baitDropFloat(tunables["pace_lure_prob_bad"], 0.12)
+		}
+		if hi < lo {
+			hi = lo
+		}
+		return (lo + hi) / 2, baitDropClamp(prob, 0, 1)
+	}
+	var lo, hi float64
+	switch tier {
+	case baitfirst.TierGood:
+		lo, hi = baitDropFloat(tunables["pace_good_min"], 6), baitDropFloat(tunables["pace_good_max"], 60)
+		prob = baitDropFloat(tunables["pace_prob_good"], 1)
+	case baitfirst.TierMid:
+		lo, hi = baitDropFloat(tunables["pace_mid_min"], 10), baitDropFloat(tunables["pace_mid_max"], 60)
+		prob = baitDropFloat(tunables["pace_prob_mid"], 0.5)
+	default:
+		lo, hi = baitDropFloat(tunables["pace_bad_min"], 20), baitDropFloat(tunables["pace_bad_max"], 60)
+		prob = baitDropFloat(tunables["pace_prob_bad"], 0.12)
+	}
+	return (lo + hi) / 2, baitDropClamp(prob, 0, 1)
+}
 
 type hotspotCatchSegment struct {
 	Hours    int     `json:"hours"`
@@ -189,12 +241,14 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	// 每条鱼在本点的热点折算因子与底权重（不含昼夜），逐小时只需再乘 diel。
+	// 每条鱼在本点的热点折算因子与底权重（不含昼夜），逐小时只需再乘昼夜系数。
 	type expectBase struct {
-		weight float64
-		factor float64
+		weight float64 // 本格基准权重（手涂后、热点前），只作分子
+		factor float64 // 热点零和折算因子
 	}
 	bases := map[string]expectBase{}
+	denomKeys := make([]string, 0, len(roster))
+	denomWts := make([]float64, 0, len(roster))
 	zoneCells, hotspotFishCount := 0, 0
 	cellInHotspot, cellFactor := false, 1.0
 	for _, rr := range roster {
@@ -216,6 +270,9 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 		if base <= 0 || math.IsNaN(base) || math.IsInf(base, 0) {
 			continue
 		}
+		// 分母基准取手涂后的基准权重，不进热点折算，与判鱼共用同一求和函数。
+		denomKeys = append(denomKeys, key)
+		denomWts = append(denomWts, base)
 		factor := 1.0
 		if zoneOn && hasPaint && p.ZoneEnabled && len(p.ZoneCells) > 0 {
 			hotCells := map[int64]struct{}{}
@@ -304,7 +361,7 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 			note = "这条鱼没有好饵，按现有最适口饵估算。"
 		}
 	} else {
-		// 鱼饵视角：用前端选中的这款饵；按好饵档等待节奏估算。
+		// 鱼饵视角：用前端选中的这款饵；每条鱼按自己对这款饵的适口档等待与判定。
 		want := gameserver.ExportedCanonicalBaitID(baitID)
 		for _, b := range allBaits {
 			if b.ItemID == baitID || gameserver.ExportedCanonicalBaitID(b.ItemID) == want {
@@ -357,47 +414,27 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	// 等待与单轮概率：好饵档、无窝料。路亚族单竿，其它按浮/底钓 3 竿。
+	// 钓组族与竿数：路亚族单竿，其它按浮/底钓 3 竿。展示的等待/周期取目标鱼的适口档。
 	lure := chosen.Category == 17
 	rods, method := 3, "浮钓/底钓"
 	if lure {
 		rods, method = 1, "路亚"
 	}
-	meanWait, paceProb := 12.0, 1.0
-	if baitDropFloat(tunables["bite_pace_enabled"], 0) == 1 {
-		paceProb = baitDropFloat(tunables["pace_prob_good"], 1)
-		if lure {
-			lo := baitDropFloat(tunables["pace_lure_min"], 1.5)
-			hi := baitDropFloat(tunables["pace_lure_max"], 6)
-			paceProb = baitDropFloat(tunables["pace_lure_prob_good"], 0.3)
-			meanWait = (lo + hi) / 2
-		} else {
-			lo := baitDropFloat(tunables["pace_good_min"], 6)
-			hi := baitDropFloat(tunables["pace_good_max"], 60)
-			meanWait = (lo + hi) / 2
+	paceOn := baitDropFloat(tunables["bite_pace_enabled"], 0) == 1
+	displayTier := bestTier
+	if view == "bait" {
+		displayTier = baitfirst.TierBad
+		for _, v := range verdicts {
+			if v.tier < displayTier {
+				displayTier = v.tier
+			}
 		}
-	} else {
-		fixed := baitDropFloat(tunables["bite_delay_fixed"], 0)
-		if fixed > 0 {
-			meanWait = fixed
-		} else if lure {
-			lo := baitDropFloat(tunables["bite_delay_lure_min"], 1.5)
-			hi := baitDropFloat(tunables["bite_delay_lure_max"], 6)
-			meanWait = (lo + hi) / 2
-		} else {
-			lo := baitDropFloat(tunables["bite_delay_min"], 6)
-			hi := baitDropFloat(tunables["bite_delay_max"], 20)
-			meanWait = (lo + hi) / 2
-		}
-		meanWait *= baitDropFloat(tunables["bite_delay_scale"], 1)
 	}
+	meanWait, _ := hotspotExpectPace(displayTier, lure, paceOn, tunables)
 	if meanWait < 0.05 {
 		meanWait = 0.05
 	}
-	paceProb = baitDropClamp(paceProb, 0, 1)
 	cycle := meanWait + hotspotExpectHandlingSec
-	// 游戏一昼夜不等于现实 24 小时；咬钩等待是现实秒，必须按世界钟倍率折算。
-	perBitePerGameHour := gameserver.ExportedGameRealSecPerHour() / cycle
 
 	res := &hotspotCatchExpectResponse{
 		OK: true, View: view, FishKey: fishKey, FishName: fishName, Bait: chosen.ItemID, BaitName: baitName,
@@ -430,7 +467,16 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 	accumulate := func(vs map[string]hotspotExpectVerdict, targetKey string) (day, night hotspotCatchSegment) {
 		for hour := 0; hour < 24; hour++ {
 			unix := gameserver.ExportedWorldUnixForHour(hour)
-			present := 0.0
+			// 分母与判鱼共用同一求和函数：手涂后基准 × 昼夜，生态开启时按曲线叠
+			// （profile.Enabled 不参与分母），关闭时直接用基准；热点折算只在分子。
+			dielOf := func(key string) float64 {
+				if !ecologyOn {
+					return 1
+				}
+				row := ecology[key]
+				return gameserver.ExportedFishDielWeight(key, int64(hour), row.dielCurve, row.dielMask)
+			}
+			denomBase := gameserver.ExportedBaitFirstDenomSum(denomKeys, denomWts, dielOf)
 			cands := make([]hotspotExpectCandidate, 0, len(roster))
 			for _, rr := range roster {
 				key := rr.FishKey
@@ -438,22 +484,17 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 				if !ok {
 					continue
 				}
-				w := b.weight * b.factor
-				ecoRow := ecology[key]
-				if ecologyOn && ecoRow.enabled {
-					w *= gameserver.ExportedFishDielWeight(key, int64(hour), ecoRow.dielCurve, ecoRow.dielMask)
-				}
+				w := b.weight * b.factor * dielOf(key)
 				if !(w > 0) || math.IsNaN(w) || math.IsInf(w, 0) {
 					continue
 				}
-				present += w
 				v := vs[key]
 				if v.tier == baitDropTierBlocked || v.strength <= 0 {
 					continue
 				}
 				cands = append(cands, hotspotExpectCandidate{key: key, share: w * v.strength, tier: v.tier})
 			}
-			denom := baitDropDenom(present, denomFloor)
+			denom := baitDropDenom(denomBase, denomFloor)
 			if !(denom > 0) || len(cands) == 0 {
 				continue
 			}
@@ -463,23 +504,34 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 				}
 				return cands[i].share > cands[j].share
 			})
-			surv, pTarget := 1.0, 0.0
+			surv, pTarget, pAll := 1.0, 0.0, 0.0
+			targetCatch, allCatch := 0.0, 0.0
 			for _, c := range cands {
 				p := c.share / denom
-				if !(p > 0) || p > 1 {
+				if !(p > 0) {
 					continue
 				}
-				if targetKey != "" && c.key == targetKey {
-					pTarget = surv * p
+				if p > 1 {
+					p = 1 // 份额超分母必中，与 SequentialPick 同口径
 				}
+				hit := surv * p
 				surv *= 1 - p
+				if hit <= 0 {
+					continue
+				}
+				wait, prob := hotspotExpectPace(c.tier, lure, paceOn, tunables)
+				if wait < 0.05 {
+					wait = 0.05
+				}
+				perBite := gameserver.ExportedGameRealSecPerHour() / (wait + hotspotExpectHandlingSec)
+				catch := perBite * prob * hit * float64(rods)
+				pAll += hit * prob
+				allCatch += catch
+				if targetKey == "" || c.key == targetKey {
+					pTarget += hit * prob
+					targetCatch += catch
+				}
 			}
-			pAllRaw := 1 - surv
-			pAll := pAllRaw * paceProb
-			if targetKey == "" {
-				pTarget = pAllRaw // 目标是全部上钩鱼
-			}
-			pTarget *= paceProb
 			if pTarget <= 0 && pAll <= 0 {
 				continue
 			}
@@ -488,14 +540,15 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 				seg = &night
 			}
 			seg.Hours++
-			seg.Target += perBitePerGameHour * pTarget * float64(rods)
-			seg.Total += perBitePerGameHour * pAll * float64(rods)
+			seg.Target += targetCatch
+			seg.Total += allCatch
 		}
 		return
 	}
 
 	day, night := accumulate(verdicts, fishKey)
 	res.Day, res.Night = day, night
+	res.Note = "等待与判定按每条鱼对目标饵的适口档分别计算，顶部 s/轮 仅为目标档示例。" + res.Note
 	if view == "bait" {
 		// 占比分母换成「满配」钓获：每条鱼各用自己最适口饵的上限。
 		fullDay, fullNight := accumulate(verdictsFull, "")

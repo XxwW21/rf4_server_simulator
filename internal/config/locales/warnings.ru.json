@@ -1,0 +1,6 @@
+{
+  "admin.password_empty": "Пароль администратора пуст: задайте admin.password в config.yaml или переменную окружения RF4_ADMIN_PASSWORD",
+  "admin.credentials_fallback": "Используются стандартное имя администратора %s и стандартный пароль %s: задайте admin.username и admin.password в config.yaml перед открытием доступа из локальной сети",
+  "admin.password_default": "Панель управления использует стандартный пароль %s: измените admin.password в config.yaml или переменную окружения RF4_ADMIN_PASSWORD перед открытием доступа из локальной сети",
+  "admin.jwt_default": "Используется стандартный ключ подписи JWT: измените admin.jwt_secret в config.yaml или переменную окружения RF4_ADMIN_JWT_SECRET; любой кто знает стандартный ключ может выпускать токены администратора"
+}

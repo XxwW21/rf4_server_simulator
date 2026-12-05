@@ -62,6 +62,11 @@ test('happy hour switch and remaining time fit supported sizes and long text',as
    }
    await page.evaluate(()=>{PLAYER.happy_hour={enabled:false,qualified:true,unlimited:false,expires_at:0,active:false,remaining_seconds:1800};renderPlayerDetail()});
    assert.match(await page.locator('#playerHappyHour').textContent(),/已关闭.*剩余 30 分钟/);
+   await page.evaluate(()=>{PLAYER.happy_hour={enabled:true,qualified:true,unlimited:true,expires_at:0,started:false,active:false,remaining_seconds:3600};renderPlayerDetail()});
+   const ready=await page.locator('#playerHappyHour').textContent();
+   assert.match(ready,/就绪/);assert.doesNotMatch(ready,/剩余/);
+   await page.evaluate(()=>{PLAYER.happy_hour={enabled:true,qualified:true,unlimited:true,expires_at:0,started:true,active:true,remaining_seconds:3600};renderPlayerDetail()});
+   assert.match(await page.locator('#playerHappyHour').textContent(),/永久会员.*剩余 60 分钟/);
    assert.deepEqual(errors,[]);await context.close();
   }
  }finally{await browser.close();}

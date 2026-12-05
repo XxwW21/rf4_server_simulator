@@ -325,6 +325,12 @@ func (s *Server) fishLayerWeightProfile(p fishEcologyProfile, c fishRollContext)
 }
 
 func (s *Server) fishBiteEnvironmentWeight(ctx context.Context, key string, c fishRollContext) float64 {
+	return s.fishBiteEnvironmentWeightEx(ctx, key, c, true)
+}
+
+// fishBiteEnvironmentWeightEx 计算环境软因子。includeDiel=false 供饵优先候选表使用，
+// 昼夜由候选表的 baitFirstDielWeight 单独乘入。
+func (s *Server) fishBiteEnvironmentWeightEx(ctx context.Context, key string, c fishRollContext, includeDiel bool) float64 {
 	if c.rigType == 0 && c.depthCM == 0 && c.lureLayer == 0 {
 		return 1
 	}
@@ -342,8 +348,10 @@ func (s *Server) fishBiteEnvironmentWeight(ctx context.Context, key string, c fi
 	factors := []weightedFactor{{
 		value: s.fishLayerWeightProfile(p, c), tolerance: c.skill.LayerAccuracy,
 	}}
-	_, hour := worldDayAndHour(c.now.Unix())
-	factors = append(factors, weightedFactor{fishDielWeight(p, hour), c.skill.EcologyInterest})
+	if includeDiel {
+		_, hour := worldDayAndHour(c.now.Unix())
+		factors = append(factors, weightedFactor{fishDielWeight(p, hour), c.skill.EcologyInterest})
+	}
 	water := fishWaterConditionsFor(p, c)
 	factors = append(factors,
 		weightedFactor{fishSeasonWeight(p, water.Season), c.skill.WeatherAdaptation},

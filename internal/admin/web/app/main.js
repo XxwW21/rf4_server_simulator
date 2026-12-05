@@ -2,23 +2,23 @@
 // 视觉与结构以演示页 RF4-管理工作台.html v177 为准：
 // body 直接是两列网格（aside.rail + main），页面顶部是照片横幅 hero，下面是 .work 双栏。
 import { h, $, api, post, icon, getToken, setToken, onAuth, route, render, navigate, toast, errText, parseHash, setHeroStats, loginDialog, reloadPage } from './core.js';
-import { tr, translateDom, startLangObserver } from './i18n.js';
+import { t, tr } from './i18n.js';
 
 // 保留各页说明作为链接提示；常驻导航只展示图标与页名。
 const NAV = [
-  ['dashboard', '总览', '服务状态 · 在线 · 最近改动', 'home'],
-  ['players', '玩家管理', '档案 · 资产 · 鱼护 · 技能 · 邮箱', 'users'],
-  ['accounts', '账号管理', '公网账号 · 开号 · 启停', 'users'],
-  ['shop', '商店与库存', '改货架价格和库存', 'store'],
-  ['rules', '钓场与鱼口', '玩法开关 · 出什么鱼 · 咬钩快慢', 'water'],
-  ['waters', '水域与鱼种', '每个水域出哪些鱼', 'map'],
-  ['hooks', '钩子手感', '真实型号 · 入口容量 · 咬口概率', 'hook'],
-  ['bait', '鱼饵偏好', '每种鱼现在吃什么', 'bait'],
-  ['mail', '邮件', '发消息和物品附件', 'mail'],
-  ['tuning', '游戏参数', '手感 · 收益 · 活动', 'sliders'],
-  ['release', '发布说明', '版本更新 · 修复内容', 'doc'],
-  ['about', '关于', '项目说明 · README', 'info'],
-  ['audit', '审计日志', '后台每次操作的留痕', 'list'],
+  ['dashboard', t('admin.shell.overview'), t('admin.shell.status'), 'home'],
+  ['players', t('admin.shell.player'), t('admin.shell.keepnet'), 'users'],
+  ['accounts', t('admin.accounts.title'), t('admin.accounts.nav_hint'), 'users'],
+  ['shop', t('admin.shell.shop'), t('admin.shell.price'), 'store'],
+  ['rules', t('admin.shell.bite'), t('admin.shell.t82'), 'water'],
+  ['waters', t('admin.shell.waters'), t('admin.shell.waters_2'), 'map'],
+  ['hooks', t('admin.shell.hook'), t('admin.shell.t86'), 'hook'],
+  ['bait', t('admin.shell.bait'), t('admin.shell.t88'), 'bait'],
+  ['mail', t('admin.shell.mail'), t('admin.shell.t90'), 'mail'],
+  ['tuning', t('admin.shell.tuning_2'), t('admin.shell.event'), 'sliders'],
+  ['release', t('admin.shell.changelog'), t('admin.shell.version'), 'doc'],
+  ['about', t('admin.shell.about'), t('admin.shell.desc'), 'info'],
+  ['audit', t('admin.shell.audit'), t('admin.shell.times'), 'list'],
 ];
 const PAGES = {
   dashboard: () => import('./pages/dashboard.js'),
@@ -64,16 +64,16 @@ function portNow() { return location.port && location.port !== '80' ? location.p
 function brand() {
   return h('div', { class: 'brand' },
     h('b', { text: 'RF4' }),
-    h('span', { text: '管理工作台' }),
-    h('em', { text: BUILD + ' · 本地 ' + portNow() }));
+    h('span', { text: t('admin.shell.admin_2') }),
+    h('em', { text: BUILD + t('admin.shell.local') + portNow() }));
 }
 
 // 左栏：照片长条 + 品牌 + 总类导航 + 底部主题/账号。
 function rail() {
-  const nav = h('nav', { id: 'rail', 'aria-label': '总类导航' });
+  const nav = h('nav', { id: 'rail', 'aria-label': t('admin.shell.t101') });
   const toggle = h('button', { id: 'navToggle', type: 'button', 'aria-controls': 'rail railFoot',
     'aria-expanded': 'false', onclick: () => toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded') !== 'true')) },
-    icon('list', 18), '菜单');
+    icon('list', 18), t('admin.shell.t102'));
   NAV.forEach(([key, label, sub, ic]) => {
     nav.append(h('a', { href: '#' + key, title: sub, dataset: { route: key }, onpointerenter: () => warm(key), onfocus: () => warm(key),
       onclick: () => { if (location.hash === '#' + key) closeNavigation(); } },
@@ -81,7 +81,7 @@ function rail() {
       h('span', { class: 'txt' }, h('b', { text: label }))));
   });
   const signedIn = !!getToken();
-  const accountAction = signedIn ? '退出登录' : '登录';
+  const accountAction = signedIn ? t('admin.shell.logout') : t('admin.shell.login_10');
   return h('aside', { class: 'rail', id: 'workspaceRail', onkeydown: (e) => {
     if (e.key === 'Escape' && toggle.getAttribute('aria-expanded') === 'true') closeNavigation();
   } },
@@ -91,7 +91,7 @@ function rail() {
     nav,
     h('div', { class: 'rail-foot', id: 'railFoot' },
       h('div', { class: 'who' },
-        h('span', { text: signedIn ? (me?.username || '管理员') : '未登录' }),
+        h('span', { text: signedIn ? (me?.username || t('admin.shell.admin_3')) : t('admin.shell.login_8') }),
         h('button', { class: 'who-out', type: 'button', title: accountAction, onclick: signedIn ? logout : () => loginDialog() },
           icon('logout', 15), accountAction))));
 }
@@ -117,7 +117,7 @@ function topBar() {
   } });
   function sync() {
     document.body.classList.toggle('rail-collapsed', collapsed);
-    const action = collapsed ? '展开侧边栏' : '收起侧边栏';
+    const action = collapsed ? t('admin.shell.t107') : t('admin.shell.t108');
     toggle.setAttribute('aria-expanded', String(!collapsed));
     toggle.setAttribute('aria-label', action);
     toggle.title = action;
@@ -127,27 +127,27 @@ function topBar() {
   return h('div', { class: 'top' },
     h('div', { class: 'crumb', id: 'crumb' },
       toggle,
-      h('span', { text: 'RF4' }), h('i', { text: '/' }), h('span', { id: 'crumbGroup', text: '总览' })),
+      h('span', { text: 'RF4' }), h('i', { text: '/' }), h('span', { id: 'crumbGroup', text: t('admin.shell.overview') })),
     h('div', { class: 'tools' },
       // 在控制中心的 iframe 里才出现「回控制中心」，单独打开 /admin/ 时不打扰
-      inFrame() ? h('a', { class: 'ghost back-home', href: '/', target: '_top', text: '← 控制中心' }) : null,
-      h('span', { id: 'stamp', text: '本地 · ' + portNow() + ' · ' + BUILD }),
-      getToken() ? null : h('button', { class: 'ghost', id: 'loginBtn', type: 'button', onclick: () => loginDialog(), text: '登录' }),
-      h('button', { class: 'ghost', id: 'reload', type: 'button', onclick: reloadPage, text: '刷新本页' })));
+      inFrame() ? h('a', { class: 'ghost back-home', href: '/', target: '_top', text: t('admin.shell.control') }) : null,
+      h('span', { id: 'stamp', text: t('admin.shell.local_2') + portNow() + ' · ' + BUILD }),
+      getToken() ? null : h('button', { class: 'ghost', id: 'loginBtn', type: 'button', onclick: () => loginDialog(), text: t('admin.shell.login_10') }),
+      h('button', { class: 'ghost', id: 'reload', type: 'button', onclick: reloadPage, text: t('admin.shell.refresh') })));
 }
 
 function pageFoot() {
   return h('footer', { class: 'pagefoot' },
-    h('span', { text: '本地管理后台 · 数据来自正在运行的服务器' }),
-    h('span', { text: '每一步操作都会写进「审计日志」' }));
+    h('span', { text: t('admin.shell.server_3') }),
+    h('span', { text: t('admin.shell.audit_2') }));
 }
 
 function setCrumb(name) {
   const item = NAV.find(([k]) => k === name);
   const g = $('#crumbGroup');
-  if (g) g.textContent = item ? item[1] : '总览';
+  if (g) g.textContent = item ? item[1] : t('admin.shell.overview');
   const mobile = $('#mobilePage');
-  if (mobile) mobile.textContent = item ? item[1] : '总览';
+  if (mobile) mobile.textContent = item ? item[1] : t('admin.shell.overview');
   // 换页时清掉上一页留下的末级（二级页签名），避免面包屑挂错分类。
   const c = document.getElementById('crumb');
   if (c) c.querySelectorAll('i.tail,b').forEach((n) => n.remove());
@@ -164,7 +164,7 @@ document.addEventListener('rf4:route', (e) => {
 });
 
 // ---- 主题 ----
-const THEMES = [['system', '跟随系统'], ['light', '浅色 · 骨白'], ['dark', '深色 · 墨黑']];
+const THEMES = [['system', t('admin.shell.t118')], ['light', t('admin.shell.t119')], ['dark', t('admin.shell.t120')]];
 const THEME_KEY = 'rf4.theme';
 const themeLabel = (v) => (THEMES.find(([k]) => k === v) || THEMES[0])[1];
 
@@ -176,10 +176,18 @@ function savedTheme() {
   } catch (e) { return 'system'; }
 }
 
-// 主题只作用于 <html data-theme>，「跟随系统」时摘掉属性交给 CSS 的 light-dark()。
+// 主题只作用于 <html data-theme>。
+// 「跟随系统」时也设置 data-theme（light 或 dark），
+// 这样 CSS 中所有 html[data-theme=dark/light] 的覆盖规则都能命中，
+// 不会出现"硬编码浅色背景 + light-dark() 自动选的浅色文字"这类对比度灾难。
 function applyThemeAttr(v) {
   const root = document.documentElement;
-  if (v === 'system') delete root.dataset.theme; else root.dataset.theme = v;
+  if (v === 'system') {
+    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    root.dataset.theme = prefersDark ? 'dark' : 'light';
+  } else {
+    root.dataset.theme = v;
+  }
 }
 // 只改页面状态，不碰任何节点：这样没挂进 DOM 的控件也能先算好文案。
 function applyThemeState(v) {
@@ -187,10 +195,24 @@ function applyThemeState(v) {
   try { localStorage.setItem(THEME_KEY, v); } catch (e) {}
 }
 
+// 系统主题变化时，如果当前是"跟随系统"，自动同步 data-theme。
+// 这样用户不切回主题菜单也能看到界面随系统切换。
+function installSystemThemeListener() {
+  try {
+    const mql = window.matchMedia('(prefers-color-scheme: dark)');
+    const handler = () => {
+      if (savedTheme() === 'system') applyThemeAttr('system');
+    };
+    if (mql.addEventListener) mql.addEventListener('change', handler);
+    else mql.addListener(handler); // 老浏览器兜底
+  } catch (e) {}
+}
+
 // 启动即恢复：主题挂在文档根上，不该等某个页面渲染才生效。
 // 之前只有总览页的 themeMenu() 会写这个属性，所以在别的路由刷新会丢主题、
 // 必须回一次总览才恢复正常。这里在首次 render 之前统一应用一次。
 applyThemeAttr(savedTheme());
+installSystemThemeListener();
 // 把某个值画到具体的按钮/菜单上（不按 id 全局找，页面重渲染时旧节点已经不在文档里了）。
 function paintTheme(v, btn, menu) {
   const now = btn && btn.querySelector('#themeNow');
@@ -221,7 +243,7 @@ export function themeMenu() {
   }, label);
 
   const menu = h('ul', {
-    id: 'themeMenu', class: 'theme-menu', role: 'listbox', 'aria-label': '界面主题',
+    id: 'themeMenu', class: 'theme-menu', role: 'listbox', 'aria-label': t('admin.shell.theme'),
     hidden: true,
     onkeydown: (ev) => {
       const items = [...menu.children];
@@ -273,7 +295,7 @@ export function themeMenu() {
 
   const btn = h('button', {
     id: 'themeBtn', type: 'button', class: 'theme-pick', 'aria-haspopup': 'listbox',
-    'aria-expanded': 'false', 'aria-controls': 'themeMenu', title: '界面主题',
+    'aria-expanded': 'false', 'aria-controls': 'themeMenu', title: t('admin.shell.theme'),
     onclick: (e) => {
       e.stopPropagation();
       if (menu.hidden) open(); else close();
@@ -281,7 +303,7 @@ export function themeMenu() {
     onkeydown: (e) => {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (menu.hidden) open(); }
     },
-  }, h('span', { class: 'tb-lab', text: '界面主题选择' }), h('span', { id: 'themeNow', text: themeLabel(saved) }));
+  }, h('span', { class: 'tb-lab', text: t('admin.shell.theme_3') }), h('span', { id: 'themeNow', text: themeLabel(saved) }));
 
   // 按钮此刻还没挂进文档，paintTheme 直接对齐这两个本地节点，
   // 否则回到总览时按钮文案会退回默认值（localStorage 已经是新主题）。
@@ -315,24 +337,24 @@ export function updateBanner(u, slotEl) {
   if (!slot) return;
   if (!u || !u.available) { slot.replaceChildren(); return; }
   const links = [
-    [u.download_mirror_url, '下载（国内加速）', 'primary'],
-    [u.download_url, '从 GitHub 下载', ''],
-    [u.channel === 'preview' ? '' : u.preview_download_mirror, '抢先体验预览版', 'ghost'],
-    [u.notes_url, '看看更新了什么', 'ghost'],
+    [u.download_mirror_url, t('admin.shell.download'), 'primary'],
+    [u.download_url, t('admin.shell.download_2'), ''],
+    [u.channel === 'preview' ? '' : u.preview_download_mirror, t('admin.shell.t126'), 'ghost'],
+    [u.notes_url, t('admin.shell.update_4'), 'ghost'],
   ].filter(([url]) => safeURL(url)).map(([url, label, kind]) => h('a', { class: 'pill ' + (kind === 'primary' ? 'ok' : ''), href: safeURL(url), target: '_blank', rel: 'noreferrer', text: label }));
   const dismiss = u.forced ? null : h('button', {
-    class: 'ghost', text: '跳过这个版本', onclick: async () => {
+    class: 'ghost', text: t('admin.shell.version_2'), onclick: async () => {
       try {
         const r = await fetch('/api/update/dismiss', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: u.latest_version }) });
         if (!r.ok) throw new Error('HTTP ' + r.status);
         slot.replaceChildren();
-      } catch (e) { toast('操作失败：' + errText(e), 'bad'); }
+      } catch (e) { toast(t('admin.shell.fail_2') + errText(e), 'bad'); }
     },
   });
   slot.replaceChildren(h('div', { class: 'upd', style: { margin: '0 0 14px' } },
-    h('b', { text: u.forced ? '需要升级' : '有新版本' }),
+    h('b', { text: u.forced ? t('admin.shell.t130') : t('admin.shell.version_3') }),
     h('span', { class: 'ver', text: u.latest_version }),
-    h('span', { class: 'hint', style: { margin: '0' }, text: '当前 ' + (u.current_version || '未上报') + (u.size_text ? ' · 更新包 ' + u.size_text : '') }),
+    h('span', { class: 'hint', style: { margin: '0' }, text: t('admin.shell.t132') + (u.current_version || t('admin.shell.t133')) + (u.size_text ? t('admin.shell.update_5') + u.size_text : '') }),
     h('span', { class: 'sp' }),
     ...links,
     dismiss || null));
@@ -353,9 +375,9 @@ function noticeBar() {
   } catch (e) { return null; }
   if (!txt) return null;
   const p = txt.lastIndexOf('：');
-  const msg = p > 0 ? [txt.slice(0, p + 1), h('b', { text: txt.slice(p + 1) })] : [txt];
+  const msg = p > 0 ? [tr(txt.slice(0, p + 1)), h('b', { text: tr(txt.slice(p + 1)) })] : [tr(txt)];
   const bar = h('div', { class: 'notice-bar' }, h('span', {}, msg),
-    h('button', { 'aria-label': '关闭', title: '关闭', onclick: () => { bar.remove(); try { localStorage.setItem(KEY, '1'); } catch (e) {} } }, icon('x', 16)));
+    h('button', { 'aria-label': t('admin.shell.close'), title: t('admin.shell.close'), onclick: () => { bar.remove(); try { localStorage.setItem(KEY, '1'); } catch (e) {} } }, icon('x', 16)));
   return bar;
 }
 
@@ -363,7 +385,7 @@ function noticeBar() {
 function loginView() {
   const user = h('input', { id: 'lu', autocomplete: 'username', required: true });
   const pass = h('input', { id: 'lp', type: 'password', autocomplete: 'current-password', required: true });
-  const submit = h('button', { class: 'primary', style: { width: '100%' }, type: 'submit', text: '登录' });
+  const submit = h('button', { class: 'primary', style: { width: '100%' }, type: 'submit', text: t('admin.shell.login_10') });
   const err = h('p', { class: 'alert', hidden: true });
   const form = h('form', {
     class: 'login-card',
@@ -376,17 +398,17 @@ function loginView() {
         setToken(d.token);
       } catch (ex) {
         err.hidden = false;
-        err.textContent = ex.status === 401 || ex.status === 403 ? '账号或密码不对。' : errText(ex);
+        err.textContent = ex.status === 401 || ex.status === 403 ? t('admin.shell.t138') : errText(ex);
       } finally { submit.disabled = false; }
     },
   },
-  h('h1', { text: '登录管理后台' }),
-  h('p', { class: 'lede', text: '管理玩家、钓鱼玩法、商店和系统设置' }),
+  h('h1', { text: t('admin.shell.login_11') }),
+  h('p', { class: 'lede', text: t('admin.shell.admin_4') }),
   err,
-  h('label', { class: 'field' }, h('span', { text: '账号' }), user),
-  h('label', { class: 'field' }, h('span', { text: '密码' }), pass),
+  h('label', { class: 'field' }, h('span', { text: t('admin.shell.t12') }), user),
+  h('label', { class: 'field' }, h('span', { text: t('admin.shell.t13') }), pass),
   submit,
-  h('p', { class: 'hint', html: '忘记密码？账号和密码写在服务器目录的 <code>config.yaml</code> 里（<code>admin.username</code> / <code>admin.password</code>）。发布包默认是 <code>admin</code> / <code>admin123</code>。' }));
+  h('p', { class: 'hint', html: t('admin.m3.t029') }));
   return h('div', { class: 'login' }, form);
 }
 
@@ -398,7 +420,7 @@ async function boot() {
     catch (e) {
       if (e.status === 401 || e.status === 403) { setToken(''); }
       else if (!e.status) {
-        app.replaceChildren(h('div', { class: 'login' }, h('p', { class: 'alert' }, '连接不上管理后台：' + errText(e))));
+        app.replaceChildren(h('div', { class: 'login' }, h('p', { class: 'alert' }, t('admin.shell.admin_5') + errText(e))));
         return;
       }
     }
@@ -414,8 +436,6 @@ async function boot() {
       h('div', { id: 'updateSlot' }),
       pageFoot(),
       h('div', { id: 'noticeSlot' }, notice || '')));
-  translateDom(document.body);
-  startLangObserver();
   updateBanner((me && me.update) || (stats && stats.update));
   render();
   warmAllLater();

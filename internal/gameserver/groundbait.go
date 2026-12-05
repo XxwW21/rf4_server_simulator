@@ -654,6 +654,10 @@ func (s *Server) groundbaitGates(ctx context.Context, c fishRollContext, fishKey
 	_, hour := worldDayAndHour(c.now.Unix())
 	layer := groundbaitClamp(s.fishLayerWeightProfile(p, c), 0.05, 1)
 	diel := groundbaitClamp(fishDielWeight(p, hour), 0.05, 1)
+	if c.baitFirst {
+		// 饵优先候选链用中性 diel，昼夜由 baitFirstDielWeight 乘进真实权重。
+		diel = 1
+	}
 	season := groundbaitClamp(fishSeasonWeight(p, water.Season), 0.05, 1)
 	rarity := groundbaitClamp(1-0.12*float64(p.Rarity), 0.4, 1)
 	substrate := 1.0

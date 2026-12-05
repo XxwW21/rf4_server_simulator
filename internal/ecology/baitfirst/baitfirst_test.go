@@ -5,6 +5,17 @@ import (
 	"testing"
 )
 
+// sumShares 供用例构造传入的 presentSum，只统计有效正份额。
+func sumShares(shares []float64) float64 {
+	total := 0.0
+	for _, s := range shares {
+		if s > 0 && !math.IsNaN(s) && !math.IsInf(s, 0) {
+			total += s
+		}
+	}
+	return total
+}
+
 func TestNormalizeWeights(t *testing.T) {
 	c := []Candidate{
 		{FishKey: "a", Weight: 39, Chance: 1, Tier: TierGood},
@@ -124,9 +135,12 @@ func TestSequentialPickDenomIncludesAllPresentFish(t *testing.T) {
 	if p := SequentialPick(c, shares, 100, 0, func() float64 { return 0.15 }); p.Good {
 		t.Fatalf("rng=0.15 已超 10/100 应轮空：%+v", p)
 	}
-	// 不传 presentSum（<=0）时回退到候选份额和，保持纯逻辑旧语义。
-	if p := SequentialPick(c, shares, 0, 0, func() float64 { return 0.15 }); !p.Good {
-		t.Fatalf("回退分母时应按 10/10 命中：%+v", p)
+	// 分母无效时本轮空轮。
+	if p := SequentialPick(c, shares, 0, 0, func() float64 { return 0.15 }); p.Good {
+		t.Fatalf("无效分母命中：%+v", p)
+	}
+	if p := SequentialPick(c, shares, math.NaN(), 0, func() float64 { return 0 }); p.Good {
+		t.Fatalf("NaN 分母命中：%+v", p)
 	}
 }
 
@@ -147,5 +161,20 @@ func TestSequentialPickDenomFloor(t *testing.T) {
 	}
 	if p := SequentialPick(c, shares, 25, math.NaN(), func() float64 { return 0 }); !p.Good {
 		t.Fatalf("非法下限应忽略：%+v", p)
+	}
+}
+
+// 份额超过分母时必中。
+func TestSequentialPickShareExceedsDenomAlwaysHits(t *testing.T) {
+	c := []Candidate{{FishKey: "hot", Weight: 900, Chance: 1, Tier: TierGood}}
+	shares := NormalizeWeights(c)
+	denom := 100.0 // 份额超过分母
+	if !(shares[0]/denom > 1) {
+		t.Fatal("test premise: share must exceed denom")
+	}
+	for _, r := range []float64{0, 0.01, 0.5, 0.999999} {
+		if p := SequentialPick(c, shares, denom, 0, func() float64 { return r }); !p.Good || p.FishKey != "hot" {
+			t.Fatalf("r=%v 纯口应必中 hot，得到 %+v", r, p)
+		}
 	}
 }

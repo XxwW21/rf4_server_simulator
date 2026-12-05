@@ -8,6 +8,7 @@ r"""生成 internal/admin/web/app/locales.data.js（管理后台 i18n 字典，�
   输入  internal/admin/web/app/locales/ja.json  ja 译文（key → 日文，键集与 zh 相同）
   输入  internal/admin/web/app/locales/fr.json  fr 译文（key → 法文，键集与 zh 相同）
   输入  本文件里的 TEMPLATES（带占位的中文句式 → 各语言模板，按顺序匹配）
+  输入  locales 中 admin.ecology.server_* 的参数化文案（按整句生成兼容匹配）
   产物  internal/admin/web/app/locales.data.js  ZH / EN / RU / JA / FR / TEMPLATES 六个导出
 
 口径：
@@ -27,6 +28,7 @@ r"""生成 internal/admin/web/app/locales.data.js（管理后台 i18n 字典，�
 import argparse
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -130,6 +132,8 @@ def js_str(s):
             out.append("\\\\")
         elif ch == '"':
             out.append('\\"')
+        elif ch == "\n":
+            out.append("\\n")
         else:
             out.append(ch)
     return "".join(out)
@@ -181,14 +185,26 @@ def main():
             missing = sorted(set(zh) ^ set(translations[code]))
             sys.stderr.write("键集不一致（%s）：%s\n" % (code, ", ".join(missing[:10])))
             return 1
-    for row in TEMPLATES:
+    # Ecology endpoints also return parameterized legacy messages. Build their
+    # whole-message matchers from the same catalogs as the explicit UI labels.
+    templates = list(TEMPLATES)
+    for key, source in zh.items():
+        if not key.startswith("admin.ecology.server_") or not re.search(r"\{\w+\}", source):
+            continue
+        parts = re.split(r"(\{\w+\})", source)
+        pattern = "^" + "".join(
+            "(?<%s>.+?)" % part[1:-1] if re.fullmatch(r"\{\w+\}", part)
+            else re.escape(part) for part in parts
+        ) + "$"
+        templates.append((pattern, *(translations[code][key] for code in LANGS)))
+    for row in templates:
         if not row[0].endswith("$"):
             sys.stderr.write("模板必须以 $ 结尾（整句匹配）：%s\n" % row[0])
             return 1
         if len(row) - 1 != len(LANGS):
             sys.stderr.write("模板列数与 LANGS 不一致：%s\n" % row[0])
             return 1
-    text = render(zh, translations, TEMPLATES)
+    text = render(zh, translations, templates)
     out = os.path.join(base, "locales.data.js")
     if args.check:
         with open(out, encoding="utf-8") as f:
@@ -196,11 +212,11 @@ def main():
         if cur != text:
             sys.stderr.write("locales.data.js 与源不一致\n")
             return 1
-        print("locales.data.js 与源一致（%d 条字典 × %d 语言，%d 条模板）" % (len(zh), len(LANGS) + 1, len(TEMPLATES)))
+        print("locales.data.js 与源一致（%d 条字典 × %d 语言，%d 条模板）" % (len(zh), len(LANGS) + 1, len(templates)))
         return 0
     with open(out, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
-    print("wrote %s（%d 条字典 × %d 语言，%d 条模板）" % (out, len(zh), len(LANGS) + 1, len(TEMPLATES)))
+    print("wrote %s（%d 条字典 × %d 语言，%d 条模板）" % (out, len(zh), len(LANGS) + 1, len(templates)))
     return 0
 
 

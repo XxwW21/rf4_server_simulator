@@ -23,9 +23,10 @@ test('permanent skill editor uses 100 percent and fits long skill names',async()
    for(const [scenario,name] of [['normal','海钓'],['chinese','最长合理技能名称与说明'.repeat(12)],['continuous','UnbrokenSkillName'.repeat(25)]]){
     await page.evaluate(name=>{
      PLAYER={uid:1,name:'技能测试',level:50,xp:0,item_count:0,keepnet_count:0,mail_count:0,available_points:35,skill_total:113,skill_spent:78,skill_bonus:0,
-      skills:[{skill_id:11,name,points:100,node_count:4},{skill_id:1,name:'浮子钓鱼',points:50,node_count:12},{skill_id:2,name:'纺车钓鱼',points:0,node_count:8}]};
+      skills:[{skill_id:11,name,name_key:'admin.skills.sea_fishing',points:100,node_count:4},{skill_id:1,name:'浮子钓鱼',name_key:'admin.skills.float_fishing',points:50,node_count:12},{skill_id:2,name:'纺车钓鱼',name_key:'admin.skills.spin_fishing',points:0,node_count:8}]};
      PLAYER_TAB='skills';renderPlayerDetail();
     },name);
+    assert.equal(await page.locator('.skill .top b').first().textContent(),name);
     const result=await page.locator('.skills').evaluate(skills=>{
      const rect=e=>{const r=e.getBoundingClientRect();return{x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};};
      return{viewport:innerWidth,scroll:document.documentElement.scrollWidth,cards:[...skills.querySelectorAll('.skill')].map(card=>{

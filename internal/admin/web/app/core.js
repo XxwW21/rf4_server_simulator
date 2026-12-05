@@ -1,6 +1,6 @@
 // RF4 管理后台 · 核心：DOM 构建、请求、路由、提示、弹窗、表单模型。
 // i18n：文本节点在进入 DOM 时就按当前语言取值（en 缺值回退 zh）。
-import { tr, translateDom } from './i18n.js';
+import { t, LANG, trError } from './i18n.js';
 // 页面模块只依赖这里导出的东西，不直接碰全局状态。
 
 // ---------- DOM ----------
@@ -10,7 +10,7 @@ export function h(tag, attrs, ...children) {
     for (const [k, v] of Object.entries(attrs)) {
       if (v === undefined || v === null || v === false) continue;
       if (k === 'class') el.className = v;
-      else if (k === 'text') el.textContent = tr(v);
+      else if (k === 'text') el.textContent = v;
       else if (k === 'html') el.innerHTML = v;
       else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
       else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
@@ -26,7 +26,7 @@ function append(el, children) {
   for (const c of children) {
     if (c === null || c === undefined || c === false) continue;
     if (Array.isArray(c)) append(el, c);
-    else el.append(c instanceof Node ? c : document.createTextNode(tr(String(c))));
+    else el.append(c instanceof Node ? c : document.createTextNode(String(c)));
   }
 }
 export const $ = (sel, root = document) => root.querySelector(sel);
@@ -111,8 +111,10 @@ export async function api(path, { preserveSession = false, ...opt } = {}) {
     const isWrite = String(opt.method || 'GET').toUpperCase() !== 'GET';
     if (!preserveSession && r.status === 401 && !isWrite && requestToken && token === requestToken) setToken('');
     if (r.status === 401 && isWrite && editingSide && sidePages.includes(editingSide)) editingSide.offerLogin();
-    const msg = r.status === 401 && isWrite ? '这一步需要登录，登录后请重新保存。'
-      : (data.error || ('请求失败（HTTP ' + r.status + '）'));
+    const msg = r.status === 401 && isWrite ? t('admin.shell.login')
+      : data.error_key ? t(data.error_key, data.error_vars)
+      : data.error_messages ? data.error_messages.map(trError).join(t('admin.common.semicolon'))
+      : (data.error ? trError(data.error) : t('admin.shell.request_failed', { status: r.status }));
     const err = new Error(msg);
     err.status = r.status;
     err.data = data;
@@ -129,7 +131,7 @@ export async function apiList(path, opt = {}) {
 }
 
 // ---------- 格式化 ----------
-export const fmt = (n) => (n === null || n === undefined || n === '' ? '—' : Number(n).toLocaleString('zh-CN'));
+export const fmt = (n) => (n === null || n === undefined || n === '' ? '—' : Number(n).toLocaleString(LANG));
 // 审计时间可能是 Unix 秒（Go 后端）也可能是 RFC3339 字符串（预览服务），统一成秒。
 export function tsNum(ts) {
   if (ts === null || ts === undefined || ts === '') return 0;
@@ -142,21 +144,21 @@ export function tsNum(ts) {
 export function timeText(ts) {
   const n = tsNum(ts);
   if (!n) return '—';
-  return new Date(n * 1000).toLocaleString('zh-CN', { hour12: false });
+  return new Date(n * 1000).toLocaleString(LANG, { hour12: false });
 }
 export function clockText(ts) {
   const n = tsNum(ts);
   if (!n) return '--:--:--';
-  return new Date(n * 1000).toLocaleTimeString('zh-CN', { hour12: false });
+  return new Date(n * 1000).toLocaleTimeString(LANG, { hour12: false });
 }
 export function relTime(ts) {
-  const t = tsNum(ts) * 1000;
-  if (!t) return '—';
-  const d = (Date.now() - t) / 1000;
-  if (d < 60) return '刚刚';
-  if (d < 3600) return Math.floor(d / 60) + ' 分钟前';
-  if (d < 86400) return Math.floor(d / 3600) + ' 小时前';
-  if (d < 86400 * 7) return Math.floor(d / 86400) + ' 天前';
+  const timestamp = tsNum(ts) * 1000;
+  if (!timestamp) return '—';
+  const d = (Date.now() - timestamp) / 1000;
+  if (d < 60) return t('admin.shell.t4');
+  if (d < 3600) return t('admin.shell.minutes_ago', { count: Math.floor(d / 60) });
+  if (d < 86400) return t('admin.shell.hours_ago', { count: Math.floor(d / 3600) });
+  if (d < 86400 * 7) return t('admin.shell.days_ago', { count: Math.floor(d / 86400) });
   return timeText(ts);
 }
 
@@ -197,7 +199,7 @@ function mountOverlay(overlay, close) {
   };
 }
 function closeButton(close, back = false) {
-  const label = back ? '返回' : '关闭';
+  const label = back ? t('admin.shell.back') : t('admin.shell.close');
   return h('button', {type:'button', class:'btn ghost icon sm panel-dismiss', title:label, 'aria-label':label, onclick:close}, icon(back ? 'back' : 'x',16));
 }
 export function dialog({ title, desc, body, actions = [], size = '', onClose } = {}) {
@@ -222,14 +224,14 @@ export function dialog({ title, desc, body, actions = [], size = '', onClose } =
   const unmount = mountOverlay(overlay, close);
   return { close, box };
 }
-export function confirmDialog({ title, desc, confirm = '确定', danger = false }) {
+export function confirmDialog({ title, desc, confirm = t('admin.shell.ok'), danger = false }) {
   return new Promise((resolve) => {
     let done = false;
     dialog({
       title, desc,
       onClose: () => { if (!done) resolve(false); },
       actions: [
-        { label: '取消', kind: 'ghost' },
+        { label: t('admin.shell.cancel'), kind: 'ghost' },
         { label: confirm, kind: danger ? 'danger solid' : 'primary', onClick: () => { done = true; resolve(true); } },
       ],
     });
@@ -254,13 +256,13 @@ export function loginDialog({ desc, onDone } = {}) {
       d = await post('/api/login', { username: user.value.trim(), password: pass.value });
     } catch (ex) {
       err.hidden = false;
-      err.textContent = ex.status === 401 || ex.status === 403 ? '账号或密码不对。' : errText(ex);
+      err.textContent = ex.status === 401 || ex.status === 403 ? t('admin.shell.t138') : errText(ex);
       return true;
     } finally {
       busy = false;
     }
     setToken(d.token);
-    toast('已登录');
+    toast(t('admin.shell.login_5'));
     onDone && onDone();
     ref?.close();
     return true; // 始终让弹窗保持打开，成功时由这里主动关闭，失败时留给用户重试。
@@ -276,16 +278,16 @@ export function loginDialog({ desc, onDone } = {}) {
   };
   const body = h('div', { onkeydown: onEnter },
     err,
-    h('label', { class: 'field' }, h('span', { text: '账号' }), user),
-    h('label', { class: 'field', style: { marginTop: '10px' } }, h('span', { text: '密码' }), pass),
-    h('p', { class: 'hint', html: '账号和密码在服务器目录的 <code>config.yaml</code> 里（<code>admin.username</code> / <code>admin.password</code>）。发布包默认是 <code>admin</code> / <code>admin123</code>。' }));
+    h('label', { class: 'field' }, h('span', { text: t('admin.shell.t12') }), user),
+    h('label', { class: 'field', style: { marginTop: '10px' } }, h('span', { text: t('admin.shell.t13') }), pass),
+    h('p', { class: 'hint', html: t('admin.m3.t052') }));
   ref = dialog({
-    title: '登录管理后台',
-    desc: desc || '不登录也能看各页现状；登录后才能改玩家数据、保存设置。',
+    title: t('admin.shell.login_11'),
+    desc: desc || t('admin.shell.login_3'),
     body,
     actions: [
-      { label: '取消', kind: 'ghost' },
-      { label: '登录', kind: 'primary', onClick: () => submitLogin() },
+      { label: t('admin.shell.cancel'), kind: 'ghost' },
+      { label: t('admin.shell.login_10'), kind: 'primary', onClick: () => submitLogin() },
     ],
   });
 }
@@ -340,7 +342,7 @@ export function sidePage({ title, sub, desc, body, actions = [], foot, effect, b
     catch (e) { toast(errText(e), 'bad'); }
     finally { pending = false; if (sidePages.at(-1) === entry) panel.inert = false; }
   }}, a.label));
-  const signin = h('button', {class:'btn ghost side-login',type:'button',hidden:!!getToken(), onclick:() => loginDialog({onDone:() => { signin.hidden = true; }})}, '登录管理后台');
+  const signin = h('button', {class:'btn ghost side-login',type:'button',hidden:!!getToken(), onclick:() => loginDialog({onDone:() => { signin.hidden = true; }})}, t('admin.shell.login_11'));
   const panel = h('section', {class:'side-page', 'aria-label':title},
     h('header', {class:'side-page-head'}, h('div', {}, h('h2', {text:title}), (sub || desc) ? h('small', {text:sub || desc}) : null),
       signin, closeButton(close, !!parent)),
@@ -360,10 +362,10 @@ function serverHeroCells() {
   const port = location.port && location.port !== '80' ? location.port : '9500';
   const s = heroStats || {};
   return [
-    [fmt(s.sessions), '在线玩家'],
-    [fmt(s.players), '档案'],
-    [fmt(s.tunables), '可调参数'],
-    [String(port), '后台端口'],
+    [fmt(s.sessions), t('admin.shell.online')],
+    [fmt(s.players), t('admin.shell.t23')],
+    [fmt(s.tunables), t('admin.shell.tuning')],
+    [String(port), t('admin.shell.t25')],
   ];
 }
 export function setHeroStats(s) {
@@ -421,7 +423,7 @@ export function pageHead(title, desc, a3, a4, a5) {
         h('h1', { id: 'title', text: title }),
         desc ? h('p', { class: 'lede', id: 'lede', text: desc }) : null,
         opts.actions ? h('div', { class: 'hero-acts' }, ...[].concat(opts.actions)) : null),
-      h('div', { class: 'hero-side', 'aria-label': '服务器要点', dataset: { heroStats: hasCustomNumbers ? 'custom' : 'server' } },
+      h('div', { class: 'hero-side', 'aria-label': t('admin.shell.server_2'), dataset: { heroStats: hasCustomNumbers ? 'custom' : 'server' } },
         ...cells.map(([v, u], i) => h('div', { class: i === 0 ? 'k1' : '' }, h('b', { text: v }), h('i', { text: u })))),
       strip.length ? h('div', { class: 'factbar' },
         h('dl', { class: 'facts' },
@@ -433,7 +435,7 @@ export function pageHead(title, desc, a3, a4, a5) {
 export function pageTabs(items, active, onSelect) {
   if (!Array.isArray(items) || !items.length) return null;
   const route = currentRoute() || 'dashboard';
-  const nav = h('nav', { class: 'tabs', 'aria-label': '二级分类' },
+  const nav = h('nav', { class: 'tabs', 'aria-label': t('admin.shell.t27') },
     ...items.map(([key, label]) => h('a', {
       href: '#' + route + '/' + key,
       'aria-current': key === active ? 'page' : false,
@@ -471,7 +473,7 @@ export function pblock(index, title, desc, body, opts = {}) {
     h('div', { class: 'pblock-head' },
       h('b', { class: 'pno', text: no }),
       h('span', { class: 'ptitle' }, h('b', { text: title }), desc ? h('small', { text: desc }) : null),
-      h('span', { class: 'pill', text: opts.pill || '未改动' })),
+      h('span', { class: 'pill', text: opts.pill || t('admin.shell.t28') })),
     h('div', { class: 'two gapped' }, body));
 }
 
@@ -637,9 +639,9 @@ export class Form {
     const control = buildControl(this, f);
     const metaBits = [];
     if (spec.kind === 'int' || spec.kind === 'float') {
-      if (spec.max !== undefined) metaBits.push('范围 ' + (spec.min ?? 0) + ' – ' + spec.max + (spec.unit ? ' ' + spec.unit : ''));
+      if (spec.max !== undefined) metaBits.push(t('admin.shell.t29') + (spec.min ?? 0) + ' – ' + spec.max + (spec.unit ? ' ' + spec.unit : ''));
     }
-    if (spec.def !== undefined && spec.def !== '') metaBits.push('默认 ' + (spec.kind === 'bool' ? (String(spec.def) === '1' || spec.def === true ? '开' : '关') : spec.def + (spec.unit && spec.kind !== 'bool' ? ' ' + spec.unit : '')));
+    if (spec.def !== undefined && spec.def !== '') metaBits.push(t('admin.shell.t30') + (spec.kind === 'bool' ? (String(spec.def) === '1' || spec.def === true ? t('admin.shell.t31') : t('admin.shell.t32')) : spec.def + (spec.unit && spec.kind !== 'bool' ? ' ' + spec.unit : '')));
     f.errEl = h('div', { class: 's-error', hidden: true });
     const subBits = [spec.help || '', ...metaBits].filter(Boolean).join(' · ');
     f.row = h('label', { class: 'row' + (opts.wide ? ' wide' : '') },
@@ -727,17 +729,17 @@ function writeInput(f, v) {
 }
 function validate(spec, raw) {
   if (spec.kind !== 'int' && spec.kind !== 'float') {
-    if (spec.required && !raw) return '请填写' + spec.label;
-    if (spec.pattern && raw && !spec.pattern.test(raw)) return spec.patternMsg || '格式不正确';
+    if (spec.required && !raw) return t('admin.shell.t33') + spec.label;
+    if (spec.pattern && raw && !spec.pattern.test(raw)) return spec.patternMsg || t('admin.shell.t34');
     return '';
   }
-  if (raw === '') return spec.optional ? '' : '请填写数值';
+  if (raw === '') return spec.optional ? '' : t('admin.shell.t35');
   const n = Number(raw);
-  if (!Number.isFinite(n)) return '请填写数字';
-  if (spec.kind === 'int' && !Number.isInteger(n)) return '请填写整数';
+  if (!Number.isFinite(n)) return t('admin.shell.t36');
+  if (spec.kind === 'int' && !Number.isInteger(n)) return t('admin.shell.t37');
   const lo = spec.min ?? (spec.max !== undefined ? 0 : undefined);
-  if (lo !== undefined && n < lo) return '不能小于 ' + lo;
-  if (spec.max !== undefined && n > spec.max) return '不能大于 ' + spec.max;
+  if (lo !== undefined && n < lo) return t('admin.shell.t38') + lo;
+  if (spec.max !== undefined && n > spec.max) return t('admin.shell.t39') + spec.max;
   return '';
 }
 function setError(f, msg) {
@@ -762,22 +764,22 @@ export function savebar(form, { onSave, label, inline, effect } = {}) {
   }
   const count = h('span');
   let saving = false;
-  const saveBtn = btn('保存修改', async () => {
+  const saveBtn = btn(t('admin.shell.save'), async () => {
     const keys = form.dirtyKeys();
     if (saving || !keys.length || !live()) return;
-    if (!form.validate(keys)) { toast('有填写不正确的项，请检查标红的输入框', 'bad'); return; }
+    if (!form.validate(keys)) { toast(t('admin.shell.t41'), 'bad'); return; }
     const values = form.values(keys);
     saving = saveBtn.disabled = true;
-    try { await onSave(values, keys); form.commit(values); toast(effect ? '已保存。' + effect : '已保存'); }
+    try { await onSave(values, keys); form.commit(values); toast(effect ? t('admin.shell.save_2') + effect : t('admin.shell.save_3')); }
     catch (e) { toast(errText(e), 'bad'); }
     finally { saving = false; update(); }
   }, 'primary sm');
-  bar.replaceChildren(count, btn('放弃', () => form.reset(), 'ghost sm'), saveBtn);
+  bar.replaceChildren(count, btn(t('admin.shell.discard'), () => form.reset(), 'ghost sm'), saveBtn);
   const update = () => {
     if (!live()) return;
     const n = form.dirtyKeys().length;
-    if (inline && n === 0) count.replaceChildren(h('span', { class: 'hint', text: '没有改动' }));
-    else count.replaceChildren((label || ''), h('b', { text: n }), ' 项修改尚未保存');
+    if (inline && n === 0) count.replaceChildren(h('span', { class: 'hint', text: t('admin.shell.none') }));
+    else count.replaceChildren((label || ''), h('b', { text: n }), t('admin.shell.update'));
     if (effect) count.append(h('small', {style:{display:'block'}, text:effect}));
     saveBtn.disabled = saving || n === 0;
     bar.classList.toggle('on', n > 0);
@@ -853,7 +855,7 @@ export async function render() {
     const kids = Array.isArray(node) ? node.filter(Boolean) : [node];
     // 演示页即使没有二级页签也留一个 #tabs 占位（hero 与 .work 之间的 18px 留白）。
     if (!kids.some((n) => n && n.id === 'tabs')) kids.splice(1, 0, h('div', { id: 'tabs' }));
-    const swap = () => { if (renderID !== id) return; root.replaceChildren(...kids); translateDom(root); root.inert = false; window.scrollTo(0, 0); };
+    const swap = () => { if (renderID !== id) return; root.replaceChildren(...kids); root.inert = false; window.scrollTo(0, 0); };
     const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (typeof document.startViewTransition === 'function' && !reduce) {
       // 支持 View Transitions 的浏览器用一次 180ms 交叉淡入，避免硬切。
@@ -869,7 +871,7 @@ export async function render() {
     root.inert = false;
     root.classList.remove('is-busy');
     if (e && e.status === 401) return;
-    root.replaceChildren(h('div', { class: 'work solo' }, h('section', {}, callout('bad', ['页面加载失败：', errText(e)]))));
+    root.replaceChildren(h('div', { class: 'work solo' }, h('section', {}, callout('bad', [t('admin.shell.loading'), errText(e)]))));
   }
 }
 let unloadConfirmed = false;
@@ -881,13 +883,13 @@ window.addEventListener('beforeunload', (e) => {
 // 「刷新本页」：主页面和侧页的未保存修改都要先确认，确认过后不再弹浏览器自带的离开提示。
 export function reloadPage() {
   if (!sidePages.every(p => p.canLeave())) return;
-  if (guardFn && guardFn() && !confirm('有修改还没保存，确定刷新吗？')) return;
+  if (guardFn && guardFn() && !confirm(t('admin.shell.update_2'))) return;
   unloadConfirmed = true;
   location.reload();
 }
 let lastHash = location.hash;
 window.addEventListener('hashchange', () => {
-  if (guardFn && guardFn() && !confirm('有修改还没保存，确定离开吗？')) {
+  if (guardFn && guardFn() && !confirm(t('admin.shell.update_3'))) {
     history.replaceState(null, '', lastHash);
     return;
   }

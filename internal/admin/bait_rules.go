@@ -37,16 +37,16 @@ type baitRuleSaveReq struct {
 func (s *Server) handleBaitRuleSave(w http.ResponseWriter, r *http.Request) {
 	var req baitRuleSaveReq
 	if err := readJSON(r, &req); err != nil {
-		httpError(w, 400, "参数错误")
+		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
 	}
 	fishZh := strings.TrimSpace(req.FishZh)
 	if fishZh == "" {
-		httpError(w, 400, "缺少鱼种中文名")
+		httpError(w, 400, apiMessage("admin.api.fish_name_required"))
 		return
 	}
 	if len([]rune(fishZh)) > 40 {
-		httpError(w, 400, "鱼种名过长")
+		httpError(w, 400, apiMessage("admin.api.fish_name_long"))
 		return
 	}
 	mode := strings.TrimSpace(req.RotateMode)
@@ -54,21 +54,21 @@ func (s *Server) handleBaitRuleSave(w http.ResponseWriter, r *http.Request) {
 		mode = "soft"
 	}
 	if mode != "soft" && mode != "strict" {
-		httpError(w, 400, "轮换模式只能是 soft 或 strict")
+		httpError(w, 400, apiMessage("admin.api.rotation_mode"))
 		return
 	}
 	groups := cleanGroups(req.Groups)
 	if len(groups) > maxBaitRuleGroups {
-		httpError(w, 400, "轮换组最多 "+strconv.Itoa(maxBaitRuleGroups)+" 组")
+		httpError(w, 400, apiMessage("admin.api.rotation_group_limit", map[string]any{"v0": strconv.Itoa(maxBaitRuleGroups)}))
 		return
 	}
 	if len(groups) > 0 {
 		if req.RotateSec <= 0 {
-			httpError(w, 400, "配置了轮换组时必须填写轮换间隔")
+			httpError(w, 400, apiMessage("admin.api.rotation_interval_required"))
 			return
 		}
 		if req.RotateSec < minBaitRotateSec {
-			httpError(w, 400, "轮换间隔至少 60 秒")
+			httpError(w, 400, apiMessage("admin.api.rotation_interval_min"))
 			return
 		}
 	}
@@ -84,13 +84,13 @@ func (s *Server) handleBaitRuleSave(w http.ResponseWriter, r *http.Request) {
 		Enabled:    req.Enabled,
 	}
 	if len(ov.Allow) > maxBaitRuleTerms || len(ov.Deny) > maxBaitRuleTerms || len(ov.BottomOnly) > maxBaitRuleTerms {
-		httpError(w, 400, "单个列表最多 "+strconv.Itoa(maxBaitRuleTerms)+" 项")
+		httpError(w, 400, apiMessage("admin.api.list_limit", map[string]any{"v0": strconv.Itoa(maxBaitRuleTerms)}))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	if err := s.db.SaveFishBaitOverride(ctx, ov, adminOf(r)); err != nil {
-		httpError(w, 500, err.Error())
+		httpError(w, 500, err)
 		return
 	}
 	aw := adminWrite{admin: adminOf(r)}
@@ -128,13 +128,13 @@ func (s *Server) handleBaitRuleReset(w http.ResponseWriter, r *http.Request) {
 		target = "*"
 	} else {
 		if target == "" {
-			httpError(w, 400, "缺少鱼种中文名")
+			httpError(w, 400, apiMessage("admin.api.fish_name_required"))
 			return
 		}
 		n, err = s.db.DeleteFishBaitOverride(ctx, target)
 	}
 	if err != nil {
-		httpError(w, 500, err.Error())
+		httpError(w, 500, err)
 		return
 	}
 	aw := adminWrite{admin: adminOf(r)}
@@ -151,47 +151,56 @@ func (s *Server) handleBaitRuleReset(w http.ResponseWriter, r *http.Request) {
 // 饵料/拟饵的二级分类：直接取客户端枚举（饵料 baitType、拟饵 lureType），
 // 中文名按静态库里该枚举的代表物品归纳，用于后台「先选分类再选饵」。
 var baitTypeLabels = map[int64]string{
-	1: "香煮饵 / 贻贝", 2: "虫类", 3: "蛙类", 4: "活饵 / 饵鱼",
-	6: "蚯蚓类", 7: "昆虫类", 8: "Pop-up 浮水饵", 9: "鱼子 / 虾类",
-	10: "水果 / 蟹类", 11: "坚果", 12: "钩虾", 13: "面团类",
-	14: "鱼片", 15: "死饵鱼", 16: "海钓饵", 17: "Zig 浮水球",
+	1: "admin.bait_type.1", 2: "admin.bait_type.2", 3: "admin.bait_type.3", 4: "admin.bait_type.4",
+	6: "admin.bait_type.6", 7: "admin.bait_type.7", 8: "admin.bait_type.8", 9: "admin.bait_type.9",
+	10: "admin.bait_type.10", 11: "admin.bait_type.11", 12: "admin.bait_type.12", 13: "admin.bait_type.13",
+	14: "admin.bait_type.14", 15: "admin.bait_type.15", 16: "admin.bait_type.16", 17: "admin.bait_type.17",
 }
 
 var lureTypeLabels = map[int64]string{
-	1: "旋转亮片", 2: "莫斯科路亚", 3: "泡沫 / 软饵", 4: "Crank 摇摆",
-	5: "Popper 波扒", 6: "Pilker 铁板", 7: "Jerk 抽停", 8: "Tube 软管",
-	9: "W-Stick 软虫", 10: "Mouse 鼠型", 11: "Fly 飞蝇", 12: "大号软饵",
-	13: "Gummi 软鳗", 14: "Octopus 软饵", 15: "虾型", 16: "Flying worm 飞虫",
-	17: "鱼卵珠", 18: "Jig 铅头", 19: "Flip Jig 铁板", 20: "Vibra 震动",
+	1: "admin.lure_type.1", 2: "admin.lure_type.2", 3: "admin.lure_type.3", 4: "admin.lure_type.4",
+	5: "admin.lure_type.5", 6: "admin.lure_type.6", 7: "admin.lure_type.7", 8: "admin.lure_type.8",
+	9: "admin.lure_type.9", 10: "admin.lure_type.10", 11: "admin.lure_type.11", 12: "admin.lure_type.12",
+	13: "admin.lure_type.13", 14: "admin.lure_type.14", 15: "admin.lure_type.15", 16: "admin.lure_type.16",
+	17: "admin.lure_type.17", 18: "admin.lure_type.18", 19: "admin.lure_type.19", 20: "admin.lure_type.20",
+}
+
+func baitSubLabelKey(category, sub int64) string {
+	var key string
+	if category == 27 {
+		key = baitTypeLabels[sub]
+	}
+	if category == 17 {
+		key = lureTypeLabels[sub]
+	}
+	if key == "" {
+		key = "admin.bait.t259"
+	}
+	return key
 }
 
 func baitSubLabel(category, sub int64) string {
-	switch category {
-	case 27:
-		if s, ok := baitTypeLabels[sub]; ok {
-			return s
-		}
-	case 17:
-		if s, ok := lureTypeLabels[sub]; ok {
-			return s
-		}
+	return adminText(defaultLang, baitSubLabelKey(category, sub), nil)
+}
+
+func baitCategoryLabelKey(category int64) string {
+	if category == 17 {
+		return "admin.catalog.lure"
 	}
-	return "其他"
+	return "admin.catalog.bait"
 }
 
 func baitCategoryLabel(category int64) string {
-	if category == 17 {
-		return "拟饵"
-	}
-	return "饵料"
+	return adminText(defaultLang, baitCategoryLabelKey(category), nil)
 }
 
 type baitCatalogEntry struct {
-	ItemID   string `json:"item_id"`
-	NameZh   string `json:"name_zh"`
-	Category int64  `json:"category"`
-	Sub      int64  `json:"sub"`
-	SubLabel string `json:"sub_label"`
+	ItemID      string `json:"item_id"`
+	NameZh      string `json:"name_zh"`
+	Category    int64  `json:"category"`
+	Sub         int64  `json:"sub"`
+	SubLabel    string `json:"sub_label"`
+	SubLabelKey string `json:"sub_label_key"`
 }
 
 // loadBaitCatalog 读取全部饵料/拟饵及其二级分类，供选择器与分类树使用。
@@ -225,6 +234,7 @@ func (s *Server) loadBaitCatalog(ctx context.Context) ([]baitCatalogEntry, error
 			e.Sub = a.BaitType
 		}
 		e.SubLabel = baitSubLabel(e.Category, e.Sub)
+		e.SubLabelKey = baitSubLabelKey(e.Category, e.Sub)
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -236,17 +246,19 @@ func (s *Server) handleBaitCategories(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	all, err := s.loadBaitCatalog(ctx)
 	if err != nil {
-		httpError(w, 500, err.Error())
+		httpError(w, 500, err)
 		return
 	}
 	type child struct {
-		Sub   int64  `json:"sub"`
-		Label string `json:"label"`
-		Count int    `json:"count"`
+		Sub      int64  `json:"sub"`
+		Label    string `json:"label"`
+		LabelKey string `json:"label_key"`
+		Count    int    `json:"count"`
 	}
 	type node struct {
 		Key      int64   `json:"key"`
 		Label    string  `json:"label"`
+		LabelKey string  `json:"label_key"`
 		Count    int     `json:"count"`
 		Children []child `json:"children"`
 	}
@@ -261,14 +273,14 @@ func (s *Server) handleBaitCategories(w http.ResponseWriter, r *http.Request) {
 	}
 	nodes := make([]node, 0, 2)
 	for _, cat := range []int64{27, 17} {
-		n := node{Key: cat, Label: baitCategoryLabel(cat), Count: totals[cat]}
+		n := node{Key: cat, Label: baitCategoryLabel(cat), LabelKey: baitCategoryLabelKey(cat), Count: totals[cat]}
 		subs := make([]int64, 0, len(counts[cat]))
 		for sub := range counts[cat] {
 			subs = append(subs, sub)
 		}
 		sort.Slice(subs, func(i, j int) bool { return subs[i] < subs[j] })
 		for _, sub := range subs {
-			n.Children = append(n.Children, child{Sub: sub, Label: baitSubLabel(cat, sub), Count: counts[cat][sub]})
+			n.Children = append(n.Children, child{Sub: sub, Label: baitSubLabel(cat, sub), LabelKey: baitSubLabelKey(cat, sub), Count: counts[cat][sub]})
 		}
 		nodes = append(nodes, n)
 	}
@@ -288,7 +300,7 @@ func (s *Server) handleBaitItems(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	all, err := s.loadBaitCatalog(ctx)
 	if err != nil {
-		httpError(w, 500, err.Error())
+		httpError(w, 500, err)
 		return
 	}
 	lower := strings.ToLower(q)

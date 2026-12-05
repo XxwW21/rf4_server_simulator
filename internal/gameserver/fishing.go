@@ -156,8 +156,10 @@ type FishState struct {
 	BaitFirstEmpty       bool
 	BaitFirstRerollStage int
 	BaitFirstRerollBase  time.Time
-	BaitFirstRerollDone  uint8
-	BaitFirstLureReroll  bool
+	// 三档各自已抽次数。每档按自身上限独立走周期：第 n 次到期 = 基准 + n×该档上限，
+	// 单档轮空只推进自己，互不干涉，任一档抽中即结束本竿等待。
+	BaitFirstTierTries  [3]uint32
+	BaitFirstLureReroll bool
 
 	hookedChatFishGUID string // 仅进程内：同一尾鱼的确认与拒收重推共用播报标记。
 	// 仅进程内：咬断线组的冲刺窗口状态。biteOffLastStamina 是上一条 14/8 的
@@ -3293,6 +3295,13 @@ func (s *Server) scheduleBite(sess *Session, st *FishState) bool {
 	return s.scheduleBiteState(sess, st, false, true)
 }
 
+// scheduleBiteWithHook 与 scheduleBite 相同，但在所有失败检查与状态重置之后、
+// 鱼种预抽之前调用一次 beforeRoll。抛竿用它先激活欢乐时光，保证首次预抽
+// 读到的 BiteBonus 已是激活后的值；beforeRoll 在 st 锁内执行，不得再取 st 锁。
+func (s *Server) scheduleBiteWithHook(sess *Session, st *FishState, beforeRoll func()) bool {
+	return s.scheduleBiteStateWithHook(sess, st, false, true, beforeRoll)
+}
+
 // scheduleBiteForHooked 在 14/14 尚未到达时补排判鱼，保留 Hooked 和原 CastTs，
 // 不按新抛竿重置落水保护。
 func (s *Server) scheduleBiteForHooked(sess *Session, st *FishState) {
@@ -3300,6 +3309,10 @@ func (s *Server) scheduleBiteForHooked(sess *Session, st *FishState) {
 }
 
 func (s *Server) scheduleBiteState(sess *Session, st *FishState, preserveHooked, resetCast bool) bool {
+	return s.scheduleBiteStateWithHook(sess, st, preserveHooked, resetCast, nil)
+}
+
+func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserveHooked, resetCast bool, beforeRoll func()) bool {
 	if sess == nil || st == nil {
 		return false
 	}
@@ -3371,8 +3384,13 @@ func (s *Server) scheduleBiteState(sess *Session, st *FishState, preserveHooked,
 	}
 	st.Bonus = bonus
 	st.storePaceState(pace)
-	// 生态发鱼：排 timer 前先按候选表整单轮选定鱼种；抽空后按三档检查点
-	// （路亚走独立重排间隔）分别重抽，基准不再重新起算。
+	// 首次动作激活等前置副作用必须排在鱼种预抽之前：预抽上下文会读
+	// currentHappyHour().BiteBonus，晚于这里激活会让首杆拿不到鱼口加成。
+	if beforeRoll != nil {
+		beforeRoll()
+	}
+	// 生态发鱼：排 timer 前先按候选表整单轮选定鱼种（好→中→差）；抽空后
+	// 好/中/差三档各自按自身上限独立周期重抽，互不干涉，路亚走独立重排间隔。
 	if s.baitFirstEnabled() && st.Armed == nil && st.Bait != "" {
 		rollCtx := s.baitFirstContext(st, st.Loc, now, sess.weatherAt(st.Loc, now))
 		rollCtx.happyBite = sess.currentHappyHour().BiteBonus
@@ -3384,7 +3402,7 @@ func (s *Server) scheduleBiteState(sess *Session, st *FishState, preserveHooked,
 		st.BaitFirstEmpty = pick.Empty
 		st.BaitFirstRerollStage = 0
 		st.BaitFirstRerollBase = time.Time{}
-		st.BaitFirstRerollDone = 0
+		st.BaitFirstTierTries = [3]uint32{}
 		st.BaitFirstLureReroll = false
 		if !pick.Empty && pick.Species != "" {
 			s.applyFishPaceTier(st, pick.Tier)
@@ -3395,7 +3413,7 @@ func (s *Server) scheduleBiteState(sess *Session, st *FishState, preserveHooked,
 		st.BaitFirstEmpty = false
 		st.BaitFirstRerollStage = 0
 		st.BaitFirstRerollBase = time.Time{}
-		st.BaitFirstRerollDone = 0
+		st.BaitFirstTierTries = [3]uint32{}
 		st.BaitFirstLureReroll = false
 	}
 	if s.baitFirstEnabled() && st.BaitFirstGeneration == st.castGeneration && st.BaitFirstEmpty {
@@ -3608,7 +3626,7 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 		st.BaitFirstEmpty = false
 		st.BaitFirstRerollStage = 0
 		st.BaitFirstRerollBase = time.Time{}
-		st.BaitFirstRerollDone = 0
+		st.BaitFirstTierTries = [3]uint32{}
 		st.BaitFirstLureReroll = false
 		s.applyFishPaceTier(st, pick.Tier)
 		checkpointHit = true
@@ -3836,6 +3854,10 @@ func (s *Server) pushPendingBite(sess *Session, st *FishState, f *RolledFish, ge
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if generation != st.castGeneration {
+		// 推送期间本竿已重排；只清掉属于这条旧鱼的 pushing。
+		if st.pushing == f {
+			st.pushing = nil
+		}
 		return
 	}
 	st.pushing = nil

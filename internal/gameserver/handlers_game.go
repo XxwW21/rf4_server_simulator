@@ -1116,6 +1116,8 @@ func hCast(ctx *Ctx) ([]byte, bool) {
 	st.mu.Lock()
 	hasPos, px, pz, locNow := st.HasPos, st.PosX, st.PosZ, st.Loc
 	st.mu.Unlock()
+	activated := false
+	scheduled := false
 	if hasPos {
 		const waterReachM = 15.0
 		nearWater, hasData := waterWithin(locNow, px, pz, waterReachM)
@@ -1123,16 +1125,33 @@ func hCast(ctx *Ctx) ([]byte, bool) {
 		if hasData && !nearWater {
 			ctx.Log.Info("距水体过远，本杆不派鱼", "loc", locNow, "x", px, "z", pz, "reach", waterReachM)
 		} else {
-			if !srv.scheduleBite(ctx.Sess, st) {
+			scheduled = true
+			// 激活排在排鱼失败检查之后、鱼种预抽之前：首杆预抽要吃到
+			// 欢乐时光鱼口加成，同时不会因为“请先处理当前鱼获”白激活。
+			if !srv.scheduleBiteWithHook(ctx.Sess, st, func() {
+				activated = ctx.Sess.startHappyHourForAction()
+			}) {
 				ctx.ReplyFailure("System.InvalidOperationException", "请先处理当前鱼获")
 				return nil, true
 			}
 		}
 	} else {
-		if !srv.scheduleBite(ctx.Sess, st) {
+		scheduled = true
+		if !srv.scheduleBiteWithHook(ctx.Sess, st, func() {
+			activated = ctx.Sess.startHappyHourForAction()
+		}) {
 			ctx.ReplyFailure("System.InvalidOperationException", "请先处理当前鱼获")
 			return nil, true
 		}
+	}
+	if !scheduled {
+		activated = ctx.Sess.startHappyHourForAction()
+	}
+	if activated {
+		ctx.AfterResponse(func() {
+			ctx.Sess.announceHappyHour()
+			ctx.Sess.Push2_1()
+		})
 	}
 	// 抛投已受理（含够不到水面的空杆）：扣本次抛投精力，动作写入总是落库。
 	srv.spendEnergy(ctx.Sess.pushCtx(), ctx.Sess.Userid, srv.conditionParams().CastEnergyCost)
@@ -1652,6 +1671,10 @@ func finishNibbleHook(ctx *Ctx, st *FishState, pending *RolledFish, gear string,
 		st.Resolved = false
 		st.PendingRepush = 0
 	}
+	// 否决鱼的同时清掉指向它的 pushing，使本次抛竿可被重新排咬钩。
+	if st.pushing == pending {
+		st.pushing = nil
+	}
 	st.mu.Unlock()
 	if castActive && !resolved {
 		srv.scheduleBiteState(ctx.Sess, st, false, false)
@@ -1802,6 +1825,10 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 		st.PushSent = false
 		st.Hooked = false
 		st.Resolved = false
+		// 离场时清掉指向它的 pushing，使本次抛竿可被重新排咬钩。
+		if st.pushing == pending {
+			st.pushing = nil
+		}
 		castActive := st.CastActive
 		inWater := st.InWater
 		loc, spot := st.Loc, st.Spot

@@ -160,13 +160,14 @@ func (d *DB) runMigrationTx(ctx context.Context, conn *sql.Conn) error {
 		WHERE name='migrations/00046_fish_hunt.sql'`); err != nil {
 		return fmt.Errorf("兼容大鱼狩猎分支迁移编号: %w", err)
 	}
-	// 公服分支已用 75、76 建好账号表和游戏密码列。按文件名移动登记，
-	// 让主线的 75 号索引迁移可以在已有公服玩家库上执行。
+	// 公服分支曾用 75/76 或 100/101 建账号表和游戏密码列。
+	// 按文件名移动登记，让主线的索引和欢乐时光迁移在旧公服库上正常执行。
 	if _, err := conn.ExecContext(ctx, `UPDATE schema_migrations
-		SET version=CASE name WHEN 'migrations/00075_accounts.sql' THEN 100 ELSE 101 END,
-		    name=CASE name WHEN 'migrations/00075_accounts.sql' THEN 'migrations/00100_accounts.sql'
-		        ELSE 'migrations/00101_account_game_password.sql' END
-		WHERE name IN ('migrations/00075_accounts.sql','migrations/00076_account_game_password.sql')`); err != nil {
+		SET version=CASE WHEN name IN ('migrations/00075_accounts.sql','migrations/00100_accounts.sql') THEN 103 ELSE 104 END,
+		    name=CASE WHEN name IN ('migrations/00075_accounts.sql','migrations/00100_accounts.sql')
+		        THEN 'migrations/00103_accounts.sql' ELSE 'migrations/00104_account_game_password.sql' END
+		WHERE name IN ('migrations/00075_accounts.sql','migrations/00076_account_game_password.sql',
+		               'migrations/00100_accounts.sql','migrations/00101_account_game_password.sql')`); err != nil {
 		return fmt.Errorf("兼容公服账号迁移编号: %w", err)
 	}
 	// 生态编辑器分支曾用 00075~00086 登记自己的迁移；上游新增 00075 后
@@ -413,7 +414,7 @@ var guardedColumnMigrations = map[string]struct {
 	"migrations/00067_fish_zone_circle.sql":      {table: "fish_zone", columns: []string{"cx", "cz", "radius"}},
 	"migrations/00068_catch_log_hook.sql":        {table: "catch_log", columns: []string{"hook"}, remains: `CREATE INDEX IF NOT EXISTS idx_catch_log_fish_hook ON catch_log(fish_key, hook);`},
 	"migrations/00069_fish_zone_sea_set.sql":     {table: "fish_zone", columns: []string{"sea_zones_json"}},
-	"migrations/00101_account_game_password.sql": {table: "account", columns: []string{"game_password_hash"}},
+	"migrations/00104_account_game_password.sql": {table: "account", columns: []string{"game_password_hash"}},
 }
 
 // ecologyColumnMigrations 列出生态编辑器的 ADD COLUMN 迁移。旧库或残留库可能

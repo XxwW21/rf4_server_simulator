@@ -145,6 +145,9 @@ test('active shop: name search beyond API cap, hidden drafts, blank vs zero, par
   await page.getByLabel('只看改过的').check();
   await field('乙店钩覆盖银价').waitFor({state:'hidden'});
   await page.getByLabel('只看改过的').uncheck();
+  // Filtering reloads the shelf; do not edit the previous table while it is inert.
+  await page.locator('.work [aria-busy="true"]').waitFor({ state: 'hidden' });
+  await field('乙店钩覆盖银价').waitFor();
   await field('乙店饵覆盖银价').fill(''); // snapshot the base, not 0 or a reset
   await field('乙店钩覆盖银价').fill('0');
   assert.equal(await field('远端浮漂覆盖金币价').count(), 0);
