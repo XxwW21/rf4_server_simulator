@@ -439,6 +439,12 @@ type RolledFish struct {
 	HuntStage      int     // 发鱼时的鱼猎阶段；用于结算保底，不随入护时状态变化
 	HuntStageKnown bool
 
+	// 奖池在本次鱼讯时确定并随福袋的挂起状态保存。
+	BagItemID               string
+	BagProp                 string
+	BagRewards              string
+	BagAwaitingConfirmation bool
+
 	FishGUID string
 	Species  string
 	Grade    int64
@@ -3093,6 +3099,14 @@ func (s *Server) buildFish27(f *RolledFish, hookGUID, gearGuid string, rigType i
 	} else if named != nil {
 		f22 = named
 	}
+	prop := proto.Null()
+	if f.BagProp != "" {
+		f22 = nil
+		prop = wiregen.MustMakeObj("llfjgdbbgph", map[int]*proto.Value{
+			0: proto.StrVal(f.BagProp),
+			1: proto.U32(0),
+		})
+	}
 
 	return wiregen.MustMakeObj("fgogccpglhb", map[int]*proto.Value{
 		0:  proto.Guid(f.FishGUID),
@@ -3118,7 +3132,7 @@ func (s *Server) buildFish27(f *RolledFish, hookGUID, gearGuid string, rigType i
 		21: s.buildFightCurvesForFish(f, pull),
 		22: proto.Str(f22),
 		23: proto.Guid(hook),
-		24: proto.Null(),
+		24: prop,
 	})
 }
 
@@ -3488,6 +3502,31 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 		// 顺延 1s 轮询（12s 兜底）
 		s.armBiteTimerLocked(uid, st, now.Add(time.Second))
 		st.mu.Unlock()
+		return
+	}
+	level := s.currentLevel(uid)
+	if st.Loc == store.GiftPondLevel && level != store.GiftPondLevel {
+		clearFishingBagLocked(st)
+		st.mu.Unlock()
+		return
+	}
+	if level == store.GiftPondLevel {
+		if !s.canFishWithBait(s.dbCtx(), uid, st.GearGuid) {
+			st.Resolved = true
+			st.mu.Unlock()
+			return
+		}
+		f := s.rollGiftPondBag(uid, st.GearGuid, st.RigType, now.Unix())
+		if f == nil {
+			s.emptyWeatherBiteLocked(sess, st, now)
+			st.mu.Unlock()
+			return
+		}
+		st.Extra, st.HoldMulti, st.EmptyStreak = nil, false, 0
+		st.Pending, st.PendingRepush = f, 0
+		gear, generation := st.GearGuid, st.castGeneration
+		st.mu.Unlock()
+		s.pushPendingBite(sess, st, f, gear, generation)
 		return
 	}
 	if st.Armed != nil {
@@ -4022,7 +4061,7 @@ var fishEscapeTaunts = []i18n.MessageID{
 // 重量走键2（客户端模板句尾自动显示“X 克/公斤”）。
 // fish_escape_taunt=0 或没有在途鱼体时回退官方原因模板。
 func (s *Server) notifyFishEscape(sess *Session, f *RolledFish, reason string) {
-	if s == nil || sess == nil {
+	if s == nil || sess == nil || (f != nil && f.BagItemID != "") {
 		return
 	}
 	officialKind := 7

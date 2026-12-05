@@ -73,6 +73,7 @@ var categoryWireClass = map[int64]wireClassEntry{
 	54: {"gpldfemlfch", 612},   // 蜗杆轴
 	59: {"iknkgeomkip", 3200},  // Cobra 打窝器
 	60: {"ifnaghdaolg", 3201},  // Slingshot 弹弓
+	73: {"cdmnfgijenb", 13011}, // 钓获福袋
 	79: {"abmokghdbhf", 11500}, // 竿架（rod pod），客户端模型 pphmpibfgea
 	// 提取物/蘸饵（dip）与竿架同属 UI 家族 dfignppokoh，但走 nledogicnfe 变体：
 	// 鱼饵类条目在背包列表排序比较器里被强转成 nledogicnfe（hook 栈实证
@@ -192,7 +193,7 @@ func fieldOpAt(class string, idx int) string {
 func metaQtyFamily(class string) bool {
 	return class == "abmokghdbhf" || class == "bpmmimcmpof" || class == "deckldefiap" ||
 		class == "dpghngjmnap" || class == "pcngolccead" ||
-		class == "ahgeldclmdj" // 梦鱼优惠券：13 字段 meta 基类，权威数量槽 dnmfciolgep
+		class == "ahgeldclmdj" || class == "cdmnfgijenb" // 梦鱼券和福袋使用 dnmfciolgep
 }
 
 // itemQtyFieldIdx 可堆叠数量槽 idx。多数实例类的数量字段就叫 ljnnpokapig；

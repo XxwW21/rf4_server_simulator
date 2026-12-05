@@ -66,6 +66,36 @@ func (s *Server) recoverCompletedCatchLocked(st *FishState) (*store.KeepnetEntry
 	uid := st.persist.uid
 	fish := st.Pending
 	ctx := s.dbCtx()
+	if fish.BagItemID != "" {
+		if fish.LocLevel == store.GiftPondLevel {
+			started, deadline, err := store.GiftPondTicketWindow(ctx, s.DB.SQL, uid)
+			if err != nil {
+				return nil, err
+			}
+			if deadline <= time.Now().Unix() || fish.BiteUnix < started {
+				clearFishingBagLocked(st)
+				return nil, nil
+			}
+		}
+		if fish.BagAwaitingConfirmation {
+			_, claimed, err := s.DB.KVGet(ctx, fishingBagGrantKey(uid, fish.FishGUID))
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			if claimed {
+				clearFishingBagLocked(st)
+			}
+			return nil, nil
+		}
+		if _, err := s.awardFishingBag(ctx, uid, fish); err != nil {
+			return nil, err
+		}
+		clearFishingBagLocked(st)
+		return nil, nil
+	}
 	raw, _, err := s.DB.KVGet(ctx, fmt.Sprintf("catch-settlement:%d:%s", uid, strings.ToLower(fish.FishGUID)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errors.New("待处理渔获尚未完成结算")

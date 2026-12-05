@@ -25,7 +25,8 @@ func (s *LoginServer) serveGameStore(db *store.DB, w http.ResponseWriter, r *htt
 		fail(http.StatusUnauthorized, "请使用带商店补丁的启动器登录游戏")
 		return
 	}
-	now := time.Now().Unix()
+	timestamp := time.Now()
+	now := timestamp.Unix()
 	uid, err := db.GameStoreSessionUID(r.Context(), secret, now)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(http.StatusUnauthorized, "游戏购买会话已过期，请重新登录")
@@ -33,6 +34,27 @@ func (s *LoginServer) serveGameStore(db *store.DB, w http.ResponseWriter, r *htt
 	}
 	if err != nil {
 		fail(http.StatusInternalServerError, "商店暂时不可用")
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Path == "/game-store/gift-pond" {
+		location, err := db.GetPlayerLocation(r.Context(), uid)
+		if err != nil {
+			fail(http.StatusInternalServerError, "暂时无法读取地图")
+			return
+		}
+		deadline := int64(0)
+		inPond := location != nil && location.LevelKey == store.GiftPondLevel
+		if inPond {
+			deadline, err = store.GiftPondDeadline(r.Context(), db.SQL, uid)
+			if err != nil {
+				fail(http.StatusInternalServerError, "暂时无法读取福袋钓鱼游")
+				return
+			}
+		}
+		write(http.StatusOK, map[string]any{
+			"inPond": inPond, "remaining": max(0, deadline-now),
+			"remainingMs": max(0, deadline*1000-timestamp.UnixMilli()),
+		})
 		return
 	}
 	if r.Method != http.MethodPost || (r.URL.Path != "/game-store/quote" && r.URL.Path != "/game-store/purchase") {

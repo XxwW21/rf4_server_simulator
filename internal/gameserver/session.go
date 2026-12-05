@@ -26,6 +26,8 @@ type Session struct {
 	startedAt          time.Time
 	profileTimeMu      sync.Mutex
 	profileTimeThrough int64
+	giftPondWireOnce   sync.Once
+	giftPondConfig     *giftPondWireConfig
 	ID                 uint64 // 网关分配的会话号
 	Token              string
 	Userid             int64

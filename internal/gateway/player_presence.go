@@ -67,7 +67,7 @@ func (s *LoginServer) SetPresenceRealtime(realtime *RealtimeServer, obs *metrics
 
 func (p *playerPresence) allowsLevel(level string) bool {
 	_, public := fishmaps.TextureFor(level)
-	return public && (len(p.levels) == 0 || p.levels[level])
+	return (public || level == store.GiftPondLevel) && (len(p.levels) == 0 || p.levels[level])
 }
 
 type playerPresence struct {
@@ -408,6 +408,12 @@ func (p *playerPresence) visible(ctx context.Context, scope presenceScope, sampl
 	// travelled is hidden even if their previous in-memory sample has not expired.
 	query := presenceIdentityQuery + ` AND p.last_level_key=? AND COALESCE(p.last_scene, '')=? AND s.uid IN (` +
 		strings.Repeat("?,", len(owners)-1) + "?)"
+	if scope.level == store.GiftPondLevel {
+		query += ` AND EXISTS (SELECT 1 FROM trip_state t JOIN place_access a ON a.uid=t.uid AND a.place=t.place
+			WHERE t.uid=s.uid AND t.place=? AND a.kind='trip' AND t.remaining_sec>0 AND t.last_consume_ts>0
+			AND t.last_consume_ts+t.remaining_sec>?)`
+		args = append(args, store.GiftPondLevel, now.Unix())
+	}
 	rows, err := p.db.SQL.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, nil, nil, err
@@ -593,6 +599,13 @@ func (p *playerPresence) serve(w http.ResponseWriter, r *http.Request) {
 		p.removeStaleScope(session, scope)
 		fail(http.StatusConflict, "当前游戏会话或场景不支持角色同步")
 		return
+	}
+	if level == store.GiftPondLevel {
+		deadline, err := store.GiftPondDeadline(r.Context(), p.db.SQL, id.uid)
+		if err != nil || deadline <= now.Unix() {
+			fail(http.StatusConflict, "本次福袋钓鱼游已结束")
+			return
+		}
 	}
 	if level == playerPresenceNorthSea && r.Header.Get(playerPresenceWorldHeader) != "1" {
 		p.removeStaleScope(session, scope)

@@ -18,6 +18,9 @@ func (st *FishState) takeHookedChatFishLocked() (RolledFish, bool) {
 
 // notifyFishHooked 只通知中鱼玩家，使用本根竿已经生成的鱼，不参与判鱼或结算。
 func (s *Server) notifyFishHooked(sess *Session, fish RolledFish, rod string) bool {
+	if fish.BagItemID != "" {
+		return false
+	}
 	if s == nil || sess == nil || fish.FishGUID == "" || fish.Species == "" || fish.WeightG <= 0 ||
 		s.tunableF("fish_hooked_chat", 0) <= 0 {
 		return false

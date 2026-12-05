@@ -12,6 +12,8 @@ package gameserver
 import (
 	"context"
 	"time"
+
+	"rf4server/internal/store"
 )
 
 // tripLevelLocked 钓鱼游地图在无有效访问时不能作为出生/进入地图。
@@ -122,6 +124,16 @@ func (s *Session) consumeTripTimes(now time.Time) bool {
 	startedF := float64(s.startedAt.Unix())
 	revoked := false
 	for _, st := range states {
+		if st.Place == store.GiftPondLevel {
+			if st.RemainingSec > 0 && st.LastConsumeTS+st.RemainingSec <= nowF {
+				expired, err := s.Srv.DB.ExpireTripAccessTx(cctx, *st, nowF)
+				if err != nil {
+					s.log.Warn("福袋钓鱼游到期回收失败", "err", err)
+				}
+				revoked = revoked || expired
+			}
+			continue
+		}
 		if st.RemainingSec <= 0 || st.LastConsumeTS == 0 {
 			// 到期残留：补偿回收装备包（覆盖离线跨到期后重新登录的场景）；
 			// 残留的 place_access 一并重试删除——状态清零成功而删除失败的行

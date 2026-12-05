@@ -1,6 +1,7 @@
 // 数值调整：所有可调数字按主题分组。开关类玩法在「玩法规则」页。
 import { h, api, post, toast, errText, pageHead, pageTabs, work, ib, pblock, h2s, h3s, hint, note, kv, bullets, pill, section, callout, badge, btn, Form, savebar, replaceHash, render, confirmDialog, segmented, empty, icon, setCrumbTail, navigate } from '../core.js';
 import { eventView } from './event-gifts.js';
+import { luckyBagView } from './lucky-bags.js';
 
 // [key, 标签, 说明, 默认值, 类型, 单位, 最小, 最大]
 const G = {
@@ -132,11 +133,12 @@ const G = {
   },
 };
 // 与演示页一致的三个二级页签；每个页签下面按主题拼多个 .pblock
-const CATS = [['gameplay', '玩法与钓组'], ['reward', '收益与通知'], ['event', '限时活动']];
+const CATS = [['gameplay', '玩法与钓组'], ['reward', '收益与通知'], ['lucky-bags', '钓福袋'], ['event', '限时活动']];
 const TAB_GROUPS = { gameplay: ['bite', 'bait', 'fish', 'wear'], reward: ['reward', 'chat'], event: ['event'] };
 const TAB_DESC = {
   gameplay: '玩法手感、钩型咬口、电轮与磨损、负载与角色状态。改完最多 30 秒生效，不用重启服务。',
   reward: '经验、熟练度与聊天提示。改完最多 30 秒生效；技能概率模式切换是独立保存的。',
+  'lucky-bags': '配置福袋地图的金币票价、福袋掉率和开袋奖励。',
   event: '新年与周年活动。玩家须重启游戏客户端并重新登录，才能看到活动变化。',
 };
 // 旧地址兼容：#tuning/bite 之类的老链接落到对应页签
@@ -209,7 +211,8 @@ export default async function tuning(params, scope) {
   if (!scope.isCurrent()) return [];
   const val = (k, d) => (t[k] === undefined || t[k] === '' ? String(d) : t[k]);
   const form = new Form();
-  const event = CAT === 'event' ? eventView(t) : null;
+  const event = CAT === 'event' ? eventView(t) : CAT === 'lucky-bags' ? await luckyBagView(t) : null;
+  if (!scope.isCurrent()) return [];
   if (!event) savebar(form, {
     effect:'服务端最多 30 秒生效。',
     onSave: async (values) => {
@@ -248,7 +251,10 @@ export default async function tuning(params, scope) {
           : null,
       ].filter(Boolean);
       out.push(pblock(++no, g.title, g.desc, mainKids, { id: 'pg-' + key }));
-      for (const [title, desc, list] of (g.groups || [])) out.push(pblock(++no, title, desc, rows(list), { id: 'pg-' + key + '-' + (out.length + 1) }));
+      for (const [title, desc, list] of (g.groups || [])) {
+        if (list[0][0] === 'loot_box_enabled' && t.fishing_lucky_bags) continue;
+        out.push(pblock(++no, title, desc, rows(list), { id: 'pg-' + key + '-' + (out.length + 1) }));
+      }
     }
     if (CAT === 'reward') out.push(skillGainSection(form, t, val, ++no));
     body = out;
@@ -281,7 +287,7 @@ export default async function tuning(params, scope) {
         }, h('b', { text: a.no }), h('span', {}, h('span', { text: a.title }), h('em', { style: { display: 'block', fontStyle: 'normal', fontSize: '12.4px', color: 'var(--muted)', marginTop: '2px' }, text: `${a.n} 项` }))))),
       hint('只滚动主栏，不改地址栏，所以不会丢掉还没保存的草稿。', { margin: '10px 0 0' })),
     ib('生效说明', null,
-      kv([['作用范围', '全服'], ['服务端更新', '最多 30 秒'], ...(event ? [['客户端更新', '重启游戏客户端并重新登录']] : [['已改动项', String(form.dirtyKeys().length)]]), ['参数总数', String(Object.keys(t).length)]]),
+      kv([['作用范围', '全服'], ['服务端更新', '最多 30 秒'], ...(CAT === 'event' ? [['客户端更新', '重启游戏客户端并重新登录']] : event ? [] : [['已改动项', String(form.dirtyKeys().length)]]), ['参数总数', String(Object.keys(t).length)]]),
       h3s('相关页面'),
       h('div', { class: 'pills' }, h('a', { class: 'pill', href: '#hooks/fight', text: '定位到玩法与钓组的搏鱼参数' }))),
   ];

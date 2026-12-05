@@ -3,6 +3,7 @@ package gateway
 import (
 	"math"
 	"testing"
+	"time"
 
 	"rf4server/internal/proto"
 	"rf4server/internal/wiregen"
@@ -92,6 +93,41 @@ func TestPlayerPresenceFishWirePushAndMetadata(t *testing.T) {
 	presenceFishTestReport(t, &fish, presenceTestRod, presenceTestFish, 6)
 	if got := pose(); got != want {
 		t.Fatalf("valid repush did not restore fish: %+v", got)
+	}
+}
+
+func TestPlayerPresenceGiftBagUsesAuthoritativeProp(t *testing.T) {
+	owner := &clientSession{}
+	push := func(guid, key string) {
+		t.Helper()
+		value := wiregen.MustMakeObj("fgogccpglhb", map[int]*proto.Value{
+			0: proto.Guid(guid), 1: proto.StrVal("perch"), 3: proto.F32(.3), 23: proto.Guid(guid),
+			24: wiregen.MustMakeObj("llfjgdbbgph", map[int]*proto.Value{0: proto.StrVal(key)}),
+		})
+		owner.presenceFish.response(presenceFishTestRequest(t, 1, 14, 14, 1, proto.Guid(presenceTestRod), value))
+		presenceFishTestReport(t, &owner.presenceFish, presenceTestRod, guid, 6)
+	}
+	bind := func(guid, body string) *presenceFishing {
+		t.Helper()
+		peer := presencePeer{
+			Animation: &presenceAnimation{Parameters: presenceAnimationParameters{Flags: 1}},
+			Fishing:   &presenceFishing{fish: &presenceFishTransform{ID: guid, Body: body}},
+		}
+		peer.bindFishing(t.Context(), nil, owner, presenceTestRod, time.Now())
+		return peer.Fishing
+	}
+
+	push(presenceTestFish, "gift_bag_1")
+	got := bind(presenceTestFish, "gift_bag_1")
+	if got == nil || got.Fish == nil || got.Fish.Prop != "gift_bag_1" {
+		t.Fatalf("stock prop missing from presence: %+v", got)
+	}
+	if bind(presenceTestFish, "gift_bag_2") != nil {
+		t.Fatal("sender substituted a different bag model")
+	}
+	push(presenceTestOtherFish, "gift_bag_999")
+	if got := owner.presenceFish.lookup(presenceTestRod, presenceTestOtherFish); got.Prop != "" {
+		t.Fatalf("unknown prop was relayed: %+v", got)
 	}
 }
 

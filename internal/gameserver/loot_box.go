@@ -165,7 +165,8 @@ func (s *Server) lootCarrierItemEligible(ctx context.Context, itemID string) boo
 	if !ok {
 		return false
 	}
-	if !lootWireCategoryEligible(category) {
+	// 钓获福袋需要收竿事务保存奖池，旧礼包不能发放没有奖池的载体。
+	if category == fishingBagCategory || !lootWireCategoryEligible(category) {
 		s.log.Warn("礼包载体类别不可物化", "item", itemID, "category", category)
 		return false
 	}

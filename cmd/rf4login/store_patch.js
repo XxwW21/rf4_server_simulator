@@ -150,6 +150,21 @@ function installStorePatch(settings) {
     }
   }
 
+  if (settings.luckyBagConfirm) {
+    try {
+      installGiftPond(async () => {
+        const conn = await connect({ giftPond: true });
+        try {
+          return await read(conn);
+        } finally {
+          await conn.close();
+        }
+      });
+    } catch (error) {
+      console.error('福袋地图补丁: ' + error);
+    }
+  }
+
   Interceptor.replace(target, new NativeCallback(function (value) {
     let url = '';
     try {
@@ -176,6 +191,10 @@ function installStorePatch(settings) {
 
 rpc.exports = {
   init(_stage, settings) {
+    if (settings.luckyBagConfirm) {
+      installLuckyBagConfirm();
+      installLuckyBagResult();
+    }
     installStorePatch(settings);
     if (settings.playerPresence) installPlayerPresence(settings);
   },

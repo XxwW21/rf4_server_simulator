@@ -66,6 +66,11 @@ func hGameConfigs(ctx *Ctx) ([]byte, bool) {
 		ctx.Log.Info("1/4 无该类型配置，回空 args", "type", typ, "err", err)
 		return emptyArgsBody(), true
 	}
+	if typ == 1 || typ == 6 {
+		if patched := ctx.Sess.giftPondWire().blob(int(typ)); patched != nil {
+			blob = patched
+		}
+	}
 	ctx.Log.Info("1/4 下发配置", "type", typ, "bytes", len(blob))
 	body := append([]byte{0x08}, proto.PackU32(uint32(len(blob)))...)
 	return append(body, blob...), true
@@ -80,6 +85,7 @@ func hGameConfigsVersion(ctx *Ctx) ([]byte, bool) {
 			"（检查 assets/config_wire/index.json 是否嵌入且 versions 可解析）")
 		return []byte{0x04, 0x00, 0x00}, true
 	}
+	ctx.Sess.giftPondWire().updateVersions(vers)
 	out := []byte{0x04}
 	out = append(out, proto.PackU16(uint32(len(vers)))...)
 	for _, v := range vers {

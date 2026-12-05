@@ -262,6 +262,15 @@ func (s *Server) fishingKeep(ctx *Ctx) ([]byte, bool) {
 	pending := st.Pending
 	hooked := st.Hooked
 	if pending != nil {
+		if pending.BagItemID != "" {
+			awaiting := completedCatchPending(st)
+			st.mu.Unlock()
+			if !awaiting {
+				ctx.ReplyFailure("System.InvalidOperationException", "请先收竿再确认福袋")
+				return nil, true
+			}
+			return s.confirmFishingBag(ctx, st, pending, guids)
+		}
 		if want != "" && !strings.EqualFold(want, pending.FishGUID) {
 			st.mu.Unlock()
 			ctx.ReplyFailure("System.ArgumentException", s.chatText(msgKeepFishMismatch))
@@ -345,7 +354,9 @@ func (s *Server) fishingKeep(ctx *Ctx) ([]byte, bool) {
 		// 已在 14/4 结算时按 catch_seen 判定并随 801.f4 下发（见 rarity_milestones.go）。
 		// 图鉴与 307.f16 现在同一口径：catch_log 在结算就落库，放生也点亮。
 		// 钓获礼包：入护成功后按概率当场开箱（异步，避免拖慢入护回包）。
-		s.scheduleLootBox(ctx.Sess, &kept)
+		if s.tunableS(FishingLuckyBagsTunable, "") == "" {
+			s.scheduleLootBox(ctx.Sess, &kept)
+		}
 		// 本尾已在 14/4 结算事务里落 catch_log，f7 的档案快照就含它；
 		// 这里再推一次 307，让护网变化与等级旁星号（f16）在入护后立刻刷新。
 		ctx.Sess.Push2_1()
@@ -485,6 +496,11 @@ func (s *Server) fishingRelease(ctx *Ctx) ([]byte, bool) {
 	st.mu.Lock()
 	pending := st.Pending
 	hooked := st.Hooked
+	if pending != nil && pending.BagItemID != "" {
+		st.mu.Unlock()
+		ctx.ReplyFailure("System.InvalidOperationException", "请在福袋结算界面点击确定")
+		return nil, true
+	}
 	if pending != nil && len(guids) > 0 && !strings.EqualFold(guids[len(guids)-1], pending.FishGUID) {
 		st.mu.Unlock()
 		ctx.ReplyFailure("System.ArgumentException", s.chatText(msgReleaseFishMismatch))

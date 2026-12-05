@@ -238,6 +238,13 @@ func (s *Server) BuildProfile307W(ctx context.Context, uid int64, wNow int64) (*
 			continue
 		}
 		remainGameMin := int64(st.RemainingSec * 24 / 60)
+		if st.Place == store.GiftPondLevel {
+			remaining := st.LastConsumeTS + st.RemainingSec - float64(time.Now().Unix())
+			if remaining <= 0 {
+				continue
+			}
+			remainGameMin = max(1, tripGameMin(int64(remaining)))
+		}
 		if remainGameMin < 0 {
 			remainGameMin = 0
 		}

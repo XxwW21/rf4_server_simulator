@@ -277,6 +277,11 @@ func (s *Server) activeTripRemainingSec(ctx context.Context, uid int64, place st
 	if s == nil || s.DB == nil {
 		return 0, false
 	}
+	if place == store.GiftPondLevel {
+		deadline, err := store.GiftPondDeadline(ctx, s.DB.SQL, uid)
+		remaining := deadline - time.Now().Unix()
+		return remaining, err == nil && remaining > 0
+	}
 	if _, ok := placeTripPrices[place]; !ok {
 		return 0, false
 	}

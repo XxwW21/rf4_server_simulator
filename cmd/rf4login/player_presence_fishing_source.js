@@ -1,4 +1,4 @@
-/* global Memory */
+/* global Memory, presenceGiftBagKey */
 
 function initializePresenceFishingSource(bind, klass, assembly, core, unity, visual) {
   const sceneNS = 'RF4.Client.FishingScene';
@@ -67,7 +67,10 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
   const fishBody = field(fishClass, 'fkelgllngpj', 96);
   const fishState = field(fishClass, 'coffdfkgfaa', 80);
   const fishDescription = field(klass(assembly, '', 'nmhcohgdjon'), 'nbhppkkldpm', 48);
-  const fishGUIDOffset = checkedOffset(klass(assembly, '', 'gkfghccolil'), 'cahhdnicmbn', 100);
+  const descriptionClass = klass(assembly, '', 'gkfghccolil');
+  const fishGUIDOffset = checkedOffset(descriptionClass, 'cahhdnicmbn', 100);
+  const fishProp = field(descriptionClass, 'aebkednfafb', 128);
+  const propKey = field(klass(assembly, '', 'nmdlghkombp'), 'nhjofmmmngl', 16);
   const position = Memory.alloc(12), rotation = Memory.alloc(16), transformed = Memory.alloc(12);
   let found, searchAt = 0, previousSet;
 
@@ -277,41 +280,55 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
     return startOnPolyline(points, anchors, .4) || (line && startOnPolyline(points, [line.at(-1)], .35));
   }
 
-  function bodyOf(fish, set) {
+  function catchOf(fish, set) {
     if (!unity.alive(fish) || !fishOwner(fish).equals(set)) return null;
     const body = fishBody(fish);
-    if (body.isNull() || !unity.alive(body) || !active(body) || getChild(body, assetType).isNull()) return null;
-    return body;
+    if (body.isNull() || !unity.alive(body) || !active(body)) return null;
+    const state = fishState(fish);
+    if (state.isNull()) return null;
+    const description = fishDescription(state);
+    if (description.isNull()) return null;
+    const prop = fishProp(description);
+    let bag;
+    if (!prop.isNull()) {
+      const key = propKey(prop);
+      if (!key.isNull()) {
+        const length = key.add(16).readS32();
+        if (length >= 10 && length <= 18) {
+          const nativeKey = key.add(20).readUtf16String(length);
+          if (presenceGiftBagKey.test(nativeKey)) bag = nativeKey;
+        }
+      }
+    }
+    if (!bag && getChild(body, assetType).isNull()) return null;
+    return { body, description, bag };
   }
 
   function sampleFish(set, origin, now) {
-    let body = found && bodyOf(found.object, set);
-    if (!body && now >= searchAt) {
+    let hooked = found && catchOf(found.object, set);
+    if (!hooked && now >= searchAt) {
       if (found) unity.release(found.handle);
       found = null;
       searchAt = now + 500;
-      const candidates = arrayObjects(findAll(fishType), 512).filter(fish => bodyOf(fish, set));
+      const candidates = arrayObjects(findAll(fishType), 512).filter(fish => catchOf(fish, set));
       if (candidates.length === 1) {
         const object = candidates[0];
         found = { object, handle: unity.retain(object) };
-        body = bodyOf(object, set);
+        hooked = catchOf(object, set);
       }
     }
-    if (!body) return;
+    if (!hooked) return;
+    const { body, description, bag } = hooked;
     const transform = goTransform(body);
     if (transform.isNull()) return;
     unity.getPosition(transform, position);
     unity.getRotation(transform, rotation);
     lossyScale(transform, transformed);
     const xyz = read(position, 3), quaternion = read(rotation, 4), scale = read(transformed, 3);
-    const model = nameOf(body).replace(/\s*\(Clone\)$/i, '').toLowerCase();
+    const model = bag || nameOf(body).replace(/\s*\(Clone\)$/i, '').toLowerCase();
     if (!xyz.every(v => Number.isFinite(v) && Math.abs(v) <= 100000) || distance(xyz, origin) > 500 ||
         !quaternion.every(Number.isFinite) || !scale.every(v => Number.isFinite(v) && v >= .02 && v <= 24) ||
         !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(model)) return;
-    const state = fishState(found.object);
-    if (state.isNull()) return;
-    const description = fishDescription(state);
-    if (description.isNull()) return;
     const bytes = new Uint8Array(description.add(fishGUIDOffset).readByteArray(16));
     if (!bytes.some(byte => byte !== 0)) return;
     // The game's wire GUID is the same 16 bytes written by System.Guid.

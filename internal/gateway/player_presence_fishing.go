@@ -49,6 +49,7 @@ type presenceFishVisual struct {
 	presenceFishTransform
 	Species string  `json:"species"`
 	Model   string  `json:"model,omitempty"`
+	Prop    string  `json:"prop,omitempty"`
 	Length  float64 `json:"length"`
 }
 
@@ -179,8 +180,10 @@ func (p *presencePeer) bindFishing(ctx context.Context, db *store.DB, owner *cli
 	}
 	if f.fish != nil {
 		fish := owner.presenceFish.lookup(f.rod, f.fish.ID)
-		if fish.GUID != "" {
-			f.Fish = &presenceFishVisual{*f.fish, fish.Species, fish.Model, fish.Length}
+		if fish.GUID != "" && (fish.Prop == "" || fish.Prop == f.fish.Body) {
+			f.Fish = &presenceFishVisual{
+				presenceFishTransform: *f.fish, Species: fish.Species, Model: fish.Model, Prop: fish.Prop, Length: fish.Length,
+			}
 		}
 		f.fish = nil
 	}

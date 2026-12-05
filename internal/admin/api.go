@@ -557,6 +557,22 @@ func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 400, "参数错误")
 		return
 	}
+	if req.Key == gameserver.FishingLuckyBagsTunable {
+		value, err := gameserver.NormalizeFishingLuckyBags(r.Context(), s.db, req.Value)
+		if err != nil {
+			httpError(w, 400, err.Error())
+			return
+		}
+		req.Value = value
+	}
+	if req.Key == store.GiftPondGoldTunable {
+		price, err := strconv.ParseInt(req.Value, 10, 64)
+		if err != nil || price < 0 || price > store.GiftPondMaxGoldCents {
+			httpError(w, 400, "金币票价须在 0 至 1000000 金币之间，最多两位小数")
+			return
+		}
+		req.Value = strconv.FormatInt(price, 10)
+	}
 	if boolTunableKeys[req.Key] && req.Value != "0" && req.Value != "1" {
 		httpError(w, 400, "开关只能为 0 或 1")
 		return

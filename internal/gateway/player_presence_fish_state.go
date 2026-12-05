@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"rf4server/internal/proto"
+	"rf4server/internal/store"
 	"rf4server/internal/wiregen"
 )
 
@@ -26,6 +27,7 @@ var (
 type presenceFightFish struct {
 	GUID    string
 	Model   string
+	Prop    string
 	Species string
 	Length  float64
 }
@@ -213,6 +215,12 @@ func (s *presenceFishState) push(env *proto.Envelope) {
 	if entry.GUID == "" || !presenceFishKey.MatchString(entry.Species) ||
 		math.IsNaN(entry.Length) || math.IsInf(entry.Length, 0) || entry.Length <= 0 {
 		return
+	}
+	if prop := value.Field(24).Val; presenceFishObjectID(prop) == 1131 {
+		key := prop.Field(0)
+		if store.IsGiftBagProp(key.StrOr()) {
+			entry.Prop = key.StrOr()
+		}
 	}
 	// Field 22 can also contain a named fish's display name. Only publish the
 	// species key and established variant suffixes. The client resolves the

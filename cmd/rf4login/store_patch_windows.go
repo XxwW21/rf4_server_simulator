@@ -32,7 +32,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-//go:embed store_patch.js player_presence_*.js player_presence_*_assets.json patchpayload
+//go:embed store_patch.js gift_pond.js lucky_bag_*.js player_presence_*.js player_presence_*_assets.json patchpayload
 var storePatchAssets embed.FS
 
 const storePatchFolder = "RF4补丁包"
@@ -90,6 +90,9 @@ func prepareStorePatch(gamePath string) (*storePatch, error) {
 		return nil, err
 	}
 	for _, name := range []string{
+		"lucky_bag_confirm.js",
+		"lucky_bag_result.js",
+		"gift_pond.js",
 		"player_presence_patch.js", "player_presence_motion.js", "player_presence_animation.js",
 		"player_presence_visuals.js", "player_presence_rods.js", "player_presence_objects.js",
 		"player_presence_nameplates.js",
@@ -226,7 +229,7 @@ func (b *storeBridge) serve(ctx context.Context, pid int) {
 func (p *storePatch) attach(ctx context.Context, gamePID int, b *storeBridge, logf func(string, ...any)) error {
 	settings, err := json.Marshal(map[string]any{
 		"port": b.listener.Addr().(*net.TCPAddr).Port, "key": b.key, "playerPresence": p.playerPresence,
-		"gameData": p.gameData,
+		"gameData": p.gameData, "luckyBagConfirm": p.playerPresence,
 	})
 	if err != nil {
 		return err
@@ -283,6 +286,7 @@ func (b *storeBridge) handle(ctx context.Context, conn net.Conn) {
 		Presence      json.RawMessage
 		PresenceLevel string
 		PresenceWorld bool
+		GiftPond      bool
 	}
 	if json.Unmarshal(line, &event) != nil || subtle.ConstantTimeCompare([]byte(event.Key), []byte(b.key)) != 1 {
 		return
@@ -295,6 +299,10 @@ func (b *storeBridge) handle(ctx context.Context, conn net.Conn) {
 		b.syncPlayerPresence(ctx, conn, event.Presence, event.PresenceLevel, event.PresenceWorld)
 		return
 	}
+	if event.GiftPond {
+		b.giftPondStatus(ctx, conn)
+		return
+	}
 	handle, err := strconv.ParseUint(event.Window, 0, 64)
 	if err != nil || !b.checkout.TryLock() {
 		return
@@ -304,6 +312,26 @@ func (b *storeBridge) handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	b.confirmAndBuy(ctx, conn, reader, event.SKU, event.Quantity)
+}
+
+func (b *storeBridge) giftPondStatus(ctx context.Context, conn net.Conn) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+b.upstream+"/game-store/gift-pond", nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("X-RF4-Store-Session", b.secret)
+	res, err := b.client.Do(req)
+	if err != nil {
+		return
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return
+	}
+	_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
+	_, _ = io.Copy(conn, io.LimitReader(res.Body, 512))
 }
 
 type storeDialogMessage struct {

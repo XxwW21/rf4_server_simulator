@@ -575,6 +575,13 @@ func settleTravel(ctx *Ctx, level, scene string, spot int64, charge bool) (charg
 		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
 		return false, false
 	}
+	if level == store.GiftPondLevel {
+		deadline, err := store.GiftPondDeadline(cctx, tx, uid)
+		if err != nil || deadline <= time.Now().Unix() {
+			ctx.ReplyFailure("System.InvalidOperationException", "请先开始福袋钓鱼游")
+			return false, false
+		}
+	}
 	sameLevel := travelLevelKey(current) == level
 
 	if cost > 0 && !sameLevel {
@@ -710,7 +717,12 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
 	// tripLevelLocked 判断。只有上次地图明确依赖已到期钓鱼游且之后没有
 	// 新银币票流水时才回出生图。带 key 的真正进入交给 settleTravel：
 	// 买断/有效钓鱼游/房屋免票，否则扣银币门票。
-	if !charge && srv.loginRestoreTripExpired(sess.pushCtx(), uid, level) {
+	pondExpired := false
+	if !charge && level == store.GiftPondLevel {
+		deadline, err := store.GiftPondDeadline(sess.pushCtx(), srv.DB.SQL, uid)
+		pondExpired = err != nil || deadline <= time.Now().Unix()
+	}
+	if !charge && (pondExpired || srv.loginRestoreTripExpired(sess.pushCtx(), uid, level)) {
 		ctx.Log.Info("1/13 上次地图钓鱼游已到期，回出生地图", "level", level)
 		level, scene, spot = spawnLevelKey, sceneForLevel(spawnLevelKey), 0
 	}
@@ -869,6 +881,9 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
 	if len(guids) > 0 {
 		gear = guids[0]
 	}
+	if !srv.allowGiftPondCast(ctx, gear) {
+		return nil, true
+	}
 	st := srv.stateFor(ctx.Sess.Userid)
 	if !srv.pendingCatchAllowsCast(ctx, st) {
 		return nil, true
@@ -990,6 +1005,9 @@ func hCast(ctx *Ctx) ([]byte, bool) {
 	if len(guids) > 0 {
 		gear = guids[len(guids)-1]
 	}
+	if !srv.allowGiftPondCast(ctx, gear) {
+		return nil, true
+	}
 	st := srv.stateFor(ctx.Sess.Userid)
 	if !srv.pendingCatchAllowsCast(ctx, st) {
 		return nil, true
@@ -1003,6 +1021,11 @@ func hCast(ctx *Ctx) ([]byte, bool) {
 		if spot := findObjNthU32(ctx.Tree, "olieodeoaof", 1); spot != 0 {
 			st.Spot = spot
 		}
+	}
+	if srv.currentLevel(ctx.Sess.Userid) == store.GiftPondLevel {
+		st.Loc = store.GiftPondLevel
+	} else if st.Loc == store.GiftPondLevel {
+		st.Loc = sceneForLevel(srv.currentLevel(ctx.Sess.Userid))
 	}
 	castX, castZ, hasCastPos := castLandingPosition(ctx.Tree, st.Loc)
 	st.GearGuid = gear
@@ -1762,7 +1785,7 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 		loc, spot := st.Loc, st.Spot
 		rodGUID := st.GearGuid
 		st.mu.Unlock()
-		if hooked && !alreadyResolved {
+		if hooked && !alreadyResolved && (pending == nil || pending.BagItemID == "") {
 			if f0 == 1 {
 				// 阶段一吐饵：鱼从未真正挂牢——官方无播报、不计 escapes、
 				// 不触发大鱼脱钩补偿；咬饵拉扯照样磨轮，重排照常。
@@ -1818,7 +1841,7 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 	st.mu.Unlock()
 	// 脱钩同样是这一竿的终局：渔轮发热账当场落库。
 	srv.settleFightReelWearState(srv.dbCtx(), st, ctx.Sess.Userid, "14/12")
-	if hooked && pending != nil && !alreadyResolved {
+	if hooked && pending != nil && !alreadyResolved && pending.BagItemID == "" {
 		srv.bumpFishingCounter(ctx.Sess.Userid, "escapes")
 		srv.recordHuntEscape(ctx.Sess.pushCtx(), ctx.Sess.Userid, loc, spot, pending)
 		srv.notifyFishEscape(ctx.Sess, pending, "脱钩离开")

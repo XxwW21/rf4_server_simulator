@@ -371,6 +371,11 @@ func (s *Server) fishingEndSettle(ctx *Ctx) ([]byte, bool) {
 	st.CastActive = false
 	pending := st.Pending
 	hooked := st.Hooked
+	if pending != nil && pending.BagItemID != "" && hooked {
+		if marker, ok := ctx.ArgInt(2); ok && marker == fishingBagConfirmMarker {
+			pending.BagAwaitingConfirmation = true
+		}
+	}
 	rigType := st.RigType
 	gearGUID := st.GearGuid
 	bait := st.Bait
@@ -388,7 +393,26 @@ func (s *Server) fishingEndSettle(ctx *Ctx) ([]byte, bool) {
 	var profileTree *proto.Value
 	var skill312 *proto.Value
 	var qualChanges map[int64]store.QualificationState
-	hasFish := pending != nil && hooked
+	isBag := pending != nil && pending.BagItemID != ""
+	hasFish := pending != nil && hooked && !isBag
+	var bag *store.Item
+	var bagPreview *proto.Value
+	if isBag && hooked {
+		if err := s.consumeHookedBait(ctx.Sess, pending, gearGUID); err != nil {
+			ctx.Log.Warn("收竿结算福袋扣饵失败", "guid", pending.FishGUID, "err", err)
+		}
+		var err error
+		if pending.BagAwaitingConfirmation {
+			bagPreview, err = s.fishingBagPreview(cctx, uid, pending)
+		} else {
+			bag, err = s.awardFishingBag(cctx, uid, pending)
+		}
+		if err != nil {
+			ctx.Log.Warn("钓获福袋未能保存", "guid", pending.FishGUID, "err", err)
+			ctx.ReplyFailure("System.IO.IOException", "福袋未能保存，请重试")
+			return nil, true
+		}
+	}
 
 	if pending != nil && !hooked {
 		// 咬饵≠咬钩（2026-11-16 两阶段模型收敛）：未刺中的鱼从未真正
@@ -462,6 +486,9 @@ func (s *Server) fishingEndSettle(ctx *Ctx) ([]byte, bool) {
 	if hasFish {
 		f0 = proto.Args(proto.S("174"), stats813)
 	}
+	if bagPreview != nil {
+		f0 = bagPreview
+	}
 	f6 := proto.Null()
 	if hasFish && skill312 != nil {
 		f6 = proto.Args(proto.S("121"), skill312)
@@ -477,6 +504,17 @@ func (s *Server) fishingEndSettle(ctx *Ctx) ([]byte, bool) {
 	// 但它们的 801 行与 4/22 推送同样要补，否则物品只入库、玩家看不到。
 	extraGifts := extraSettleGifts(extraResults)
 	grants := proto.Args(proto.S("61"))
+	if bag != nil {
+		// 原版 4.0.25034 的 812 福袋结算卡无法关闭。用 801 的库存增量
+		// 结束收竿，并保留应答后的背包推送。
+		tree, err := s.ItemToTree(cctx, bag)
+		if err != nil {
+			ctx.Log.Warn("钓获福袋未能构造库存增量", "guid", bag.GUID, "err", err)
+			ctx.ReplyFailure("System.IO.IOException", "福袋未能显示，请重试")
+			return nil, true
+		}
+		grants.Items = append(grants.Items, tree)
+	}
 	if hasFish && res != nil {
 		for _, row := range res.allGiftItems() {
 			if row == nil {
@@ -613,6 +651,17 @@ func (s *Server) fishingEndSettle(ctx *Ctx) ([]byte, bool) {
 	body, err := proto.EncodeValue(obj801, ctx.Sess.Table())
 	if err != nil {
 		return nil, false
+	}
+	if isBag && bagPreview == nil {
+		st.mu.Lock()
+		if st.Pending == pending {
+			clearFishingBagLocked(st)
+		}
+		st.mu.Unlock()
+		if bag != nil {
+			ctx.Log.Info("钓获福袋进入背包", "item", bag.ItemID, "guid", bag.GUID)
+			ctx.AfterResponse(func() { s.pushItemUpdate(uid, bag) })
+		}
 	}
 
 	// 结算后推送升级和最新档案；多级连升只推送一次。

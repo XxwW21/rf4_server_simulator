@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"rf4server/internal/proto"
+	"rf4server/internal/store"
 	"rf4server/internal/wiregen"
 )
 
@@ -234,7 +235,7 @@ func irFieldInt(n *irNode, idx int) (int64, bool) {
 // f1=1 会让客户端以钓鱼游会话语义加载地图，而 f23 已无有效条目 →
 // 加载黑屏（2026-11-06 实测：钓鱼游过期后买房进北海直接黑屏）。
 func (s *Server) markTripPlaceDob(uid int64, key string, dob *irNode) {
-	if _, isTrip := placeTripPrices[key]; !isTrip {
+	if _, isTrip := placeTripPrices[key]; !isTrip && key != store.GiftPondLevel {
 		return
 	}
 	if _, ok := s.activeTripRemainingSec(context.Background(), uid, key); !ok {
@@ -488,6 +489,8 @@ func sceneForLevel(levelKey string) string {
 		return "loc1_01"
 	case "level_002_kirzah_river":
 		return "lvl2_01"
+	case store.GiftPondLevel:
+		return store.GiftPondLevel
 	default:
 		return ""
 	}

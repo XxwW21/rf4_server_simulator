@@ -229,6 +229,9 @@ func hItemUse(ctx *Ctx) ([]byte, bool) {
 	if body, handled := srv.useSkillBook(ctx); handled {
 		return body, true
 	}
+	if body, handled := srv.useFishingLuckyBag(ctx); handled {
+		return body, true
+	}
 	if body, handled := srv.useGiftBox(ctx); handled {
 		return body, true
 	}
@@ -555,6 +558,9 @@ func hPlaceTripTx(ctx *Ctx) ([]byte, bool) {
 	}
 	uid := ctx.Sess.Userid
 	place, gold, price := parsePlaceTripArgs(ctx.Tree)
+	if place == store.GiftPondLevel {
+		return hGiftPondTrip(ctx, gold, price)
+	}
 	durSec := srv.currentTripDurationSec(ctx.Sess.pushCtx())
 	if !validLevelKey(place) || price <= 0 {
 		ctx.Log.Warn("3/38 参数无效", "place", place, "gold", gold, "price", price)

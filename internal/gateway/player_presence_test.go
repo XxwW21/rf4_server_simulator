@@ -944,12 +944,44 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 		t.Fatalf("could not read public map catalog: %v", err)
 	}
 	for level := range public.Maps {
+		if level == store.GiftPondLevel {
+			continue // Tested below with per-player paid access.
+		}
 		setLocation(firstUID, level, "")
 		setLocation(secondUID, level, "")
 		call(http.MethodPost, "https", secondSecret, pose(level, 10, 0), http.StatusOK, level, "1")
 		if _, peers := call(http.MethodPost, "https", firstSecret, pose(level, 0, 0), http.StatusOK, level, "1"); len(peers) != 1 || peers[0].UID != secondUID {
 			t.Fatalf("players in %s did not share presence: %+v", level, peers)
 		}
+	}
+	setLocation(firstUID, store.GiftPondLevel, store.GiftPondLevel)
+	setLocation(secondUID, store.GiftPondLevel, store.GiftPondLevel)
+	pondPose := func(secret string, x int, status int) []presencePeer {
+		_, peers := call(http.MethodPost, "https", secret, pose(store.GiftPondLevel, x, 0), status, store.GiftPondLevel)
+		return peers
+	}
+	pondPose(firstSecret, 0, http.StatusConflict)
+	for idx, uid := range []int64{firstUID, secondUID} {
+		start := now.Add(time.Duration(idx) * time.Minute).Unix()
+		if err := db.UpsertTripState(t.Context(), store.TripState{UID: uid, Place: store.GiftPondLevel,
+			LastConsumeTS: float64(start), RemainingSec: store.GiftPondDurationSeconds, Purchases: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.SQL.Exec(`INSERT INTO place_access(uid,place,kind,ts) VALUES(?,?,'trip',?)`, uid, store.GiftPondLevel, start); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pondPose(firstSecret, 0, http.StatusOK)
+	if peers := pondPose(secondSecret, 10, http.StatusOK); len(peers) != 1 || peers[0].UID != firstUID {
+		t.Fatalf("gift pond players did not share a scene: %+v", peers)
+	}
+	if _, err := db.SQL.Exec(`UPDATE trip_state SET last_consume_ts=? WHERE uid=? AND place=?`,
+		now.Unix()-store.GiftPondDurationSeconds, firstUID, store.GiftPondLevel); err != nil {
+		t.Fatal(err)
+	}
+	pondPose(firstSecret, 0, http.StatusConflict)
+	if peers := pondPose(secondSecret, 10, http.StatusOK); len(peers) != 0 {
+		t.Fatalf("expired gift pond player was still visible: %+v", peers)
 	}
 	setLocation(firstUID, playerPresenceNorthSea, "")
 	call(http.MethodPost, "https", firstSecret, pose(playerPresenceNorthSea, 0, 0), http.StatusConflict, playerPresenceNorthSea)

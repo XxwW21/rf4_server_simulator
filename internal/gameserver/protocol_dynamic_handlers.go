@@ -361,7 +361,9 @@ func hDynamicRodBreak(ctx *Ctx) ([]byte, bool) {
 				// 鱼仍咬钩，不记跑鱼。
 			case outcome.ReelDamaged:
 				// 泄力打滑/摩擦片磨穿：鱼借线跑了。
-				srv.bumpFishingCounter(ctx.Sess.Userid, "escapes")
+				if pending == nil || pending.BagItemID == "" {
+					srv.bumpFishingCounter(ctx.Sess.Userid, "escapes")
+				}
 			case outcome.LineBroken:
 				srv.bumpFishingCounter(ctx.Sess.Userid, "line_breaks")
 			case outcome.ComponentBroken:
@@ -529,7 +531,7 @@ func hRodCutLine(ctx *Ctx) ([]byte, bool) {
 	st.NeedBite = false
 	resetMarineLayerLocked(st)
 	st.mu.Unlock()
-	if pending != nil {
+	if pending != nil && pending.BagItemID == "" {
 		srv.bumpFishingCounter(ctx.Sess.Userid, "escapes")
 		srv.notifyFishEscape(ctx.Sess, pending, "剪线跑鱼")
 	}

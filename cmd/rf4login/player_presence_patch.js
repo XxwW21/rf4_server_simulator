@@ -125,7 +125,8 @@ function installPlayerPresence(settings) {
       return sceneNames.get(handle);
     }
     const isPersistent = level => level === 'DontDestroyOnLoad' || level === 'root_scene' || !level;
-    const isWaterway = level => /^level_\d{3}_[a-z0-9_]+$/.test(level) && !level.startsWith('level_000_') && !level.endsWith('_house');
+    const isWaterway = level => level === 'level_ban' ||
+      (/^level_\d{3}_[a-z0-9_]+$/.test(level) && !level.startsWith('level_000_') && !level.endsWith('_house'));
     const api = {
       ...initializePresenceWorld(bind, klass, assembly),
       sceneOf(fisher) {

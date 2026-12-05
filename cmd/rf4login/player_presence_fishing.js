@@ -3,6 +3,7 @@
 const presenceLineLimit = 8;
 const presenceLineDrawPoints = 14;
 const presenceFishingBlendMs = 125;
+const presenceGiftBagKey = /^gift_bag_(?:(?:ny22_|ny23_)(?:[1-9]|10)|(?:[1-9]|1[0-5]))$/;
 const presenceLineSections = [
   { sample: 'line', state: 'remoteLine', display: 'fishingLine' },
   { sample: 'belowFloat', state: 'remoteBelowFloat', display: 'belowFloatLine', submerged: true },
@@ -243,6 +244,11 @@ function initializePresenceFishing(bind, klass, assembly, core, animation, unity
   const position = Memory.alloc(12), rotation = Memory.alloc(16);
 
   function fishEntry(sample) {
+    if (sample.prop) {
+      return presenceGiftBagKey.test(sample.prop) ? {
+        bundle: 'props', asset: 'assets/gfx/misc/gifts_bag/' + sample.prop + '.prefab', prop: true,
+      } : null;
+    }
     const families = Object.hasOwn(presenceFishAssets, sample.species) && presenceFishAssets[sample.species];
     if (!families) return null;
     const family = Object.hasOwn(families, sample.model) ? families[sample.model] : families[''];
@@ -314,7 +320,8 @@ function initializePresenceFishing(bind, klass, assembly, core, animation, unity
       if (actor.remoteFish) removeFish(actor);
       return;
     }
-    if (actor.remoteFish?.pose.id !== fish.id || actor.remoteFish.pose.body !== fish.body) {
+    if (actor.remoteFish?.pose.id !== fish.id || actor.remoteFish.pose.body !== fish.body ||
+        actor.remoteFish.pose.prop !== fish.prop) {
       removeFish(actor);
       actor.remoteFish = { pose: fish, at: now, entry: fishEntry(fish) };
     } else {
@@ -396,7 +403,7 @@ function initializePresenceFishing(bind, klass, assembly, core, animation, unity
     if (!actor.fishingFish) {
       const asset = visual.prefab(state.entry, now);
       if (!asset) return;
-      actor.fishingFish = visual.cloneDisplay(asset, null, 'Remote hooked fish', undefined, now, true);
+      actor.fishingFish = visual.cloneDisplay(asset, null, 'Remote hooked catch', undefined, now, !state.entry.prop);
       if (!actor.fishingFish) return;
       const root = actor.fishingFish.transform;
       // Asset roots contain preview placement. The display holder owns the world pose.
@@ -405,7 +412,7 @@ function initializePresenceFishing(bind, klass, assembly, core, animation, unity
       visual.setLocalPose(root, position, rotation);
       for (let i = 0; i < 3; ++i) position.add(4 * i).writeFloat(1);
       setScale(root, position);
-      actor.fishingFish.swim = prepareSwim(actor.fishingFish, asset);
+      if (!state.entry.prop) actor.fishingFish.swim = prepareSwim(actor.fishingFish, asset);
       actor.fishingFish.transform = visual.goTransform(actor.fishingFish.holder);
     }
     const { from, pose, at } = state;

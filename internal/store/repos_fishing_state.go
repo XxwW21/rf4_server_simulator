@@ -14,29 +14,33 @@ type FishingFish struct {
 	LeaderboardTackle   *LeaderboardTackle `json:"leaderboard_tackle,omitempty"`
 	LeaderboardExcluded bool               `json:"leaderboard_excluded,omitempty"`
 
-	GearGUID       string  `json:"gear_guid,omitempty"`
-	HookGUID       string  `json:"hook_guid,omitempty"`
-	HappyHour      bool    `json:"happy_hour,omitempty"`
-	HappyHourKnown bool    `json:"happy_hour_known,omitempty"`
-	BaitGUIDs      string  `json:"bait_guids,omitempty"`
-	BaitsKnown     bool    `json:"baits_known,omitempty"`
-	BaitItem       string  `json:"bait_item,omitempty"`
-	BiteQuality    string  `json:"bite_quality,omitempty"`
-	HookHoldP      float64 `json:"hook_hold_p,omitempty"`
-	LuckProtected  bool    `json:"luck_protected,omitempty"`
-	HookConfirmed  bool    `json:"hook_confirmed,omitempty"`
-	HuntStage      int     `json:"hunt_stage,omitempty"`
-	HuntStageKnown bool    `json:"hunt_stage_known,omitempty"`
-	FishGUID       string  `json:"fish_guid"`
-	Species        string  `json:"species"`
-	Grade          int64   `json:"grade"`
-	WeightG        int64   `json:"weight_g"`
-	LengthM        float64 `json:"length_m"`
-	XP             int64   `json:"xp"`
-	Silver         int64   `json:"silver"`
-	LocLevel       string  `json:"loc_level"`
-	NamedID        string  `json:"named_id"`
-	Name           string  `json:"name"`
+	GearGUID                string  `json:"gear_guid,omitempty"`
+	HookGUID                string  `json:"hook_guid,omitempty"`
+	HappyHour               bool    `json:"happy_hour,omitempty"`
+	HappyHourKnown          bool    `json:"happy_hour_known,omitempty"`
+	BaitGUIDs               string  `json:"bait_guids,omitempty"`
+	BaitsKnown              bool    `json:"baits_known,omitempty"`
+	BaitItem                string  `json:"bait_item,omitempty"`
+	BiteQuality             string  `json:"bite_quality,omitempty"`
+	HookHoldP               float64 `json:"hook_hold_p,omitempty"`
+	LuckProtected           bool    `json:"luck_protected,omitempty"`
+	HookConfirmed           bool    `json:"hook_confirmed,omitempty"`
+	HuntStage               int     `json:"hunt_stage,omitempty"`
+	HuntStageKnown          bool    `json:"hunt_stage_known,omitempty"`
+	FishGUID                string  `json:"fish_guid"`
+	BagItemID               string  `json:"bag_item_id,omitempty"`
+	BagProp                 string  `json:"bag_prop,omitempty"`
+	BagRewards              string  `json:"bag_rewards,omitempty"`
+	BagAwaitingConfirmation bool    `json:"bag_awaiting_confirmation,omitempty"`
+	Species                 string  `json:"species"`
+	Grade                   int64   `json:"grade"`
+	WeightG                 int64   `json:"weight_g"`
+	LengthM                 float64 `json:"length_m"`
+	XP                      int64   `json:"xp"`
+	Silver                  int64   `json:"silver"`
+	LocLevel                string  `json:"loc_level"`
+	NamedID                 string  `json:"named_id"`
+	Name                    string  `json:"name"`
 	// 咬钩快照：天然饵在 14/11 被消耗删除，重启后也不能再按 GUID 反查。
 	QualBaitID       string  `json:"qual_bait_id,omitempty"`
 	QualBaitCat      int64   `json:"qual_bait_cat,omitempty"`

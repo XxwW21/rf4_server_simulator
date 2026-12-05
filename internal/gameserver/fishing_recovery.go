@@ -20,9 +20,19 @@ func (s *Server) pendingCatchAllowsCast(ctx *Ctx, st *FishState) bool {
 	}
 	blocked := false
 	for _, rod := range s.fishingStatesFor(ctx.Sess.Userid) {
+		rod.finishMu.Lock()
 		rod.mu.Lock()
-		blocked = blocked || completedCatchPending(rod)
+		// A new cast can follow a fresh login that lost the previous bag's dialog.
+		// Abandon that unconfirmed preview without making it an inventory item.
+		if completedCatchPending(rod) {
+			if !rod.Pending.BagAwaitingConfirmation {
+				blocked = true
+			} else if ctx.Main == 14 && ctx.Sub == 2 {
+				clearFishingBagLocked(rod)
+			}
+		}
 		rod.mu.Unlock()
+		rod.finishMu.Unlock()
 	}
 	if blocked {
 		ctx.ReplyFailure("System.InvalidOperationException", "请先将本次渔获入护或放生")

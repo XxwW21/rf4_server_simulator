@@ -162,6 +162,11 @@ func rolledFishToStore(f *RolledFish) *store.FishingFish {
 		LeaderboardTackle:   f.LeaderboardTackle,
 		LeaderboardExcluded: f.LeaderboardExcluded,
 
+		BagItemID:               f.BagItemID,
+		BagProp:                 f.BagProp,
+		BagRewards:              f.BagRewards,
+		BagAwaitingConfirmation: f.BagAwaitingConfirmation,
+
 		GearGUID:    f.GearGUID,
 		HookGUID:    f.HookGUID,
 		BaitGUIDs:   f.BaitGUIDs,
@@ -205,6 +210,11 @@ func rolledFishFromStore(f *store.FishingFish) *RolledFish {
 	return &RolledFish{
 		LeaderboardTackle:   f.LeaderboardTackle,
 		LeaderboardExcluded: f.LeaderboardExcluded,
+
+		BagItemID:               f.BagItemID,
+		BagProp:                 f.BagProp,
+		BagRewards:              f.BagRewards,
+		BagAwaitingConfirmation: f.BagAwaitingConfirmation,
 
 		GearGUID:    f.GearGUID,
 		HookGUID:    f.HookGUID,

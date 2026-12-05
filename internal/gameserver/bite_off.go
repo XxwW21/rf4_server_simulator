@@ -183,7 +183,7 @@ func (s *Server) maybeBiteOff(ctx *Ctx) {
 		return
 	}
 	fish := st.Pending
-	if fish == nil || !species[strings.ToLower(strings.TrimSpace(fish.Species))] {
+	if fish == nil || fish.BagItemID != "" || !species[strings.ToLower(strings.TrimSpace(fish.Species))] {
 		st.resetBiteOffLocked()
 		st.mu.Unlock()
 		return

@@ -774,10 +774,12 @@
    "resp": {
     "kind": "dto+capture",
     "classes": [
-     "pcnefbpgdhl"
+     "pcnefbpgdhl",
+     "emifcdomieb"
     ],
     "type_ids": [
-     800
+     800,
+     803
     ]
    }
   },
