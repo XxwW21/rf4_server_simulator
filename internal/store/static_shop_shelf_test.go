@@ -62,3 +62,59 @@ func TestStaticSpecialtyShopShelvesReferenceKnownItems(t *testing.T) {
 		t.Fatalf("craft_baits_012 基础货架=%d，期望 8254（%d 个目标商店）", craftRows, len(stores))
 	}
 }
+
+func TestStaticRF4DBSupplementedPricesEffectiveInFishingShop(t *testing.T) {
+	db, err := OpenWithStatic(filepath.Join(t.TempDir(), "rf4db-prices.db"),
+		filepath.Join("..", "..", "server_data", "static.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := db.effectiveShopShelf(context.Background(), "fishing_store_01")
+	if err != nil {
+		t.Fatalf("effectiveShopShelf(fishing_store_01): %v", err)
+	}
+	byID := make(map[string]*ShopPrice, len(res.Effective))
+	for _, row := range res.Effective {
+		if row != nil {
+			byID[row.ItemID] = row
+		}
+	}
+
+	want := []struct {
+		id     string
+		silver int64
+		gold   int64
+	}{
+		// 原先仅在 item_price 有金币价、缺银币价的代表项
+		{id: "picker_10095_PF98H", silver: 502367, gold: 3897},
+		{id: "spin_6091", silver: 1189960, gold: 7794},
+		{id: "spin_5417", silver: 349980, gold: 2845},
+		{id: "ba_sl_b", silver: 19890, gold: 149},
+		// 原先双表全缺、运行时落回估价的代表项
+		{id: "spin_10121_SF78MH", silver: 93980, gold: 848},
+		{id: "bcr_5117", silver: 169068, gold: 1470},
+		{id: "orig_20008_18", silver: 80, gold: 0},
+		// 原先仅有批量箱、缺单份价的代表项
+		{id: "mix_rapsseed", silver: 385, gold: 2},
+		{id: "crn_op_bcy", silver: 635, gold: 0},
+		// 防护：不得把 rf4db 误贴的 50 份整箱价（522.50）覆盖到单份草蜢（11.00）
+		{id: "grasshopper", silver: 1100, gold: 0},
+	}
+
+	for _, tc := range want {
+		got, ok := byID[tc.id]
+		if !ok {
+			t.Errorf("fishing_store_01 生效货架缺少 %s", tc.id)
+			continue
+		}
+		if got.Silver != tc.silver || got.Gold != tc.gold {
+			t.Errorf("%s 生效价=(silver=%d, gold=%d)，期望 (silver=%d, gold=%d)",
+				tc.id, got.Silver, got.Gold, tc.silver, tc.gold)
+		}
+	}
+}
