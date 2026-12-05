@@ -1307,25 +1307,46 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
 			}
 			// 入水证据见 rigAnimInWater：基础位族之外，浮钓接受顺流 0x40 与
 			// 下沉 0x80000；岸上抛竿不会出现这些位。
-			enterWater := false
-			needBite := false
-			if st.CastActive && !st.InWater && rigAnimInWater(anim, st.RigType) {
+			height := o.Field(1)
+			heightM := float64(math.Float32frombits(height.U32()))
+			heightKnown := height.Num != nil && math.Abs(heightM) <= 2000
+			wetAnim := rigAnimInWater(anim, st.RigType)
+			// 0x0 也会出现在水下自由下沉，只有水面以上且无已知姿态才确认离水。
+			leftWater := st.CastActive && isLure && st.InWater && heightKnown && heightM > 0 &&
+				anim&(lureMotionStatusMask|rigAnimLureSinkMask) == 0
+			if leftWater {
+				st.InWater, st.lureOutOfWater = false, true
+				st.BaitDepthM, st.BaitDepthSeen = 0, false
+				st.cancelBiteTimerLocked()
+				st.NeedBite = !st.Resolved
+				if !st.Hooked {
+					st.cancelPendingTimerLocked()
+				}
+			}
+			enterWater, needBite := false, false
+			if st.CastActive && !st.InWater && (wetAnim || (st.lureOutOfWater && heightKnown && heightM < 0)) {
+				reentered := st.lureOutOfWater
+				st.lureOutOfWater = false
 				st.InWater = true
-				enterWater = true
+				enterWater = !reentered
 				if st.NeedBite {
 					st.NeedBite = false
 					needBite = true
 				}
-			}
-			if st.CastActive && st.InWater && o.Field(1).Num != nil {
-				heightM := float64(math.Float32frombits(u32Of(o.Field(1).Num)))
-				if math.Abs(heightM) <= 2000 {
-					st.BaitDepthM = max(0, -heightM)
-					st.BaitDepthAt = now
-					st.BaitDepthSeen = true
+				if reentered && st.Pending != nil && !st.Hooked && !st.PushSent && st.pushing == nil {
+					ctx.Sess.Srv.armPendingTimerLocked(ctx.Sess.Userid, st, 0)
 				}
 			}
+			if st.CastActive && st.InWater && heightKnown {
+				st.BaitDepthM = max(0, -heightM)
+				st.BaitDepthAt = now
+				st.BaitDepthSeen = true
+			}
+			gear := st.GearGuid
 			st.mu.Unlock()
+			if leftWater {
+				ctx.Log.Info("路亚拟饵离水，暂停派鱼", "rod", shortGUID(gear), "height_m", heightM)
+			}
 			if enterWater {
 				if err := ctx.Sess.Srv.consumeCastBait(ctx.Sess, st); err != nil {
 					ctx.Log.Warn("入水窝料扣减失败", "err", err)
@@ -1355,6 +1376,7 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
 					"mask", fmt.Sprintf("0x%X", anim&lureMotionStatusMask),
 					"action", st.LureAction, "layer", st.LureLayer,
 					"layer_cm", st.effectiveBaitDepthCMLocked(time.Now()),
+					"height_m", heightM, "height_known", heightKnown,
 					"bait_depth_m", st.BaitDepthM, "bait_depth_seen", st.BaitDepthSeen,
 					"marine_state", st.MarineState, "marine_layer", st.MarineLayer,
 					"speed", st.ReelSetting, "state_age_ms", stateAgeMS)
@@ -1376,7 +1398,7 @@ func hFishingFall(ctx *Ctx) ([]byte, bool) {
 	// 覆盖路亚线杯开自由下沉（f5=0x0 无姿态位）与各钓法的下沉相位。
 	// 打窝竿不锁存——它不钓鱼，历史上靠“永不入水”挡住发鱼定时器。
 	enterWater, needBite := false, false
-	if st.CastActive && !st.InWater && !spodRigTypes[rigType] {
+	if st.CastActive && !st.InWater && !st.lureOutOfWater && !spodRigTypes[rigType] {
 		st.InWater = true
 		enterWater = true
 		if st.NeedBite {

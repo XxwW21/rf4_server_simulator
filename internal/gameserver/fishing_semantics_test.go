@@ -814,3 +814,108 @@ func TestFishingFallLatchesInWaterAndReschedules(t *testing.T) {
 		t.Fatalf("打窝竿 14/3 不得锁存入水: in_water=%v need_bite=%v", st.InWater, st.NeedBite)
 	}
 }
+
+func TestLureStopsBitesOnBankUntilBackInWater(t *testing.T) {
+	db := connectTestDB(t)
+	srv := newFishingRecoveryServer(t, db)
+	conn, peer := cleanupTestTunnel(t, "lure-bank")
+	sess := registerBiteTestSession(t, srv, 201, conn)
+	st := srv.stateFor(sess.Userid)
+	received := receiveTestPush(peer, 14, 14)
+	const gear = "11111111111111111111111111111111"
+	first := &RolledFish{FishGUID: "22222222222222222222222222222222", Species: "perch", WeightG: 456}
+	st.mu.Lock()
+	st.GearGuid, st.RigType, st.CastActive = gear, 5, true
+	st.CastTs = time.Now().Add(-20 * time.Second)
+	st.mu.Unlock()
+	step := func(anim uint32, height float32) {
+		t.Helper()
+		frame := wiregen.MustMakeObj("lobemkloehp", map[int]*proto.Value{
+			1: proto.F32(height), 3: proto.StrVal("loc1_02"), 5: proto.U32(anim),
+		})
+		raw, err := proto.EncodeValue(proto.Args524(proto.Guid(gear), frame), sess.Table())
+		if err != nil {
+			t.Fatal(err)
+		}
+		tree, consumed, err := proto.DecodeValue(raw, 0, sess.Table())
+		if err != nil || consumed != len(raw) {
+			t.Fatalf("14/7 帧解码失败: %d/%d, %v", consumed, len(raw), err)
+		}
+		hFishingStep(&Ctx{Sess: sess, Main: 14, Sub: 7, Tree: tree, DecodeOK: true, Log: logging.Discard()})
+	}
+	assertWater := func(want bool) {
+		t.Helper()
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		if st.InWater != want {
+			t.Fatalf("在水中状态 = %v，预期 %v", st.InWater, want)
+		}
+	}
+	step(0, 0.3)
+	assertWater(false)
+	hFishingFall(&Ctx{Sess: sess, Main: 14, Sub: 3, Log: logging.Discard()})
+	step(0, -1.8)
+	assertWater(true)
+	step(0, 0)
+	assertWater(true)
+	step(0x1000, 0)
+	assertWater(true)
+	step(0x400, -0.01)
+	st.mu.Lock()
+	srv.armBiteTimerLocked(sess.Userid, st, time.Now().Add(time.Hour))
+	st.Pending, st.PushSent = first, true
+	srv.armPendingTimerLocked(sess.Userid, st, time.Hour)
+	oldBite := fishingTimerTicket{st.castGeneration, st.biteTicket}
+	oldRetry := fishingTimerTicket{st.castGeneration, st.pendingTicket}
+	st.mu.Unlock()
+
+	step(0, 0.3)
+	assertWater(false)
+	srv.onRodBiteTimerTicket(sess.Userid, st, oldBite)
+	srv.repushRodPendingTicket(sess.Userid, st, oldRetry, first)
+	left := proto.Args524(proto.Guid(gear), proto.Guid(first.FishGUID),
+		wiregen.MustMakeObj("lhicjpmglbo", map[int]*proto.Value{0: proto.U32(8)}))
+	hFishingLeft(&Ctx{Sess: sess, Main: 14, Sub: 12, Tree: left, DecodeOK: true, Log: logging.Discard()})
+	srv.resumeFishingState(st)
+	st.mu.Lock()
+	paused := st.Pending == nil && st.NeedBite && st.biteTimer == nil && st.pendingTimer == nil
+	st.mu.Unlock()
+	if !paused {
+		t.Fatal("岸上鱼离场后仍有咬钩或重推计时器")
+	}
+	select {
+	case got := <-received:
+		t.Fatalf("岸上不得发鱼: %+v", got)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	step(0, -0.4) // 同一杆放回水中，仍可在线杯开着时自由下沉。
+	assertWater(true)
+	next := &RolledFish{FishGUID: "33333333333333333333333333333333", Species: "perch", Grade: 2, WeightG: 456, LengthM: .3}
+	st.mu.Lock()
+	if st.NeedBite || st.biteTimer == nil {
+		st.mu.Unlock()
+		t.Fatal("拟饵回到水中后没有补排咬钩")
+	}
+	st.Armed = next
+	st.mu.Unlock()
+	srv.onBiteTimer(sess.Userid)
+	select {
+	case got := <-received:
+		if got == nil || got.Sub != 14 {
+			t.Fatalf("重新入水未收到正常咬钩推送: %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("重新入水后的咬钩推送超时")
+	}
+	st.mu.Lock()
+	st.Hooked = true
+	st.mu.Unlock()
+	step(0, 0.3)
+	assertWater(false)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if !st.Hooked || st.Pending != next || !st.CastActive {
+		t.Fatal("离水清除了已经中钩、可正常收竿的鱼")
+	}
+}

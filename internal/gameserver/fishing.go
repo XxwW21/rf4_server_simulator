@@ -76,6 +76,8 @@ type FishState struct {
 	BaitDepthAt   time.Time
 	BaitDepthSeen bool
 
+	lureOutOfWater bool // 本杆已确认拟饵离水，等待同一杆重新入水。
+
 	// Marine* 是海钓 50~60 的水层状态机（marine_layer_enabled，默认关）。
 	// MarineLayer 0=水面，0.93=贴底活动层；仅进程内，不持久化。
 	MarineLayerSeen      bool
@@ -404,6 +406,9 @@ func (st *FishState) cancelPendingTimerLocked() {
 
 func (s *Server) armBiteTimerLocked(uid int64, st *FishState, due time.Time) {
 	st.cancelBiteTimerLocked()
+	if st.lureOutOfWater {
+		return
+	}
 	st.BiteAt = due
 	ticket := fishingTimerTicket{st.castGeneration, st.biteTicket}
 	st.biteTimer = time.AfterFunc(time.Until(due), func() { s.onRodBiteTimerTicket(uid, st, ticket) })
@@ -411,6 +416,9 @@ func (s *Server) armBiteTimerLocked(uid int64, st *FishState, due time.Time) {
 
 func (s *Server) armPendingTimerLocked(uid int64, st *FishState, delay time.Duration) {
 	st.cancelPendingTimerLocked()
+	if st.lureOutOfWater && !st.Hooked {
+		return
+	}
 	ticket := fishingTimerTicket{st.castGeneration, st.pendingTicket}
 	fish := st.Pending
 	st.pendingTimer = time.AfterFunc(delay, func() { s.repushRodPendingTicket(uid, st, ticket, fish) })
@@ -3318,7 +3326,7 @@ func (s *Server) scheduleBiteState(sess *Session, st *FishState, preserveHooked,
 	// 14/7 的“补排咬钩”只用于 14/14 尚未到达的场景。若当前鱼已经
 	// Pending、已推送或正在推送，绝不能再清空状态重排，否则会把第一条鱼
 	// 覆盖成新鱼，几秒后客户端收到第二条 14/14。
-	if !resetCast && (st.Pending != nil || st.PushSent || st.pushing != nil) {
+	if !resetCast && (st.lureOutOfWater || st.Pending != nil || st.PushSent || st.pushing != nil) {
 		st.mu.Unlock()
 		return false
 	}
@@ -3357,6 +3365,7 @@ func (s *Server) scheduleBiteState(sess *Session, st *FishState, preserveHooked,
 		// 的记录同样作废，由本杆自己的入水扣料重写。
 		st.InWater = false
 		st.NeedBite = false
+		st.lureOutOfWater = false
 		st.PVAReady = false
 		resetMarineLayerLocked(st)
 	}
@@ -3440,7 +3449,7 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 		st.mu.Unlock()
 		return
 	}
-	if !st.CastActive || st.Resolved || st.PushSent || st.pushing != nil {
+	if !st.CastActive || st.Resolved || st.PushSent || st.pushing != nil || st.lureOutOfWater {
 		st.mu.Unlock()
 		return
 	}
@@ -3811,7 +3820,8 @@ func (s *Server) pushPendingBite(sess *Session, st *FishState, f *RolledFish, ge
 		return
 	}
 	st.mu.Lock()
-	if generation != st.castGeneration || !st.CastActive || st.Resolved || st.Pending != f || st.GearGuid != gear || st.pushing != nil {
+	if generation != st.castGeneration || !st.CastActive || st.Resolved || st.Pending != f || st.GearGuid != gear || st.pushing != nil ||
+		(st.lureOutOfWater && !st.Hooked) {
 		st.mu.Unlock()
 		return
 	}

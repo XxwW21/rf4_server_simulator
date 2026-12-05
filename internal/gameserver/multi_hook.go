@@ -421,7 +421,7 @@ func promoteExtraLocked(st *FishState) *RolledFish {
 	return nil
 }
 
-// promoteAfterActiveGone 在当前鱼离场后提升队首，并保持钓组在水中。
+// promoteAfterActiveGone 在当前鱼离场后提升队首，保留拟饵离水的判定。
 func (s *Server) promoteAfterActiveGone(st *FishState) *RolledFish {
 	if st == nil {
 		return nil
@@ -431,7 +431,7 @@ func (s *Server) promoteAfterActiveGone(st *FishState) *RolledFish {
 	next := promoteExtraLocked(st)
 	if next != nil {
 		st.CastActive = true
-		st.InWater = true
+		st.InWater = !st.lureOutOfWater
 	}
 	return next
 }

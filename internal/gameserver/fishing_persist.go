@@ -277,7 +277,7 @@ func (s *Server) resumeFishingState(st *FishState) {
 			st.persist.recoverPending = true
 		}
 	}
-	if !st.CastActive || st.Resolved || st.pushing != nil {
+	if !st.CastActive || st.Resolved || st.pushing != nil || (st.lureOutOfWater && !st.Hooked) {
 		st.mu.Unlock()
 		return
 	}
