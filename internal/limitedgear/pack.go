@@ -2,7 +2,7 @@ package limitedgear
 
 const Header = "X-RF4-Equipment-Pack"
 const Version = "pikachu-20261206"
-const Store = "fishing_store_01"
+const CatalogStore = "fishing_store_01"
 
 const Rod = "boatr_10222_80_100_pikachu_edition"
 const Reel = "conv_5713_pikachu_edition"

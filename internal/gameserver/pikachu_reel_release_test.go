@@ -25,6 +25,7 @@ func TestPikachuEditionShelfPurchaseAndMotor(t *testing.T) {
 	const stock = "conv_5713"
 	const customFamily = "reef_electroRaptor_pikachu"
 	const stockFamily = "reef_electroRaptor_de"
+	const alternateShop = "fishing_store_02"
 	const uid = 1000001
 	dir := os.Getenv("RF4_PIKACHU_FIXTURE")
 	if dir == "" {
@@ -106,18 +107,29 @@ func TestPikachuEditionShelfPurchaseAndMotor(t *testing.T) {
 			}
 		}
 	}
-	client.send(22, 1, 30, request(proto.Args524(proto.StrVal("fishing_store_01"))), 0)
+	client.send(22, 1, 30, request(proto.Args524(proto.StrVal(alternateShop))), 0)
 	legacy := waitReceiptResponse(t, client)
 	if legacy.Marker != -2 || bytes.Contains(legacy.Body, []byte(custom)) ||
 		bytes.Contains(legacy.Body, []byte("boatr_10222_80_100_pikachu_edition")) {
 		t.Fatal("legacy client could see a limited edition")
 	}
-	client.send(22, 3, 31, request(proto.Args524(proto.StrVal("fishing_store_01"), proto.StrVal(custom), proto.U64(32114))), 0)
+	client.send(22, 3, 31, request(proto.Args524(proto.StrVal(alternateShop), proto.StrVal(custom), proto.U64(32114))), 0)
 	if rejected := waitReceiptResponse(t, client); rejected.Marker != -3 {
 		t.Fatal("legacy client can purchase a limited edition")
 	}
 	client.sess.equipmentPack = true
-	client.send(22, 1, 1, request(proto.Args524(proto.StrVal("fishing_store_01"))), 0)
+	for i, shop := range []string{"belugastore_006", "craft_baits_012"} {
+		client.send(22, 1, 32+uint32(i)*2, request(proto.Args524(proto.StrVal(shop))), 0)
+		response := waitReceiptResponse(t, client)
+		if response.Marker != -2 || bytes.Contains(response.Body, []byte(custom)) {
+			t.Fatalf("limited edition appeared at specialty shop %s", shop)
+		}
+		client.send(22, 3, 33+uint32(i)*2, request(proto.Args524(proto.StrVal(shop), proto.StrVal(custom), proto.U64(32114))), 0)
+		if rejected := waitReceiptResponse(t, client); rejected.Marker != -3 {
+			t.Fatalf("limited edition purchased at specialty shop %s", shop)
+		}
+	}
+	client.send(22, 1, 1, request(proto.Args524(proto.StrVal(alternateShop))), 0)
 	shelf, _, err := proto.DecodeValue(waitReceiptResponse(t, client).Body, 0, srv.Table())
 	if err != nil || shelf.ArgCodeStr() != "140" {
 		t.Fatalf("22/1: %v", err)
@@ -129,7 +141,7 @@ func TestPikachuEditionShelfPurchaseAndMotor(t *testing.T) {
 	if _, ok := price[stock]; !ok || price[custom] != 32114 {
 		t.Fatalf("want base and 321.14 gold custom on one shelf: %v/%d", ok, price[custom])
 	}
-	client.send(22, 3, 2, request(proto.Args524(proto.StrVal("fishing_store_01"), proto.StrVal(custom), proto.U64(price[custom]))), 0)
+	client.send(22, 3, 2, request(proto.Args524(proto.StrVal(alternateShop), proto.StrVal(custom), proto.U64(price[custom]))), 0)
 	response := waitReceiptResponse(t, client)
 	if response.Marker != -2 {
 		t.Fatalf("purchase rejected: %x", response.Body)

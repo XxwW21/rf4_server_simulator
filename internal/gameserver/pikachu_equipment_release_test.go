@@ -26,7 +26,7 @@ func TestPikachuPoseidonShelfPurchaseAndMarineRig(t *testing.T) {
 	const stockFamily = "wta_Poseidon_ultra"
 	const family = "wta_Poseidon_ultraPikachu"
 	const uid = 1000001
-	const shop = "fishing_store_01"
+	const shop = "fishingstore_012"
 	const price = 19696
 	dir := os.Getenv("RF4_PIKACHU_FIXTURE")
 	if dir == "" {

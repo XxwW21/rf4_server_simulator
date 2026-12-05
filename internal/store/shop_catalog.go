@@ -6,10 +6,13 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+
+	"rf4server/internal/limitedgear"
 )
 
 // shop_kind_defs.json 保存商店定义与 7 类基础货架数据。它只提供默认货架，
@@ -233,15 +236,37 @@ func catalogShopPrices(rows []shopCatalogSKU) []*ShopPrice {
 	return out
 }
 
-// resolveShopBase 优先保留逐店实录及其价格，仅用明确登记的逐店目录补齐缺失商品。
+// resolveShopBase adds the limited editions only to general map tackle shops.
+func resolveShopBase(storeID string, catalog *shopKindCatalog, recorded map[string][]*ShopPrice) ([]*ShopPrice, string, shopStoreDefinition, bool) {
+	base, source, def, known := selectShopBase(storeID, catalog, recorded)
+	if !known || def.Kind != 0 || len(def.Brands) != 0 || strings.HasPrefix(storeID, "craft_") {
+		base = slices.DeleteFunc(base, func(row *ShopPrice) bool {
+			return limitedgear.IsOffer(row.ItemID)
+		})
+		return base, source, def, known
+	}
+
+	for _, offer := range recorded[limitedgear.CatalogStore] {
+		if !limitedgear.IsOffer(offer.ItemID) || slices.ContainsFunc(base, func(row *ShopPrice) bool {
+			return row.ItemID == offer.ItemID
+		}) {
+			continue
+		}
+		copied := *offer
+		base = append(base, &copied)
+	}
+	return base, source, def, known
+}
+
+// selectShopBase 优先保留逐店实录及其价格，仅用明确登记的逐店目录补齐缺失商品。
 // 没有逐店实录时才用逐店目录兜底，再依次尝试同类型同品牌实录和同类型模板。
 // 返回的货架不与实录或内嵌目录共享可变行，门店覆盖在选择基础货架后应用。
 //
-// resolveShopBase preserves exact recordings and their prices, adding only missing
+// selectShopBase preserves exact recordings and their prices, adding only missing
 // items explicitly registered in the per-store definition. Without exact recordings,
 // it tries per-store definitions, same-kind/brand recordings, then kind templates.
 // Returned rows do not alias either source; overrides are applied afterward.
-func resolveShopBase(storeID string, catalog *shopKindCatalog, recorded map[string][]*ShopPrice) ([]*ShopPrice, string, shopStoreDefinition, bool) {
+func selectShopBase(storeID string, catalog *shopKindCatalog, recorded map[string][]*ShopPrice) ([]*ShopPrice, string, shopStoreDefinition, bool) {
 	def, known := catalog.Stores[storeID]
 	if rows := recorded[storeID]; len(rows) > 0 {
 		base := copyShopPrices(rows)
