@@ -81,9 +81,9 @@ func TestBloodySeries200Catalog(t *testing.T) {
 		if err != nil || end != len(raw) {
 			t.Fatalf("client config %d cannot be decoded in full: %v (%d/%d)", typ, err, end, len(raw))
 		}
-		item := array.Items[len(array.Items)-1]
 		switch typ {
 		case 1:
+			item := array.Items[16447]
 			original := array.Items[4697]
 			if item.TypeID != original.TypeID || len(array.Items) != 16448 || item.Fields[6].U64() != 16447 ||
 				item.Fields[7].StrOr() != hook || item.Fields[4].U64() != uint64(proto.F32Bits(200)) {
@@ -95,10 +95,12 @@ func TestBloodySeries200Catalog(t *testing.T) {
 				}
 			}
 		case 2:
+			item := array.Items[12621]
 			if item.TypeID != 500 || item.Fields[0].StrOr() != hook || item.Fields[3].U64() != 300 {
 				t.Fatal("incorrect client hook metadata")
 			}
 		case 3:
+			item := array.Items[5028]
 			if item.TypeID != 501 || item.Fields[0].StrOr() != hook || item.Fields[1].U64() != 0 || item.Fields[2].U64() != 300 {
 				t.Fatal("incorrect client hook price")
 			}
