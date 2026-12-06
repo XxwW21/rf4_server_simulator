@@ -460,9 +460,9 @@ func TestMiscHandlerContracts(t *testing.T) {
 		if err != nil || p.Name != "钓鱼佬 Pro" {
 			t.Fatalf("DB 昵称未更新: %q err=%v", p.Name, err)
 		}
-		// 空名称交给兜底链。
-		if b, ok := hChangeName(miscCtx(sess, 3, 20, proto.Args524())); ok || b != nil {
-			t.Fatal("空名应 PASS（nil,false）")
+		// 空名称由改名处理器拒绝。
+		if b, ok := hChangeName(miscCtx(sess, 3, 20, proto.Args524())); !ok || b != nil {
+			t.Fatal("空名应返回改名失败，不生成成功档案")
 		}
 	})
 

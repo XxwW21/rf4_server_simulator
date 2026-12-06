@@ -20,7 +20,7 @@ const (
 	pass745F2                       = uint64(131765184000000000)
 	f32Const801F2                   = uint32(1092571843) // 801.f2 位型
 	castDepthBits                   = uint32(1091032928) // 158.f2 = f32 8.4900818
-	profileFlags                    = uint32(17 | 0x100) // 0x100：跳过绑定邮箱提示
+	profileFlags                    = uint32(1 | 0x100)  // 0x100：跳过绑定邮箱提示
 	defaultPlayerConditionPrimary   = store.DefaultPlayerConditionPrimary
 	defaultPlayerConditionSecondary = store.DefaultPlayerConditionSecondary
 )
@@ -161,6 +161,14 @@ func (s *Server) BuildProfile307W(ctx context.Context, uid int64, wNow int64) (*
 	p, err := s.DB.EnsureProfile(ctx, uid)
 	if err != nil {
 		return nil, err
+	}
+	var changedNickname bool
+	if err := s.DB.SQL.QueryRowContext(ctx, nicknameChangedQuery, uid, nicknameChangeKind).Scan(&changedNickname); err != nil {
+		return nil, err
+	}
+	flags := profileFlags
+	if !changedNickname {
+		flags |= profileFreeNicknameBit
 	}
 	places, _ := s.DB.PlaceAccessList(ctx, uid)
 	placeItems := make([]*proto.Value, 0, len(places))
@@ -321,7 +329,7 @@ func (s *Server) BuildProfile307W(ctx context.Context, uid int64, wNow int64) (*
 		12: s.buildPose308(ctx, uid),
 		13: stats,
 		14: proto.U32(0),
-		15: proto.U32(profileFlags),
+		15: proto.U32(flags),
 		16: proto.U32(uint32(rareCatches)),
 		17: proto.StrVal(p.Email),
 		18: proto.U32(chinaRegionCode), // cddnjehkknm: 玩家区域

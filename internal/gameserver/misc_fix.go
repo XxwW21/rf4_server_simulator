@@ -345,28 +345,6 @@ func guidShort(g string) string {
 // 3/20 change_name / 3/21 change_region / 3/23 邮箱验证码
 // ---------------------------------------------------------------------------
 
-// hChangeName 处理 3/20 改名：读取首个非空字符串，写入 profile，
-// 然后返回数据库中的完整档案 307。空名称交给兜底链。
-func hChangeName(ctx *Ctx) ([]byte, bool) {
-	srv := ctx.Sess.Srv
-	if !srv.requireDB(ctx) {
-		return nil, false
-	}
-	name := argFirstStr(ctx.Tree)
-	if name == "" {
-		return nil, false // 交给兜底链
-	}
-	cctx := ctx.Sess.pushCtx()
-	if _, err := srv.DB.SQL.ExecContext(cctx,
-		`UPDATE profile SET name=?, updated_ts=? WHERE uid=?`,
-		name, float64(time.Now().Unix()), ctx.Sess.Userid); err != nil {
-		ctx.Log.Warn("3/20 改名落库失败", "err", err)
-		return nil, false
-	}
-	ctx.Log.Info("3/20 改名", "name", name)
-	return replyProfile307(ctx)
-}
-
 // hChangeRegion 保留旧客户端的 307 应答，档案始终使用本服的中国区。
 func hChangeRegion(ctx *Ctx) ([]byte, bool) {
 	if !ctx.Sess.Srv.requireDB(ctx) {
