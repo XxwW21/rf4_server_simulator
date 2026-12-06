@@ -59,6 +59,38 @@ export default async function accounts() {
     } catch (e) { toast(errText(e), 'err'); }
   };
 
+  const codeInput = h('input', {
+    class: 'input mono', readonly: true, autocomplete: 'off',
+    'aria-label': t('admin.accounts.registration_code'),
+  });
+  const copyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(codeInput.value);
+      toast(t('admin.accounts.registration_copied'));
+    } catch {
+      codeInput.focus();
+      codeInput.select();
+      toast(t('admin.accounts.registration_selected'));
+    }
+  };
+  const generated = h('div', { hidden: true },
+    h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap', marginTop: '10px' } },
+      codeInput, btn(t('admin.accounts.registration_copy'), copyCode)));
+  const issue = btn(t('admin.accounts.registration_generate'), async () => {
+    issue.disabled = true;
+    try {
+      const result = await post('/api/accounts/registration-codes', {});
+      codeInput.value = result.code;
+      generated.hidden = false;
+      codeInput.focus();
+      codeInput.select();
+    } catch (e) {
+      toast(errText(e), 'err');
+    } finally {
+      issue.disabled = false;
+    }
+  }, 'primary');
+
   return [
     pageHead('账号管理', '给朋友开号、重置密码、停用。每个账号对应一份独立的玩家存档。'),
     work([
@@ -67,6 +99,10 @@ export default async function accounts() {
       h('div', { class: 'tbl' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', { text: '用户名' }), h('th', { text: '玩家 UID' }), h('th', { text: '状态' }), h('th', { text: '创建时间' }), h('th', { text: '操作' }))),
         tbody)),
+      h2s(t('admin.accounts.registration_code')),
+      hint(t('admin.accounts.registration_hint')),
+      issue,
+      generated,
       h2s('开新号'),
       h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
         nameInput, passInput, btn('创建账号', create, 'primary')),

@@ -1,5 +1,11 @@
 {
  "admin.accounts.audit": "アカウント作成とパスワードの再設定は監査ログに記録されます。",
+ "admin.accounts.registration_code": "登録コード",
+ "admin.accounts.registration_hint": "ゲームサーバーの /portal/register で使用します。コードは一度だけ使えます。発行後にコピーしてください。",
+ "admin.accounts.registration_generate": "登録コードを発行",
+ "admin.accounts.registration_copy": "登録コードをコピー",
+ "admin.accounts.registration_copied": "登録コードをコピーしました",
+ "admin.accounts.registration_selected": "コードを選択しました。手動でコピーできます。",
  "admin.accounts.create": "アカウントを作成",
  "admin.accounts.created_at": "作成日時",
  "admin.accounts.created_user": "アカウント {username} を作成しました",

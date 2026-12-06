@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>{{if .UID}}注册成功{{else}}注册游戏账号{{end}} · RF4</title>
+  <link rel="stylesheet" href="/portal/registration.css">
+</head>
+<body>
+  <main class="registration">
+    <aside class="welcome" aria-label="RF4">
+      <div class="brand">RF4</div>
+      {{if not .UID}}
+      <div class="welcome-balance">
+        <span>新账号初始银币</span>
+        <strong>1,000</strong>
+      </div>
+      {{end}}
+    </aside>
+
+    <section class="panel" aria-labelledby="page-title">
+      {{if .UID}}
+      <h1 id="page-title">注册成功</h1>
+      <p class="intro">现在可以用注册的用户名和密码登录游戏。</p>
+      <dl class="receipt">
+        <div><dt>用户名</dt><dd>{{.Username}}</dd></div>
+        <div><dt>玩家 UID</dt><dd class="uid">{{.UID}}</dd></div>
+        <div><dt>初始银币</dt><dd>1,000</dd></div>
+      </dl>
+      {{else}}
+      <h1 id="page-title">注册游戏账号</h1>
+      <p class="intro">请使用管理员发放的一次性注册码。</p>
+      {{if .Error}}<p class="error" id="registration-error" role="alert">{{.Error}}</p>{{end}}
+      <form method="post" action="/portal/register">
+        <div class="field">
+          <label for="code">注册码</label>
+          <input id="code" name="code" type="text" autocomplete="off" spellcheck="false" autocapitalize="characters"
+            maxlength="64" required{{if eq .Field "code"}} aria-invalid="true" aria-describedby="registration-error"{{end}}>
+        </div>
+        <div class="field">
+          <label for="username">用户名</label>
+          <input id="username" name="username" type="text" autocomplete="username" spellcheck="false" autocapitalize="none"
+            minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]{3,32}" value="{{.Username}}"
+            aria-describedby="username-hint{{if eq .Field "username"}} registration-error{{end}}"
+            required{{if eq .Field "username"}} aria-invalid="true"{{end}}>
+          <small id="username-hint">3–32 位字母、数字、下划线、点或短横线</small>
+        </div>
+        <div class="field">
+          <label for="password">密码</label>
+          <input id="password" name="password" type="password" autocomplete="new-password" maxlength="72"
+            aria-describedby="password-hint{{if eq .Field "password"}} registration-error{{end}}"
+            required{{if eq .Field "password"}} aria-invalid="true"{{end}}>
+          <small id="password-hint">8–72 字节，可用于登录游戏</small>
+        </div>
+        <button type="submit">注册账号</button>
+      </form>
+      {{end}}
+    </section>
+  </main>
+</body>
+</html>

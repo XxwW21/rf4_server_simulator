@@ -22,7 +22,7 @@ import (
 	"rf4server/internal/store"
 )
 
-//go:embed web
+//go:embed web registration.gohtml
 var assets embed.FS
 
 type session struct {
@@ -32,13 +32,14 @@ type session struct {
 }
 
 type Server struct {
-	db       *store.DB
-	resolve  func(string) int64
-	mu       sync.Mutex
-	sessions map[string]session
-	failures map[string]loginFailures
-	sprays   map[string]ipSprayWindow
-	mux      *http.ServeMux
+	db            *store.DB
+	resolve       func(string) int64
+	mu            sync.Mutex
+	sessions      map[string]session
+	failures      map[string]loginFailures
+	sprays        map[string]ipSprayWindow
+	mux           *http.ServeMux
+	registrations chan struct{}
 }
 
 // ipSprayWindow 来源 IP 级失败总量窗口（与用户名无关）。
@@ -76,6 +77,11 @@ var dummyPasswordHash = func() string {
 // New creates the player portal. A nil resolve enables HTTPS account-only login.
 func New(db *store.DB, resolve func(string) int64) *Server {
 	s := &Server{db: db, resolve: resolve, sessions: map[string]session{}, failures: map[string]loginFailures{}, sprays: map[string]ipSprayWindow{}, mux: http.NewServeMux()}
+	if resolve == nil {
+		s.registrations = make(chan struct{}, 4)
+		s.mux.HandleFunc("GET /portal/register", s.showRegistration)
+		s.mux.HandleFunc("POST /portal/register", s.registerAccount)
+	}
 	s.mux.HandleFunc("GET /portal/api/session", s.sessionMode)
 	s.mux.HandleFunc("POST /portal/api/session", s.login)
 	s.mux.HandleFunc("DELETE /portal/api/session", s.logout)

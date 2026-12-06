@@ -1,5 +1,11 @@
 {
  "admin.accounts.audit": "Les créations de comptes et les réinitialisations de mots de passe sont consignées dans le journal d’audit.",
+ "admin.accounts.registration_code": "Code d’inscription",
+ "admin.accounts.registration_hint": "Utilisez la page /portal/register du serveur de jeu. Chaque code est à usage unique. Copiez-le après sa création.",
+ "admin.accounts.registration_generate": "Générer un code d’inscription",
+ "admin.accounts.registration_copy": "Copier le code d’inscription",
+ "admin.accounts.registration_copied": "Code d’inscription copié",
+ "admin.accounts.registration_selected": "Code sélectionné. Vous pouvez le copier manuellement.",
  "admin.accounts.create": "Créer un compte",
  "admin.accounts.created_at": "Date de création",
  "admin.accounts.created_user": "Compte {username} créé",

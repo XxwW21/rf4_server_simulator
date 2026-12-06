@@ -147,3 +147,25 @@ func TestAccountsAuditTarget(t *testing.T) {
 		}
 	}
 }
+func TestRegistrationCodeAdminOnlyAndAudited(t *testing.T) {
+	s, db, token := newAccountAdmin(t)
+	const path = "/api/accounts/registration-codes"
+	if code, _ := accountCall(t, s, "", "POST", path, "{}"); code != 401 {
+		t.Fatalf("anonymous issuance returned %d", code)
+	}
+	code, body := accountCall(t, s, token, "POST", path, "{}")
+	var resp struct {
+		Code string `json:"code"`
+	}
+	if code != 200 || json.Unmarshal([]byte(body), &resp) != nil || len(resp.Code) != 26 {
+		t.Fatalf("admin issuance failed: %d", code)
+	}
+	var target, detail string
+	if err := db.SQL.QueryRow("SELECT target, detail FROM audit_log WHERE action='registration_code_create'").Scan(&target, &detail); err != nil ||
+		target == "" || strings.Contains(target+detail, resp.Code) {
+		t.Fatalf("admin issuance audit missing or contains the code: %v", err)
+	}
+	if ok, err := db.RegistrationCodeAvailable(t.Context(), resp.Code); err != nil || !ok {
+		t.Fatalf("issued code cannot be used: %v", err)
+	}
+}

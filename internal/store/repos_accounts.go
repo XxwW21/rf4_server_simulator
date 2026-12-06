@@ -23,15 +23,26 @@ type Account struct {
 // useridSeqKey 共享 userid 计数器在 kv 表中的键（与 gateway 登录签发同源）。
 const useridSeqKey = "userid_seq"
 
+// Keep the legacy sequence clear of UIDs reserved by web registration.
+const nextUseridSQL = `
+		INSERT INTO kv(k, v) VALUES(?, '1')
+		ON CONFLICT (k) DO UPDATE SET v = CAST((
+			WITH RECURSIVE candidates(uid) AS (
+				VALUES(CAST(kv.v AS INTEGER) + 1)
+				UNION ALL
+				SELECT uid + 1 FROM candidates
+				WHERE EXISTS (SELECT 1 FROM registration_code WHERE redeemed_uid=uid)
+			)
+			SELECT max(uid) FROM candidates
+		) AS TEXT)
+		WHERE v GLOB '[0-9]*' AND v NOT GLOB '*[^0-9]*'
+		RETURNING CAST(v AS INTEGER)`
+
 // NextUserid 分配下一个全局 userid。取当前值与写回新值必须是同一条语句，
 // 否则并发调用会读到同一个旧值；用 UPSERT 自增，由 SQLite 写事务串行化。
 func (d *DB) NextUserid(ctx context.Context) (int64, error) {
 	var next int64
-	err := d.SQL.QueryRowContext(ctx, `
-		INSERT INTO kv(k, v) VALUES(?, '1')
-		ON CONFLICT (k) DO UPDATE SET v = CAST(CAST(v AS INTEGER) + 1 AS TEXT)
-		WHERE v GLOB '[0-9]*' AND v NOT GLOB '*[^0-9]*'
-		RETURNING CAST(v AS INTEGER)`, useridSeqKey).Scan(&next)
+	err := d.SQL.QueryRowContext(ctx, nextUseridSQL, useridSeqKey).Scan(&next)
 	if errors.Is(err, sql.ErrNoRows) {
 		// 既有值不是十进制整数时不执行自增：CAST 会把异常值当成 0，写回即把
 		// 计数器重置回 1，新账号会与既有玩家撞号。这种情况报错并保留原值。
@@ -71,11 +82,7 @@ func (d *DB) CreateAccountWithGameCredential(ctx context.Context, username, pass
 	}()
 
 	var uid int64
-	if err := conn.QueryRowContext(ctx, `
-		INSERT INTO kv(k, v) VALUES(?, '1')
-		ON CONFLICT (k) DO UPDATE SET v = CAST(CAST(v AS INTEGER) + 1 AS TEXT)
-		WHERE v GLOB '[0-9]*' AND v NOT GLOB '*[^0-9]*'
-		RETURNING CAST(v AS INTEGER)`, useridSeqKey).Scan(&uid); err != nil {
+	if err := conn.QueryRowContext(ctx, nextUseridSQL, useridSeqKey).Scan(&uid); err != nil {
 		return nil, fmt.Errorf("分配 userid 序号: %w", err)
 	}
 	now := time.Now().Unix()

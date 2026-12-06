@@ -1,5 +1,11 @@
 {
  "admin.accounts.audit": "Создание аккаунтов и сброс паролей записываются в журнал аудита.",
+ "admin.accounts.registration_code": "Код регистрации",
+ "admin.accounts.registration_hint": "Откройте /portal/register на игровом сервере. Код действует один раз. Скопируйте его после создания.",
+ "admin.accounts.registration_generate": "Создать код регистрации",
+ "admin.accounts.registration_copy": "Скопировать код",
+ "admin.accounts.registration_copied": "Код регистрации скопирован",
+ "admin.accounts.registration_selected": "Код выделен. Его можно скопировать вручную.",
  "admin.accounts.create": "Создать аккаунт",
  "admin.accounts.created_at": "Дата создания",
  "admin.accounts.created_user": "Аккаунт {username} создан",

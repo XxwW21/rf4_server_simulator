@@ -1,5 +1,11 @@
 {
  "admin.accounts.audit": "Account creation and password resets are logged in the audit log.",
+ "admin.accounts.registration_code": "Registration code",
+ "admin.accounts.registration_hint": "Use the game server’s /portal/register page. Each code works once. Copy it when it is generated.",
+ "admin.accounts.registration_generate": "Generate registration code",
+ "admin.accounts.registration_copy": "Copy registration code",
+ "admin.accounts.registration_copied": "Registration code copied",
+ "admin.accounts.registration_selected": "Code selected. You can copy it manually.",
  "admin.accounts.create": "Create account",
  "admin.accounts.created_at": "Created",
  "admin.accounts.created_user": "Account {username} created",

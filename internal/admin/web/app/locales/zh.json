@@ -1,5 +1,11 @@
 {
  "admin.accounts.audit": "创建和重置密码都会记入审计日志。",
+ "admin.accounts.registration_code": "注册码",
+ "admin.accounts.registration_hint": "在游戏服的 /portal/register 页面使用。每个注册码仅可注册一次，生成后请立即复制。",
+ "admin.accounts.registration_generate": "生成注册码",
+ "admin.accounts.registration_copy": "复制注册码",
+ "admin.accounts.registration_copied": "已复制注册码",
+ "admin.accounts.registration_selected": "已选中注册码，可手动复制",
  "admin.accounts.create": "创建账号",
  "admin.accounts.created_at": "创建时间",
  "admin.accounts.created_user": "账号 {username} 已创建",

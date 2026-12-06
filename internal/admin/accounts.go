@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"regexp"
 	"strings"
 
 	"golang.org/x/crypto/bcrypt"
@@ -14,8 +13,6 @@ import (
 
 // 账号管理：创建/列表/重置密码/启停。用户名与密码规则在此收口，
 // Portal 登录侧不再重复校验（只比对哈希）。
-
-var accountUsernameRE = regexp.MustCompile(`^[a-zA-Z0-9_.-]{3,32}$`)
 
 const accountPasswordMinLen = 8
 
@@ -51,7 +48,7 @@ func (s *Server) handleAccountCreate(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 400, "参数错误")
 		return
 	}
-	if !accountUsernameRE.MatchString(req.Username) {
+	if !accountauth.ValidUsername(req.Username) {
 		httpError(w, 400, "用户名需为 3-32 位字母、数字、下划线、点或短横线")
 		return
 	}
@@ -85,6 +82,17 @@ func (s *Server) handleAccountCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true, "id": acc.ID, "userid": acc.Userid})
+}
+
+func (s *Server) handleRegistrationCodeCreate(w http.ResponseWriter, r *http.Request) {
+	code, err := s.db.CreateRegistrationCode(r.Context(), adminOf(r))
+	if err != nil {
+		s.log.l.Error("生成注册码失败", "err", err)
+		httpError(w, http.StatusInternalServerError, "生成注册码失败")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, map[string]string{"code": code})
 }
 
 func (s *Server) handleAccountPassword(w http.ResponseWriter, r *http.Request) {
