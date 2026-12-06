@@ -90,7 +90,9 @@ function initializeFishDisplayHUD(game) {
   const typeOf = type => typeObject(classType(type));
   const createObject = bind('object_new', 'pointer', ['pointer']);
   const retain = bind('gchandle_new', 'uint', ['pointer', 'bool']);
-  const release = bind('gchandle_free', 'void', ['uint']);
+  const freeHandle = bind('gchandle_free', 'void', ['uint']);
+  // Array.forEach supplies the index and array as well as the handle.
+  const release = handle => freeHandle(handle);
   const ngui = name => klass('Assembly-CSharp', '', name);
   const core = name => klass('UnityEngine.CoreModule', 'UnityEngine', name);
   const object = core('Object'), gameObject = core('GameObject');
@@ -326,15 +328,18 @@ function installFishDisplayHUD(fetch, report) {
   }
 
   function disposeHUD() {
+    const oldView = view;
+    const handles = hudHandles;
+    view = null;
+    hudHandles = null;
+    hud = null;
+    lastFrame = 0;
+    attached = false;
+    clearFish();
     try {
-      view?.dispose();
+      oldView?.dispose();
     } finally {
-      view = null;
-      if (hudHandles) hudHandles.forEach(engine.release);
-      hudHandles = null;
-      hud = null;
-      lastFrame = 0;
-      clearFish();
+      handles?.forEach(engine.release);
     }
   }
 
