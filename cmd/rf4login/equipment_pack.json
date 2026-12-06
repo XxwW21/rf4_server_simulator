@@ -1,15 +1,18 @@
 [
   {
     "path": "package.conf",
-    "sha256": "4cb65ef91b97e06d96ce86ce5f607bcb1cc8bdd2f2b8cdf67c648a85ed45fb9e"
+    "sha256": "b4221b6369d2e5e2ef7f1e4c8408fae1737edc96fd973b991fdc718c23c0b12f",
+    "venga_sha256": "bfd604bd297e85bff961a6fb0afdaee4b4977e27a971917b053e50d03546acc8"
   },
   {
     "path": "rf4_x64_Data/globalgamemanagers",
-    "sha256": "73f873ffa3b5370977a8bc74f50c37ccc03d3f72a1ba3f96aa52527724550ad0"
+    "sha256": "73f873ffa3b5370977a8bc74f50c37ccc03d3f72a1ba3f96aa52527724550ad0",
+    "venga_sha256": "315a228ea742c636632e4f8296f19e53299bbde7abd0084837356181b9ee7b02"
   },
   {
     "path": "rf4_x64_Data/resources.assets",
-    "sha256": "8c76ea5047874ba3dde87995d59e0cf29640354e169c06fa83cde052ec4409c4"
+    "sha256": "8c76ea5047874ba3dde87995d59e0cf29640354e169c06fa83cde052ec4409c4",
+    "venga_sha256": "801ba4dc8d9c15dffd05359f38f3055ca4acf628dbf25aa08d72f5e61f271507"
   },
   {
     "path": "rf4_x64_Data/Data/lines",
@@ -21,7 +24,7 @@
   },
   {
     "path": "rf4_x64_Data/Data/rods_wta",
-    "sha256": "badf79ea67dbef6a0c25e62b07dc33d6ed44583d0bc7172f49f78bc969293ed4"
+    "sha256": "995cd4417758a30074713bc170d29621354861d3cead875f77b27e44de961b4f"
   },
   {
     "path": "rf4_x64_Data/Data/rod_rings",

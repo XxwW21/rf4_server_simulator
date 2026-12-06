@@ -65,6 +65,57 @@ func TestEquipmentLauncherInstallsBundledAssets(t *testing.T) {
 	}
 }
 
+func TestCombinedEquipmentLauncherInstallsAndKeepsAssets(t *testing.T) {
+	launcher := os.Getenv("RF4_EQUIPMENT_RELEASE_EXE")
+	original := os.Getenv("RF4_EQUIPMENT_BASE_GAME")
+	patch := os.Getenv("RF4_VENGA_RELEASE_PATCH")
+	if launcher == "" || original == "" || patch == "" {
+		t.Skip("set RF4_EQUIPMENT_RELEASE_EXE, RF4_EQUIPMENT_BASE_GAME and RF4_VENGA_RELEASE_PATCH to validate the combined release")
+	}
+	dir := t.TempDir()
+	gamePath := filepath.Join(dir, "rf4_x64.exe")
+	for _, relative := range []string{"GameAssembly.dll", "rf4_x64_Data/Data/reels_beluga"} {
+		copyClientFile(t, filepath.Join(original, relative), filepath.Join(dir, relative))
+	}
+	payload, err := os.ReadFile(patch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []equipmentFile
+	if err := json.Unmarshal(equipmentPackManifest, &entries); err != nil {
+		t.Fatal(err)
+	}
+
+	equipmentUpdates, vengaUpdates := 0, 0
+	install := func() {
+		t.Helper()
+		if err := updateEquipmentPack(t.Context(), dir, launcher, func(string) { equipmentUpdates++ }); err != nil {
+			t.Fatal(err)
+		}
+		if err := applyVengaAmethyst(t.Context(), gamePath, payload, func(string) { vengaUpdates++ }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	install()
+	if equipmentUpdates != len(entries) || vengaUpdates != 4 {
+		t.Fatalf("first install wrote %d equipment and %d Venga files, want %d and 4", equipmentUpdates, vengaUpdates, len(entries))
+	}
+	for _, asset := range entries {
+		expected := asset.SHA256
+		if asset.VengaSHA256 != "" {
+			expected = asset.VengaSHA256
+		}
+		hash, err := fileSHA256(filepath.Join(dir, asset.Path))
+		if err != nil || hash != expected {
+			t.Fatalf("installed asset %s failed its checksum: %v", asset.Path, err)
+		}
+	}
+	install()
+	if equipmentUpdates != len(entries) || vengaUpdates != 4 {
+		t.Fatalf("repeat install unexpectedly rewrote resources: %d equipment and %d Venga writes", equipmentUpdates, vengaUpdates)
+	}
+}
+
 func TestEquipmentInstallRollbackRestoresOriginals(t *testing.T) {
 	dir := t.TempDir()
 	tracks := []equipmentUpdate{

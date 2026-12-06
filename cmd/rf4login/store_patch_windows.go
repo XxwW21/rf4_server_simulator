@@ -32,15 +32,15 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-//go:embed store_patch.js gift_pond.js lucky_bag_*.js player_presence_*.js player_presence_*_assets.json patchpayload
+//go:embed store_patch.js gift_pond.js lucky_bag_*.js profile_nickname.js player_presence_*.js player_presence_*_assets.json patchpayload
 var storePatchAssets embed.FS
 
 const storePatchFolder = "RF4补丁包"
 
 type storePatch struct {
-	helper, script string
-	playerPresence bool
-	gameData       string
+	helper, script    string
+	supportedAssembly bool
+	gameData          string
 }
 
 func prepareStorePatch(gamePath string) (*storePatch, error) {
@@ -93,6 +93,7 @@ func prepareStorePatch(gamePath string) (*storePatch, error) {
 		"lucky_bag_confirm.js",
 		"lucky_bag_result.js",
 		"gift_pond.js",
+		"profile_nickname.js",
 		"player_presence_patch.js", "player_presence_motion.js", "player_presence_animation.js",
 		"player_presence_visuals.js", "player_presence_rods.js", "player_presence_objects.js",
 		"player_presence_nameplates.js",
@@ -132,8 +133,8 @@ func prepareStorePatch(gamePath string) (*storePatch, error) {
 	assemblyHash, _ := fileSHA256(filepath.Join(gameDir, "GameAssembly.dll"))
 	return &storePatch{
 		helper: filepath.Join(dir, "frida-inject.exe"), script: filepath.Join(dir, "store_patch.js"),
-		playerPresence: assemblyHash == "8a6d9e6c1375d03cbd215881bb2f1e92be3b4a8a34a990eb7c9f4a7379344971",
-		gameData:       filepath.Join(gameDir, "rf4_x64_Data", "Data"),
+		supportedAssembly: assemblyHash == "8a6d9e6c1375d03cbd215881bb2f1e92be3b4a8a34a990eb7c9f4a7379344971",
+		gameData:          filepath.Join(gameDir, "rf4_x64_Data", "Data"),
 	}, nil
 }
 
@@ -228,8 +229,8 @@ func (b *storeBridge) serve(ctx context.Context, pid int) {
 
 func (p *storePatch) attach(ctx context.Context, gamePID int, b *storeBridge, logf func(string, ...any)) error {
 	settings, err := json.Marshal(map[string]any{
-		"port": b.listener.Addr().(*net.TCPAddr).Port, "key": b.key, "playerPresence": p.playerPresence,
-		"gameData": p.gameData, "luckyBagConfirm": p.playerPresence,
+		"port": b.listener.Addr().(*net.TCPAddr).Port, "key": b.key, "playerPresence": p.supportedAssembly,
+		"gameData": p.gameData, "luckyBagConfirm": p.supportedAssembly, "profileNickname": p.supportedAssembly,
 	})
 	if err != nil {
 		return err

@@ -196,6 +196,7 @@ rpc.exports = {
       installLuckyBagResult();
     }
     installStorePatch(settings);
+    if (settings.profileNickname) installProfileNickname();
     if (settings.playerPresence) installPlayerPresence(settings);
   },
 };

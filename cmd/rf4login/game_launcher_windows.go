@@ -148,6 +148,9 @@ func startNativeGame(ctx context.Context, dir, stateDir, hostsPath, gamePath str
 	if err := updateEquipmentPack(ctx, dir, launcher, update); err != nil {
 		return err
 	}
+	if err := installVengaAmethyst(ctx, gamePath, update); err != nil {
+		return fmt.Errorf("安装 Venga Amethyst: %w", err)
+	}
 	certPath := filepath.Join(stateDir, "proxy.crt")
 	cert, err := ensureProxyCert(certPath, filepath.Join(stateDir, "proxy.key"))
 	if err != nil {

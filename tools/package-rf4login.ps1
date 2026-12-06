@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)] [string]$ServerCertificate,
     [Parameter(Mandatory)] [string]$Output,
     [Parameter(Mandatory)] [string]$EquipmentAssetDirectory,
-    [string]$StorePatchRuntimeDirectory
+    [string]$StorePatchRuntimeDirectory,
+    [string]$VengaAmethystPatch
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,6 +20,7 @@ $encoded = [Convert]::ToBase64String([IO.File]::ReadAllBytes($certPath))
 $repo = Split-Path -Parent $PSScriptRoot
 $resource = Join-Path $repo 'cmd/rf4login/launcher_windows_amd64.syso'
 $patchArchive = Join-Path $repo 'cmd/rf4login/patchpayload/runtime.zip'
+$vengaArchive = Join-Path $repo 'cmd/rf4login/patchpayload/venga_amethyst.zip'
 $assetDirectory = (Resolve-Path -LiteralPath $EquipmentAssetDirectory).Path
 $assetManifest = Get-Content -LiteralPath (Join-Path $repo 'cmd/rf4login/equipment_pack.json') -Raw | ConvertFrom-Json
 $assetPaths = @{}
@@ -36,6 +38,7 @@ $temporaryLauncher = $outPath + '.' + [Guid]::NewGuid().ToString('N') + '.tmp.ex
 $temporaryEquipment = $temporaryLauncher + '.zip'
 
 $createdPatchArchive = $false
+$createdVengaArchive = $false
 if (Test-Path -LiteralPath $resource) {
     throw "Build resource already exists: $resource"
 }
@@ -43,6 +46,32 @@ if (Test-Path -LiteralPath $resource) {
 Push-Location -LiteralPath $repo
 $previousBuildEnv = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABLED }
 try {
+    if ($VengaAmethystPatch) {
+        if (Test-Path -LiteralPath $vengaArchive) {
+            throw "Build resource already exists: $vengaArchive"
+        }
+        $sourceVengaArchive = (Resolve-Path -LiteralPath $VengaAmethystPatch).Path
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $vengaBundle = [IO.Compression.ZipFile]::OpenRead($sourceVengaArchive)
+        try {
+            $reader = [IO.StreamReader]::new($vengaBundle.GetEntry('manifest.json').Open())
+            try {
+                $vengaManifest = $reader.ReadToEnd() | ConvertFrom-Json
+            } finally {
+                $reader.Dispose()
+            }
+            foreach ($asset in @($assetManifest | Where-Object { $_.venga_sha256 })) {
+                $entry = @($vengaManifest | Where-Object { $_.path -ceq $asset.path })
+                if ($entry.Count -ne 1 -or $entry[0].before -cne $asset.sha256 -or $entry[0].after -cne $asset.venga_sha256) {
+                    throw "Venga patch does not match the equipment manifest: $($asset.path)"
+                }
+            }
+        } finally {
+            $vengaBundle.Dispose()
+        }
+        $createdVengaArchive = $true
+        Copy-Item -LiteralPath $sourceVengaArchive -Destination $vengaArchive
+    }
     if ($StorePatchRuntimeDirectory) {
         if (Test-Path -LiteralPath $patchArchive) {
             throw "Build resource already exists: $patchArchive"
@@ -97,6 +126,9 @@ try {
         if (Test-Path -LiteralPath $temporary -PathType Leaf) {
             Remove-Item -LiteralPath $temporary
         }
+    }
+    if ($createdVengaArchive -and (Test-Path -LiteralPath $vengaArchive)) {
+        Remove-Item -LiteralPath $vengaArchive
     }
     if ($createdPatchArchive -and (Test-Path -LiteralPath $patchArchive)) {
         Remove-Item -LiteralPath $patchArchive
