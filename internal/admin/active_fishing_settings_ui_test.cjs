@@ -27,6 +27,72 @@ const go = (page, hash) => page.goto('http://localhost/#' + hash);
 const button = (root, name) => root.getByRole('button', { name, exact: true });
 const values = inputs => inputs.evaluateAll(nodes => nodes.map(n => Number(n.value)));
 
+test('lucky bag thumbnails and saved reward names keep the original configuration format', async t => {
+  const key = 'fishing_lucky_bags';
+  const worm = { item_id: 'worm_01', quantity: 20, chance_bp: 5000 };
+  const longName = 'Venga Amethyst 30000 限定版长物品名称测试';
+  let saved = [
+    { item_id: 'gift_bag_2', drop_bp: 100, rewards: [worm, { item_id: 'spin_5372_amethyst', quantity: 1, chance_bp: 5000 }] },
+    { item_id: 'gift_bag_ny24_1', drop_bp: 100, rewards: [worm, { item_id: 'retired_item', quantity: 1, chance_bp: 5000 }] },
+  ];
+  const lookups = [], writes = [];
+  const page = await fixture(t, (url, req) => {
+    if (url.pathname === '/api/tunables' && req.method() === 'POST') {
+      writes.push(req.postDataJSON());
+      saved = JSON.parse(writes.at(-1).value);
+      return { json: {} };
+    }
+    if (url.pathname === '/api/tunables') return { json: { [key]: JSON.stringify(saved) } };
+    if (url.pathname !== '/api/catalog/items') return;
+    const q = url.searchParams.get('q');
+    lookups.push(q);
+    const catalog = {
+      gift_bag: [{ item_id: 'gift_bag_2', name: '礼物袋', category: 73 }, { item_id: 'gift_bag_ny24_1', name: '节日礼物袋', category: 73 }],
+      worm_01: [{ item_id: 'worm_01', name: '蚯蚓' }],
+      spin_5372_amethyst: [{ item_id: 'spin_5372_amethyst', name: longName }],
+      retired_item: [{ item_id: 'retired_item_variant', name: '另一件物品' }],
+    };
+    return { json: catalog[q] || [] };
+  });
+  const thumbnail = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  await page.route('**/icons/items/gift_bag_2.webp', route => route.fulfill({ contentType: 'image/png', body: thumbnail }));
+  await go(page, 'tuning/lucky-bags');
+  const bag = page.getByRole('region', { name: 'gift_bag_2', exact: true });
+  const otherBag = page.getByRole('region', { name: 'gift_bag_ny24_1', exact: true });
+  await bag.getByText('蚯蚓', { exact: true }).waitFor();
+  await otherBag.getByText('蚯蚓', { exact: true }).waitFor();
+  const unavailable = otherBag.getByText('未知物品', { exact: true });
+  await unavailable.waitFor();
+  assert.equal(await unavailable.getAttribute('title'), 'retired_item');
+  assert.equal(lookups.filter(q => q === 'worm_01').length, 1);
+  assert.equal(await bag.getByText('worm_01', { exact: true }).count(), 0);
+  assert.equal(await otherBag.getByText('另一件物品').count(), 0);
+  const image = bag.locator('.lucky-bag-thumbnail img');
+  await image.scrollIntoViewIfNeeded();
+  await page.waitForFunction(() => document.querySelector('#pg-lucky-bags img')?.naturalWidth > 0);
+  const label = await bag.getByText('礼物袋', { exact: true }).boundingBox();
+  const preview = await image.boundingBox();
+  assert.equal(preview.width, 64);
+  assert.ok(preview.x > label.x + label.width);
+  await otherBag.locator('.lucky-bag-thumbnail').scrollIntoViewIfNeeded();
+  await otherBag.locator('.lucky-bag-thumbnail svg').waitFor();
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  const rewardButton = bag.getByRole('button', { name: `更换第 2 行奖励物品，当前 ${longName}` });
+  assert.equal(await rewardButton.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  assert.equal(await rewardButton.textContent(), longName);
+  await bag.getByLabel('数量', { exact: true }).first().fill('21');
+  await button(page, '保存福袋配置').click();
+  await page.getByText('福袋配置已保存', { exact: true }).waitFor();
+  assert.deepEqual(writes.map(({ key, value }) => ({ key, value: JSON.parse(value) })), [{ key, value: [
+    { item_id: 'gift_bag_2', drop_bp: 100, rewards: [{ ...worm, quantity: 21 }, { item_id: 'spin_5372_amethyst', quantity: 1, chance_bp: 5000 }] },
+    { item_id: 'gift_bag_ny24_1', drop_bp: 100, rewards: [worm, { item_id: 'retired_item', quantity: 1, chance_bp: 5000 }] },
+  ] }]);
+  await page.reload();
+  await bag.getByText('蚯蚓', { exact: true }).waitFor();
+  assert.equal(await bag.getByLabel('数量', { exact: true }).first().inputValue(), '21');
+});
+
 test('R1: grade draft, factory reset, all-zero check and retry only unconfirmed keys', async t => {
   const keys = ['below', 'qualified', 'trophy', 'super'].map(k => 'grade_pct_' + k);
   const saved = [10, 50, 30, 10];

@@ -34,6 +34,10 @@ code,.mono{font-family:var(--mono);font-size:.92em}
 .stack{display:flex;flex-direction:column;gap:12px}
 .spacer{flex:1}
 
+.lucky-bag-identity{display:flex;flex:1 1 180px;align-items:center;gap:12px;min-width:0;overflow-wrap:anywhere}
+.lucky-bag-thumbnail{display:grid;place-items:center;width:64px;height:64px;flex:none;color:var(--muted);border-radius:6px;background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--line)}
+.btn.lucky-bag-reward-name{max-width:100%;min-height:34px;height:auto;padding-block:6px;white-space:normal;overflow-wrap:anywhere;text-align:start}
+
 /* ---------- 外框 ---------- */
 .shell{display:grid;grid-template-columns:224px minmax(0,1fr);min-height:100vh}
 .side{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;border-right:1px solid var(--line);padding:14px 10px;overflow:auto}

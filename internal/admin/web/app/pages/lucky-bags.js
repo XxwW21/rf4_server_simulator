@@ -1,4 +1,4 @@
-import { api, btn, empty, errText, h, hint, pblock, post, toast } from '../core.js';
+import { apiList, btn, empty, errText, h, hint, pblock, post, svg, toast } from '../core.js';
 import { itemIcon, pickItem } from '../widgets.js';
 
 const key = 'fishing_lucky_bags';
@@ -11,12 +11,21 @@ function basisPoints(value) {
   return Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
 }
 
+function bagThumbnail(itemID) {
+  const img = itemIcon(itemID, 64);
+  const thumbnail = h('span', { class: 'lucky-bag-thumbnail', 'aria-hidden': 'true' }, img);
+  img.onerror = () => thumbnail.replaceChildren(svg(
+    '<path d="M8 9 5.5 3h13L16 9m-8 0h8l4 6.5a3.5 3.5 0 0 1-3 5.5H7a3.5 3.5 0 0 1-3-5.5L8 9Zm4 0-2.5 4M12 9l2.5 4"/>', 30));
+  return thumbnail;
+}
+
 export async function luckyBagView(tunables) {
   const source = tunables[key];
   const config = source ? JSON.parse(source) : [];
-  const catalog = await api('/api/catalog/items?q=gift_bag&limit=100');
+  const catalog = await apiList('/api/catalog/items?q=gift_bag&limit=100');
   const bagItems = catalog.filter((item) => item.category === 73);
   const bagNames = new Map(bagItems.map((item) => [item.item_id, item.name]));
+  const rewardNames = new Map();
   const draft = config.map((bag) => ({ ...bag, drop: String(bag.drop_bp / 100),
     rewards: (bag.rewards || []).map((reward) => ({ ...reward, chance: String(reward.chance_bp / 100) })) }));
   let dirty = false;
@@ -48,16 +57,39 @@ export async function luckyBagView(tunables) {
     return h('label', { class: 'stack', style: { flex: '1', minWidth: '115px', gap: '4px' } }, label, input);
   }
 
+  function lookupRewardName(itemID) {
+    if (!rewardNames.has(itemID)) {
+      const query = new URLSearchParams({ q: itemID, limit: '1' });
+      rewardNames.set(itemID, apiList('/api/catalog/items?' + query, { preserveSession: true })
+        .catch(() => [])
+        .then((items) => items.find((item) => item.item_id === itemID)?.name?.trim() || '未知物品'));
+    }
+    return rewardNames.get(itemID);
+  }
+
   function rewardRow(bag, reward, index, updatePoolTotal) {
+    const itemID = reward.item_id;
+    const change = btn('', () => pickItem({ title: '选择奖励物品', onPick: (item) => {
+      Object.assign(reward, item); markEdited(); draw();
+    } }), 'ghost lucky-bag-reward-name', { title: itemID });
+    const remove = btn('移除奖励', () => { bag.rewards.splice(index, 1); markEdited(); draw(); }, 'ghost');
+    const showName = (name) => {
+      if (name === itemID) name = '未知物品';
+      change.textContent = name;
+      change.setAttribute('aria-label', `更换第 ${index + 1} 行奖励物品，当前 ${name}`);
+      remove.setAttribute('aria-label', `移除第 ${index + 1} 行奖励 ${name}`);
+    };
+    showName(reward.name || '读取物品名称…');
+    if (!reward.name) lookupRewardName(itemID).then((name) => {
+      if (reward.item_id !== itemID) return;
+      reward.name = name;
+      showName(name);
+    });
     return h('div', { class: 'row', style: { flexWrap: 'wrap', alignItems: 'end' } },
-      h('div', { class: 'grow', style: { minWidth: '175px' } },
-        btn(`${reward.name || reward.item_id}`, () => pickItem({ title: '选择奖励物品', onPick: (item) => {
-          Object.assign(reward, item); markEdited(); draw();
-        } }), 'ghost', { 'aria-label': `更换第 ${index + 1} 行奖励物品，当前 ${reward.item_id}` })),
+      h('div', { class: 'grow', style: { flexBasis: '175px' } }, change),
       numberField('数量', reward.quantity, 1, 10000, 1, (value) => { reward.quantity = value; }),
       numberField('开出概率（%）', reward.chance, 0.01, 100, 0.01, (value) => { reward.chance = value; updatePoolTotal(); }),
-      btn('移除奖励', () => { bag.rewards.splice(index, 1); markEdited(); draw(); }, 'ghost',
-        { 'aria-label': `移除第 ${index + 1} 行奖励 ${reward.item_id}` }));
+      remove);
   }
 
   function bagCard(bag, index) {
@@ -69,8 +101,9 @@ export async function luckyBagView(tunables) {
     updatePoolTotal();
     return h('section', { class: 'card stack', style: { padding: '14px' }, 'aria-label': bag.item_id },
       h('div', { class: 'row', style: { flexWrap: 'wrap', alignItems: 'end' } },
-        h('div', { class: 'row grow' }, itemIcon(bag.item_id), h('div', {},
-          h('strong', {}, bagNames.get(bag.item_id) || bag.item_id), h('div', { class: 'hint mono' }, bag.item_id))),
+        h('div', { class: 'lucky-bag-identity' }, h('div', {},
+          h('strong', {}, bagNames.get(bag.item_id) || bag.item_id), h('div', { class: 'hint mono' }, bag.item_id)),
+        bagThumbnail(bag.item_id)),
         numberField('掉率（%）', bag.drop, 0, 100, 0.01, (value) => { bag.drop = value; }),
         btn('移除福袋', () => { draft.splice(index, 1); markEdited(); draw(); }, 'ghost', { 'aria-label': `移除福袋 ${bag.item_id}` })),
       h('div', { class: 'stack' }, bag.rewards.map((reward, i) => rewardRow(bag, reward, i, updatePoolTotal))),
