@@ -41,7 +41,7 @@ func hStoreList(ctx *Ctx) ([]byte, bool) {
 	// 必要数据源），所有权改由档案 f20/f22 携带（见 profilebuild.go）。
 	// f3 是货架展示余量：本地商店持续供货，购买只校验价格并扣款，不扣减该值。
 	for _, p := range items {
-		if !limitedgear.SupportsOffer(p.ItemID, ctx.Sess.equipmentPack, ctx.Sess.braidPack) {
+		if !limitedgear.SupportsOffer(p.ItemID, ctx.Sess.equipmentPack, ctx.Sess.braidPack, ctx.Sess.bloodyHookPack) {
 			continue
 		}
 		out.Items = append(out.Items, wiregen.MustMakeObj("ifdefblccde", map[int]*proto.Value{
@@ -151,8 +151,8 @@ func hStoreBuy(goldCol bool) Handler {
 			return fail("购买参数无效")
 		}
 		storeID, itemID := strs[0], strs[1]
-		if !limitedgear.SupportsOffer(itemID, ctx.Sess.equipmentPack, ctx.Sess.braidPack) {
-			return fail("请用已安装 Pikachu 装备资源的启动器购买")
+		if !limitedgear.SupportsOffer(itemID, ctx.Sess.equipmentPack, ctx.Sess.braidPack, ctx.Sess.bloodyHookPack) {
+			return fail("请用已安装对应装备资源的新版启动器购买")
 		}
 		var offer uint64
 		if len(ints) > 0 {

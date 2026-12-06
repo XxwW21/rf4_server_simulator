@@ -76,16 +76,18 @@ func TestVengaAmethystCatalog(t *testing.T) {
 		}
 		want := []string{sku, "BLG_Spool_VengaAM30000", "blg_fb_venga_am100", "RGM_BLG_Venga_AM460"}
 		for i, item := range want {
-			record := cfg.Items[len(cfg.Items)-len(want)+i]
+			var record *proto.Value
 			if typ == 2 {
+				record = cfg.Items[12617+i]
 				if record.TypeID != 500 || record.Fields[0].StrOr() != item || record.Fields[3].U64() != 0 {
 					t.Fatalf("incorrect non-sale catalog entry %s", item)
 				}
 				continue
 			}
 			id := 16441 + i
+			record = cfg.Items[id]
 			idField := [...]int{24, 6, 2, 3}[i]
-			if len(cfg.Items) != 16445 || record.Fields[idField+1].StrOr() != item || record.Fields[idField].U64() != uint64(id) {
+			if record.Fields[idField+1].StrOr() != item || record.Fields[idField].U64() != uint64(id) {
 				t.Fatalf("incorrect equipment entry %s (%d)", item, id)
 			}
 		}

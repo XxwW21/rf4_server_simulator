@@ -27,9 +27,9 @@ var equipmentPackManifest []byte
 const supportedEquipmentAssembly = "8a6d9e6c1375d03cbd215881bb2f1e92be3b4a8a34a990eb7c9f4a7379344971"
 
 type equipmentFile struct {
-	Path        string `json:"path"`
-	SHA256      string `json:"sha256"`
-	VengaSHA256 string `json:"venga_sha256,omitempty"`
+	Path           string `json:"path"`
+	SHA256         string `json:"sha256"`
+	AmethystSHA256 string `json:"amethyst_sha256,omitempty"`
 }
 
 type equipmentUpdate struct {
@@ -72,7 +72,7 @@ func updateEquipmentPack(ctx context.Context, gameDir, launcher string, update f
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("读取资源 %s: %w", entry.Path, err)
 		}
-		if hash == entry.SHA256 || (entry.VengaSHA256 != "" && hash == entry.VengaSHA256) {
+		if hash == entry.SHA256 || (entry.AmethystSHA256 != "" && hash == entry.AmethystSHA256) {
 			continue
 		}
 		changes = append(changes, equipmentUpdate{entry: entry, destination: destination})

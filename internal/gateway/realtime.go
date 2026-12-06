@@ -296,7 +296,7 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
 		log.Warn("token 未登记，拒绝", "token_len", len(token), "reconnect", reconnect)
 		return
 	}
-	if !info.BraidPack {
+	if !info.BraidPack || !info.BloodyHookPack {
 		if storage, ok := s.store.(*SQLiteStore); ok {
 			required, checkErr := storage.requiresEquipmentPack(context.Background(), info)
 			if checkErr != nil || required {

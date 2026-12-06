@@ -67,12 +67,13 @@ func (t RecordType) String() string {
 
 // OpenPayload OPEN 记录的 payload。
 type OpenPayload struct {
-	Token         string `json:"token"`
-	Userid        int64  `json:"userid"`
-	Reconnect     bool   `json:"reconnect"`
-	ClientIP      string `json:"client_ip"`
-	EquipmentPack bool   `json:"equipment_pack,omitempty"`
-	BraidPack     bool   `json:"braid_pack,omitempty"`
+	Token          string `json:"token"`
+	Userid         int64  `json:"userid"`
+	Reconnect      bool   `json:"reconnect"`
+	ClientIP       string `json:"client_ip"`
+	EquipmentPack  bool   `json:"equipment_pack,omitempty"`
+	BloodyHookPack bool   `json:"bloody_hook_pack,omitempty"`
+	BraidPack      bool   `json:"braid_pack,omitempty"`
 }
 
 var ErrClosed = errors.New("tunnel: connection closed")

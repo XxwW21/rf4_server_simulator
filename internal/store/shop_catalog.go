@@ -442,6 +442,10 @@ func applyShopOverrides(base []*ShopPrice, overrides map[string]shopOverrideValu
 				v.Stock = override.Stock.Int64
 			}
 		}
+		if v.ItemID == limitedgear.BloodyHook {
+			v.Silver = 0
+			v.Gold = limitedgear.BloodyHookGold
+		}
 		// 本地商店持续供货：零库存只做展示补满，不写库，也不随购买减少。
 		if v.Stock <= 0 {
 			v.Stock = shopShelfRestockStock

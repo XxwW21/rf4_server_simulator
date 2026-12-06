@@ -68,13 +68,13 @@ func TestEquipmentLauncherInstallsBundledAssets(t *testing.T) {
 func TestCombinedEquipmentLauncherInstallsAndKeepsAssets(t *testing.T) {
 	launcher := os.Getenv("RF4_EQUIPMENT_RELEASE_EXE")
 	original := os.Getenv("RF4_EQUIPMENT_BASE_GAME")
-	patch := os.Getenv("RF4_VENGA_RELEASE_PATCH")
+	patch := os.Getenv("RF4_AMETHYST_RELEASE_PATCH")
 	if launcher == "" || original == "" || patch == "" {
-		t.Skip("set RF4_EQUIPMENT_RELEASE_EXE, RF4_EQUIPMENT_BASE_GAME and RF4_VENGA_RELEASE_PATCH to validate the combined release")
+		t.Skip("set RF4_EQUIPMENT_RELEASE_EXE, RF4_EQUIPMENT_BASE_GAME and RF4_AMETHYST_RELEASE_PATCH to validate the combined release")
 	}
 	dir := t.TempDir()
 	gamePath := filepath.Join(dir, "rf4_x64.exe")
-	for _, relative := range []string{"GameAssembly.dll", "rf4_x64_Data/Data/reels_beluga"} {
+	for _, relative := range []string{"GameAssembly.dll", "rf4_x64_Data/Data/reels_beluga", "rf4_x64_Data/Data/rods_kingfisher"} {
 		copyClientFile(t, filepath.Join(original, relative), filepath.Join(dir, relative))
 	}
 	payload, err := os.ReadFile(patch)
@@ -86,24 +86,24 @@ func TestCombinedEquipmentLauncherInstallsAndKeepsAssets(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	equipmentUpdates, vengaUpdates := 0, 0
+	equipmentUpdates, amethystUpdates := 0, 0
 	install := func() {
 		t.Helper()
 		if err := updateEquipmentPack(t.Context(), dir, launcher, func(string) { equipmentUpdates++ }); err != nil {
 			t.Fatal(err)
 		}
-		if err := applyVengaAmethyst(t.Context(), gamePath, payload, func(string) { vengaUpdates++ }); err != nil {
+		if err := applyAmethystPack(t.Context(), gamePath, payload, func(string) { amethystUpdates++ }); err != nil {
 			t.Fatal(err)
 		}
 	}
 	install()
-	if equipmentUpdates != len(entries) || vengaUpdates != 4 {
-		t.Fatalf("first install wrote %d equipment and %d Venga files, want %d and 4", equipmentUpdates, vengaUpdates, len(entries))
+	if equipmentUpdates != len(entries) || amethystUpdates != 6 {
+		t.Fatalf("first install wrote %d equipment and %d Amethyst files, want %d and 6", equipmentUpdates, amethystUpdates, len(entries))
 	}
 	for _, asset := range entries {
 		expected := asset.SHA256
-		if asset.VengaSHA256 != "" {
-			expected = asset.VengaSHA256
+		if asset.AmethystSHA256 != "" {
+			expected = asset.AmethystSHA256
 		}
 		hash, err := fileSHA256(filepath.Join(dir, asset.Path))
 		if err != nil || hash != expected {
@@ -111,8 +111,8 @@ func TestCombinedEquipmentLauncherInstallsAndKeepsAssets(t *testing.T) {
 		}
 	}
 	install()
-	if equipmentUpdates != len(entries) || vengaUpdates != 4 {
-		t.Fatalf("repeat install unexpectedly rewrote resources: %d equipment and %d Venga writes", equipmentUpdates, vengaUpdates)
+	if equipmentUpdates != len(entries) || amethystUpdates != 6 {
+		t.Fatalf("repeat install unexpectedly rewrote resources: %d equipment and %d Amethyst writes", equipmentUpdates, amethystUpdates)
 	}
 }
 

@@ -316,9 +316,10 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	equipmentPack := r.TLS != nil && r.Header.Get(limitedgear.Header) == limitedgear.Version
 	info := TokenInfo{Userid: userid, IssuedAt: time.Now().Unix(), Region: s.cfg.Region,
-		EquipmentPack: equipmentPack,
-		BraidPack:     equipmentPack && r.Header.Get(limitedgear.BraidHeader) == limitedgear.BraidVersion}
-	if !info.BraidPack {
+		EquipmentPack:  equipmentPack,
+		BraidPack:      equipmentPack && r.Header.Get(limitedgear.BraidHeader) == limitedgear.BraidVersion,
+		BloodyHookPack: r.TLS != nil && r.Header.Get(limitedgear.BloodyHookHeader) == limitedgear.BloodyHookVersion}
+	if !info.BraidPack || !info.BloodyHookPack {
 		if storage, ok := s.store.(*SQLiteStore); ok {
 			required, err := storage.requiresEquipmentPack(r.Context(), info)
 			if err != nil {
@@ -328,7 +329,7 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 			}
 			if required {
 				loginErrors.Inc()
-				http.Error(w, "install the Pikachu equipment pack using the new launcher", http.StatusConflict)
+				http.Error(w, "install the equipment assets using the current launcher", http.StatusConflict)
 				return
 			}
 		}

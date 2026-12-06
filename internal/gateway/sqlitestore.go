@@ -30,9 +30,10 @@ func (s *SQLiteStore) requiresEquipmentPack(ctx context.Context, info TokenInfo)
 	err := s.DB.SQL.QueryRowContext(ctx, `SELECT EXISTS(
 		SELECT 1 FROM item WHERE uid=? AND (
 			(NOT ? AND item_id=?) OR
+			(NOT ? AND item_id=?) OR
 			(NOT ? AND item_id IN (?,?,?,?,?))
 		)
-	)`, info.Userid, info.BraidPack, limitedgear.Braid,
+	)`, info.Userid, info.BraidPack, limitedgear.Braid, info.BloodyHookPack, limitedgear.BloodyHook,
 		info.EquipmentPack, limitedgear.Rod, limitedgear.Reel, limitedgear.Guide, limitedgear.Drag, limitedgear.Motor).Scan(&required)
 	return required, err
 }

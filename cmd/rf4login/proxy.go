@@ -82,8 +82,9 @@ func ensureProxyCert(certPath, keyPath string) (tls.Certificate, error) {
 }
 
 type proxyOptions struct {
-	storeSession  string
-	equipmentPack bool
+	storeSession   string
+	equipmentPack  bool
+	bloodyHookPack bool
 }
 
 // startProxy 启动本地 TLS 反代：在 listenAddr 终结游戏客户端的 TLS（SNI 不出本机，
@@ -166,7 +167,7 @@ func proxyConn(ctx context.Context, client *tls.Conn, upstreamAddr string, caPoo
 	}
 	defer upstream.Close()
 	var source io.Reader = proxyStream{client}
-	if len(options) == 1 && (options[0].storeSession != "" || options[0].equipmentPack) {
+	if len(options) == 1 && (options[0].storeSession != "" || options[0].equipmentPack || options[0].bloodyHookPack) {
 		buffer := bufio.NewReader(source)
 		req, err := http.ReadRequest(buffer)
 		if err != nil {
@@ -180,6 +181,9 @@ func proxyConn(ctx context.Context, client *tls.Conn, upstreamAddr string, caPoo
 			if options[0].equipmentPack {
 				req.Header.Set(limitedgear.Header, limitedgear.Version)
 				req.Header.Set(limitedgear.BraidHeader, limitedgear.BraidVersion)
+			}
+			if options[0].bloodyHookPack {
+				req.Header.Set(limitedgear.BloodyHookHeader, limitedgear.BloodyHookVersion)
 			}
 		}
 		if err := req.Write(proxyStream{upstream}); err != nil {
