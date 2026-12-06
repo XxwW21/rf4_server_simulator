@@ -235,11 +235,13 @@ func setTreeQty(tree *proto.Value, qty int64) {
 
 const mailItemSnapshotVersion int64 = 1
 
-// mailItemSnapshotFromRow 在寄件事务内复制源 item 行的完整实例状态。
-// 计件物品只寄出 count，因此 fields_json 内的数量也同步为本次寄出的数量；
-// 非计件物品保持字段快照不变。GUID 仍是源实例 GUID，领取时再按既有规则
-// 决定保留（非计件）还是重分配（计件）。
-func mailItemSnapshotFromRow(row *store.Item, qty int64, countable bool) (store.MailItem, error) {
+// 计件物品和按米寄出的线材共享数量槽，线材仍按独立线轴入包。
+func mailAttachmentUsesQuantity(category int64) bool {
+	return countableCategories[category] || category == gearCatLine || category == gearCatLeaderWire
+}
+
+// mailItemSnapshotFromRow 在寄件事务内复制源实例属性，并同步本次寄出的件数或米数。
+func mailItemSnapshotFromRow(row *store.Item, qty int64, usesQuantity bool) (store.MailItem, error) {
 	if row == nil {
 		return store.MailItem{}, fmt.Errorf("空物品快照")
 	}
@@ -250,7 +252,7 @@ func mailItemSnapshotFromRow(row *store.Item, qty int64, countable bool) (store.
 		qty = 1
 	}
 	fieldsJSON := row.FieldsJSON
-	if countable {
+	if usesQuantity {
 		fields, err := FieldsFromJSON(row.FieldsJSON)
 		if err != nil {
 			return store.MailItem{}, err
@@ -283,8 +285,8 @@ func mailItemSnapshotFromRow(row *store.Item, qty int64, countable bool) (store.
 }
 
 // prepareMailSnapshotItem 用附件快照重建待入库物品。
-// 没有快照的附件由 prepareNewItem 按定义生成。领取时计件附件分配新 GUID，
-// 非计件附件保留源 GUID。
+// 没有快照的附件由 prepareNewItem 按定义生成。按件数或米数寄出的附件
+// 分配新 GUID，寄出完整实例的其他附件沿用源 GUID。
 func (s *Server) prepareMailSnapshotItem(ctx context.Context, uid int64, att store.MailItem) (*store.Item, error) {
 	if !att.HasItemSnapshot() {
 		return nil, fmt.Errorf("邮件附件快照不完整: %s", att.ItemID)
@@ -296,9 +298,9 @@ func (s *Server) prepareMailSnapshotItem(ctx context.Context, uid int64, att sto
 	if def == nil {
 		return nil, fmt.Errorf("附件定义不存在: %s", att.ItemID)
 	}
-	countable := countableCategories[def.Category]
+	usesQuantity := mailAttachmentUsesQuantity(def.Category)
 	guid := NewItemGUID()
-	if !countable && isHex32(att.GUID) {
+	if !usesQuantity && isHex32(att.GUID) {
 		guid = strings.ToLower(att.GUID)
 	}
 	fields, err := FieldsFromJSON(att.FieldsJSON)
@@ -322,7 +324,8 @@ func (s *Server) prepareMailSnapshotItem(ctx context.Context, uid int64, att sto
 	if qty < 1 {
 		qty = 1
 	}
-	if countable {
+	// 旧线材邮件的字段可能存着整轴长度。Qty 记录的是寄出时实际扣除的米数。
+	if usesQuantity {
 		setItemQty(att.WireClass, fields, uint64(qty))
 	}
 	fieldsJSON, err := FieldsToJSON(fields)
@@ -400,9 +403,6 @@ func hMailSendItem(ctx *Ctx) ([]byte, bool) {
 		count = have
 	}
 	snapshot, _ := srv.ItemToTree(cctx, row)
-	if snapshot != nil {
-		setTreeQty(snapshot, count)
-	}
 
 	tx, err := beginEconomyTx(cctx, srv.DB)
 	if err != nil {
@@ -427,7 +427,7 @@ func hMailSendItem(ctx *Ctx) ([]byte, bool) {
 		ctx.Log.Warn("19/2 读取寄件定义失败", "item", locked.ItemID, "err", err)
 		return []byte{0x0F}, true
 	}
-	mailItem, err := mailItemSnapshotFromRow(locked, count, countableCategories[def.Category])
+	mailItem, err := mailItemSnapshotFromRow(locked, count, mailAttachmentUsesQuantity(def.Category))
 	if err != nil {
 		ctx.Log.Warn("19/2 抓取物品快照失败", "guid", locked.GUID, "err", err)
 		return []byte{0x0F}, true
@@ -462,6 +462,7 @@ func hMailSendItem(ctx *Ctx) ([]byte, bool) {
 		ctx.Sess.Push4_21([]string{locked.GUID})
 	}
 	if snapshot != nil {
+		setTreeQty(snapshot, count)
 		out.Items = append(out.Items, snapshot)
 	}
 	body, err := proto.EncodeValue(out, ctx.Sess.Table())
