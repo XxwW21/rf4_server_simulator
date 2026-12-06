@@ -293,6 +293,7 @@ func (b *storeBridge) handle(ctx context.Context, conn net.Conn) {
 		PresenceDiagnostic    string
 		GiftPond              bool
 		FishDisplay           bool
+		FishDisplayRods       *[]string
 		FishDisplayDiagnostic string
 	}
 	if json.Unmarshal(line, &event) != nil || subtle.ConstantTimeCompare([]byte(event.Key), []byte(b.key)) != 1 {
@@ -317,7 +318,7 @@ func (b *storeBridge) handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	if event.FishDisplay {
-		b.fishDisplay(ctx, conn)
+		b.fishDisplay(ctx, conn, event.FishDisplayRods)
 		return
 	}
 	if event.FishDisplayDiagnostic != "" {

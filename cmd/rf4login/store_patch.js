@@ -174,8 +174,8 @@ function installStorePatch(settings) {
         .then(conn => conn.close()).catch(() => {});
     };
     try {
-      installFishDisplayHUD(async () => {
-        const conn = await connect({ fishDisplay: true });
+      installFishDisplayHUD(async deployed => {
+        const conn = await connect({ fishDisplay: true, fishDisplayRods: deployed });
         try {
           return await read(conn, 64 * 1024);
         } finally {

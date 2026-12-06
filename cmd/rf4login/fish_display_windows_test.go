@@ -31,6 +31,10 @@ func TestFishDisplayBridgeRequiresGatewayAuthorization(t *testing.T) {
 					r.Header.Get("X-RF4-Store-Session") != "game-session" {
 					t.Error("gateway request was missing the game session or fish display route")
 				}
+				rods, sent := r.URL.Query()["deployed"]
+				if !sent || len(rods) != 1 || rods[0] != strings.Repeat("a", 32) {
+					t.Errorf("gateway did not receive the currently deployed rod: %v", rods)
+				}
 				w.WriteHeader(tt.code)
 				_, _ = w.Write([]byte(tt.body))
 			}))
@@ -43,7 +47,8 @@ func TestFishDisplayBridgeRequiresGatewayAuthorization(t *testing.T) {
 				launcher, game := net.Pipe()
 				_ = game.SetDeadline(time.Now().Add(3 * time.Second))
 				go b.handle(t.Context(), launcher)
-				if err := json.NewEncoder(game).Encode(map[string]any{"key": key, "fishDisplay": true}); err != nil {
+				event := map[string]any{"key": key, "fishDisplay": true, "fishDisplayRods": []string{strings.Repeat("a", 32)}}
+				if err := json.NewEncoder(game).Encode(event); err != nil {
 					_ = game.Close()
 					t.Fatal(err)
 				}

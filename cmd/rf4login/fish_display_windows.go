@@ -8,12 +8,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 )
 
 const fishDisplaySnapshotPath = "/fish-display/snapshot"
 
-func (b *storeBridge) fishDisplay(ctx context.Context, conn net.Conn) {
+func (b *storeBridge) fishDisplay(ctx context.Context, conn net.Conn, deployed *[]string) {
 	ctx, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
 	defer cancel()
 	type reply struct {
@@ -29,6 +30,11 @@ func (b *storeBridge) fishDisplay(ctx context.Context, conn net.Conn) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+b.upstream+fishDisplaySnapshotPath, nil)
 	if err != nil {
 		return
+	}
+	if deployed != nil {
+		query := req.URL.Query()
+		query.Set("deployed", strings.Join(*deployed, ","))
+		req.URL.RawQuery = query.Encode()
 	}
 	req.Header.Set("X-RF4-Store-Session", b.secret)
 	res, err := b.client.Do(req)

@@ -62,6 +62,10 @@ func TestFishDisplayMembershipAndMultipleRods(t *testing.T) {
 	secret, otherSecret := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	self := add(1, "fishdisplayfirst", secret, "fish-display-first")
 	other := add(2, "fishdisplaysecond", otherSecret, "fish-display-second")
+	foreignRod := strings.Repeat("8", 32)
+	if _, err := db.SQL.ExecContext(t.Context(), `INSERT INTO item(guid,uid,item_id,wire_class) VALUES(?,?,?,'cnolibojkao')`, foreignRod, other.userid, "其他玩家的竿"); err != nil {
+		t.Fatal(err)
+	}
 	self.presenceRod.guid = presenceTestRod
 	for index, rod := range []string{presenceTestRod, presenceTestOtherRod} {
 		name := []string{"海钓竿", "底钓竿"}[index]
@@ -78,9 +82,14 @@ func TestFishDisplayMembershipAndMultipleRods(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	fetch := func(scheme, method, key string, status int) []fishDisplayRod {
+	fetch := func(scheme, method, key string, status int, deployed ...string) []fishDisplayRod {
 		t.Helper()
 		req := httptest.NewRequest(method, scheme+"://rf4.test"+fishDisplayPath+"?uid=1", nil)
+		query := req.URL.Query()
+		for _, sample := range deployed {
+			query.Add("deployed", sample)
+		}
+		req.URL.RawQuery = query.Encode()
 		req.Header.Set(store.GameStoreSessionHeader, key)
 		w := httptest.NewRecorder()
 		login.handler.ServeHTTP(w, req)
@@ -112,6 +121,17 @@ func TestFishDisplayMembershipAndMultipleRods(t *testing.T) {
 	if rods := get(secret, http.StatusOK); len(rods) != 1 || rods[0].State != "idle" || rods[0].Slot != 1 {
 		t.Fatalf("only the held rod should show before casting: %+v", rods)
 	}
+	getDeployed := func(guids ...string) []fishDisplayRod {
+		return fetch("https", http.MethodGet, secret, http.StatusOK, strings.Join(guids, ","))
+	}
+	if rods := getDeployed(presenceTestRod, presenceTestOtherRod, presenceTestRod, foreignRod); len(rods) != 2 ||
+		rods[0].Slot != 1 || !rods[0].Held || rods[0].State != "idle" ||
+		rods[1].Slot != 2 || rods[1].Held || rods[1].State != "idle" {
+		t.Fatalf("all deployed owned rods should show once, including uncast placed rods: %+v", rods)
+	}
+	fetch("https", http.MethodGet, secret, http.StatusBadRequest, "not-a-guid")
+	fetch("https", http.MethodGet, secret, http.StatusBadRequest, presenceTestRod, presenceTestOtherRod)
+	fetch("https", http.MethodGet, secret, http.StatusBadRequest, strings.Repeat(presenceTestRod+",", fishDisplayMaxDeployed)+presenceTestOtherRod)
 	cast := func(call uint32, rod string) {
 		t.Helper()
 		self.presenceFish.request(presenceFishTestRequest(t, call, 14, 2, 0, proto.Guid(rod)))
@@ -156,7 +176,13 @@ func TestFishDisplayMembershipAndMultipleRods(t *testing.T) {
 	if rods := get(secret, http.StatusOK); rods[0].Fish[0].Stamina == nil || *rods[0].Fish[0].Stamina != 62 || rods[1].Fish[0].Stamina != nil {
 		t.Fatalf("stamina did not match the hooked rod: %+v", rods)
 	}
-	stale, err := fishDisplayRods(t.Context(), db, self, time.Now().Add(7*time.Second))
+	if rods := getDeployed(presenceTestOtherRod); len(rods) != 1 || rods[0].Slot != 2 || rods[0].State != "waiting" {
+		t.Fatalf("stowing one rod should remove its row despite its active fight: %+v", rods)
+	}
+	if rods := getDeployed(); len(rods) != 0 {
+		t.Fatalf("no rows should remain after stowing all rods: %+v", rods)
+	}
+	stale, err := fishDisplayRods(t.Context(), db, self, time.Now().Add(7*time.Second), nil)
 	if err != nil || stale[0].Fish[0].Stamina != nil {
 		t.Fatalf("stale telemetry still displayed: %+v, %v", stale, err)
 	}

@@ -1,4 +1,4 @@
-/* global Process, NativeFunction, Interceptor, Memory, ptr */
+/* global Process, NativeFunction, Interceptor, Memory, ptr, initializePresenceRodSets */
 
 const fishHUDMaxRows = 12;
 const fishHUDGrades = {
@@ -312,13 +312,17 @@ function initializeFishDisplayHUD(game) {
     };
   }
 
-  return { findHUD, mount, alive, active, retain, release, pressed };
+  const scene = name => klass('Assembly-CSharp', 'RF4.Client.FishingScene', name);
+  const { deployed: deployedRods } = initializePresenceRodSets(bind, scene, alive);
+  return { findHUD, mount, alive, active, retain, release, pressed, deployedRods };
 }
 
 function installFishDisplayHUD(fetch, report) {
   const game = Process.getModuleByName('GameAssembly.dll');
   let engine, hud, view, hudHandles, rows = [];
+  let deployed = [], deployedKey = '', fisherKey = '';
   let nextLocate = 0, nextPaint = 0, nextFetch = 0, lastFrame = 0, validUntil = 0, revision = 0;
+  let nextRodSample = 0, lastRodSample = 0;
   let status, attached = false, fetching = false, enabled = true;
 
   function clearFish() {
@@ -334,6 +338,7 @@ function installFishDisplayHUD(fetch, report) {
     hudHandles = null;
     hud = null;
     lastFrame = 0;
+    lastRodSample = 0;
     attached = false;
     clearFish();
     try {
@@ -342,6 +347,33 @@ function installFishDisplayHUD(fetch, report) {
       handles?.forEach(engine.release);
     }
   }
+
+  // Fisher.Update exposes the live local set while holding or resting a rod.
+  Interceptor.attach(game.base.add(0x756350), {
+    onEnter(args) { this.fisher = args[0]; },
+    onLeave() {
+      const now = Date.now();
+      if (!hud || !enabled || now >= lastFrame + 650 || now < nextRodSample) return;
+      nextRodSample = now + 100;
+      try {
+        const rods = engine.deployedRods(this.fisher);
+        const key = rods.join(',');
+        const owner = this.fisher.toString();
+        if (key !== deployedKey || owner !== fisherKey || now >= lastRodSample + 650) {
+          deployed = rods;
+          deployedKey = key;
+          fisherKey = owner;
+          clearFish();
+        }
+        lastRodSample = now;
+      } catch (error) {
+        lastRodSample = 0;
+        nextRodSample = now + 5000;
+        clearFish();
+        report('取竿状态读取失败，5 秒后重试：' + error.message);
+      }
+    },
+  });
 
   // Verified UIPanel.LateUpdate in 4.0.25034. Build widgets on the Unity thread
   // before NGUI updates its own geometry.
@@ -366,7 +398,7 @@ function installFishDisplayHUD(fetch, report) {
         }
         if (now < nextPaint) return;
         nextPaint = now + 200;
-        const visible = enabled && now < validUntil && rows.length !== 0;
+        const visible = enabled && now < lastRodSample + 650 && now < validUntil && rows.length !== 0;
         if (visible && !view) view = engine.mount(hud);
         const drawn = view?.update(visible ? rows : []);
         if (drawn && !attached) {
@@ -387,12 +419,13 @@ function installFishDisplayHUD(fetch, report) {
 
   setInterval(async () => {
     const now = Date.now();
-    if (fetching || !enabled || now >= lastFrame + 650 || now < nextFetch) return;
+    if (fetching || !enabled || !deployed.length || now >= lastFrame + 650 ||
+        now >= lastRodSample + 650 || now < nextFetch) return;
     fetching = true;
     const requestRevision = revision;
     let response;
     try {
-      response = await fetch();
+      response = await fetch(deployed);
     } catch (_) {
       response = { status: 503 };
     } finally {

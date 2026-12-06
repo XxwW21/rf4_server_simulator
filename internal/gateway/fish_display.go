@@ -14,7 +14,10 @@ import (
 	"rf4server/internal/store"
 )
 
-const fishDisplayPath = "/fish-display/snapshot"
+const (
+	fishDisplayPath        = "/fish-display/snapshot"
+	fishDisplayMaxDeployed = 17
+)
 
 type fishDisplayCatch struct {
 	State   string `json:"state"`
@@ -73,7 +76,16 @@ func (s *LoginServer) serveFishDisplay(db *store.DB, w http.ResponseWriter, r *h
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	rods, err := fishDisplayRods(ctx, db, session, time.Now())
+	var deployed []string
+	if values, present := r.URL.Query()["deployed"]; present {
+		var valid bool
+		deployed, valid = parseFishDisplayDeployed(values)
+		if !valid {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+	}
+	rods, err := fishDisplayRods(ctx, db, session, time.Now(), deployed)
 	if err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
@@ -88,25 +100,56 @@ func (s *LoginServer) serveFishDisplay(db *store.DB, w http.ResponseWriter, r *h
 	}{rods})
 }
 
-func (s *presenceFishState) displayEntries() map[string][]presenceFightEntry {
+func parseFishDisplayDeployed(values []string) ([]string, bool) {
+	if len(values) != 1 || len(values[0]) > 33*fishDisplayMaxDeployed-1 {
+		return nil, false
+	}
+	if values[0] == "" {
+		return []string{}, true
+	}
+	guids := strings.Split(values[0], ",")
+	if len(guids) > fishDisplayMaxDeployed {
+		return nil, false
+	}
+	for _, guid := range guids {
+		if nonzeroPresenceFishGUID(guid) == "" {
+			return nil, false
+		}
+	}
+	return guids, true
+}
+
+type fishDisplayObservedRod struct {
+	waiting bool
+	fish    []presenceFightEntry
+}
+
+func (s *presenceFishState) displayEntries() map[string]fishDisplayObservedRod {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	byRod := make(map[string][]presenceFightEntry, len(s.casts))
+	byRod := make(map[string]fishDisplayObservedRod, len(s.casts))
 	for rod := range s.casts {
-		byRod[rod] = nil
+		byRod[rod] = fishDisplayObservedRod{waiting: true}
 	}
 	for _, entry := range s.fish {
-		byRod[entry.rod] = append(byRod[entry.rod], entry)
+		rod := byRod[entry.rod]
+		rod.fish = append(rod.fish, entry)
+		byRod[entry.rod] = rod
 	}
 	return byRod
 }
 
-func fishDisplayRods(ctx context.Context, db *store.DB, session *clientSession, now time.Time) ([]fishDisplayRod, error) {
+func fishDisplayRods(ctx context.Context, db *store.DB, session *clientSession, now time.Time, deployed []string) ([]fishDisplayRod, error) {
 	entries := session.presenceFish.displayEntries()
 	held := session.presenceRod.selectedGUID()
-	showHeld := len(entries) == 0 && held != ""
-	if showHeld {
-		entries[held] = nil
+	if deployed != nil {
+		active := make(map[string]fishDisplayObservedRod, len(deployed))
+		for _, guid := range deployed {
+			active[guid] = entries[guid]
+		}
+		entries = active
+	} else if len(entries) == 0 && held != "" {
+		entries[held] = fishDisplayObservedRod{}
 	}
 	rods := make([]fishDisplayRod, 0, len(entries))
 	if len(entries) == 0 {
@@ -165,9 +208,10 @@ func fishDisplayRods(ctx context.Context, db *store.DB, session *clientSession, 
 		if !owned[guid] {
 			continue
 		}
-		fish := entries[guid]
+		entry := entries[guid]
+		fish := entry.fish
 		rod := fishDisplayRod{Slot: slots[guid], Held: guid == held, State: "idle", Fish: make([]fishDisplayCatch, 0, len(fish))}
-		if !showHeld {
+		if entry.waiting {
 			rod.State = "waiting"
 		}
 		slices.SortFunc(fish, func(a, b presenceFightEntry) int {
