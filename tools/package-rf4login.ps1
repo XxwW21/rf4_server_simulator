@@ -1,14 +1,26 @@
 param(
     [Parameter(Mandatory)] [string]$ServerCertificate,
-    [Parameter(Mandatory)] [string]$Output,
+    [string]$Output,
     [Parameter(Mandatory)] [string]$EquipmentAssetDirectory,
     [string]$StorePatchRuntimeDirectory,
     [string]$AmethystPatch
 )
 
 $ErrorActionPreference = 'Stop'
-$certPath = (Resolve-Path -LiteralPath $ServerCertificate).Path
+$repo = Split-Path -Parent $PSScriptRoot
+$version = (Get-Content -LiteralPath (Join-Path $repo 'cmd/rf4login/launcher_version.txt') -Raw).Trim()
+if ($version -cnotmatch '\Av[0-9]+(?:\.[0-9]+)+\z') {
+    throw 'Set launcher_version.txt to a version such as v1.0 or v1.0.1.'
+}
+$fileName = "rf4start-$version.exe"
+if (-not $Output) {
+    $Output = Join-Path $repo "dist/$fileName"
+}
 $outPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
+if ([IO.Path]::GetFileName($outPath) -cne $fileName) {
+    throw "The launcher output file must be named $fileName."
+}
+$certPath = (Resolve-Path -LiteralPath $ServerCertificate).Path
 $pem = [IO.File]::ReadAllText($certPath)
 if ($pem -notmatch '\A\s*-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----\s*\z' -or
     ([regex]::Matches($pem, '-----BEGIN ')).Count -ne 1) {
@@ -17,7 +29,6 @@ if ($pem -notmatch '\A\s*-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE
 $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPem($pem)
 $certificate.Dispose()
 $encoded = [Convert]::ToBase64String([IO.File]::ReadAllBytes($certPath))
-$repo = Split-Path -Parent $PSScriptRoot
 $resource = Join-Path $repo 'cmd/rf4login/launcher_windows_amd64.syso'
 $patchArchive = Join-Path $repo 'cmd/rf4login/patchpayload/runtime.zip'
 $amethystArchive = Join-Path $repo 'cmd/rf4login/patchpayload/amethyst.zip'
@@ -37,6 +48,7 @@ if ($assetPaths.Count -eq 0) {
 if ((@($assetManifest | Where-Object { $_.amethyst_sha256 })).Count -and -not $AmethystPatch) {
     throw 'Supply the Amethyst patch required by the equipment manifest.'
 }
+[void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($outPath))
 $temporaryLauncher = $outPath + '.' + [Guid]::NewGuid().ToString('N') + '.tmp.exe'
 $temporaryEquipment = $temporaryLauncher + '.zip'
 
