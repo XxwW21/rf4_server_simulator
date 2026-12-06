@@ -20,7 +20,11 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const fishDisplaySnapshotPath = "/fish-display/snapshot"
+const (
+	fishDisplaySnapshotPath = "/fish-display/snapshot"
+	fishDisplayHotkeyID     = 0x5246
+	fishDisplayNoRepeat     = 0x4000
+)
 
 type fishDisplaySnapshot struct {
 	Rods []struct {
@@ -94,6 +98,7 @@ func (snapshot fishDisplaySnapshot) lines() []fishDisplayLine {
 type fishDisplayReply struct {
 	lines  []fishDisplayLine
 	status int
+	issue  string
 }
 
 func fetchFishDisplay(ctx context.Context, bridge *storeBridge) fishDisplayReply {
@@ -101,12 +106,12 @@ func fetchFishDisplay(ctx context.Context, bridge *storeBridge) fishDisplayReply
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+bridge.upstream+fishDisplaySnapshotPath, nil)
 	if err != nil {
-		return fishDisplayReply{}
+		return fishDisplayReply{issue: "无法创建鱼显请求"}
 	}
 	req.Header.Set("X-RF4-Store-Session", bridge.secret)
 	res, err := bridge.client.Do(req)
 	if err != nil {
-		return fishDisplayReply{}
+		return fishDisplayReply{issue: "鱼显连接失败，正在重试"}
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
@@ -114,12 +119,37 @@ func fetchFishDisplay(ctx context.Context, bridge *storeBridge) fishDisplayReply
 	}
 	var snapshot fishDisplaySnapshot
 	if json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&snapshot) != nil || snapshot.Rods == nil {
-		return fishDisplayReply{}
+		return fishDisplayReply{issue: "网关鱼显数据无效，正在重试"}
 	}
 	return fishDisplayReply{lines: snapshot.lines(), status: http.StatusOK}
 }
 
+func (reply fishDisplayReply) message() string {
+	switch reply.status {
+	case http.StatusOK:
+		return ""
+	case http.StatusForbidden:
+		return "鱼显仅对有效会员开放"
+	case http.StatusUnauthorized:
+		return "游戏会话待验证，正在重试"
+	case http.StatusNotFound:
+		return "当前网关的鱼显接口不可用"
+	}
+	if reply.issue != "" {
+		return reply.issue
+	}
+	return fmt.Sprintf("鱼显暂不可用（HTTP %d），正在重试", reply.status)
+}
+
 type fishDisplayToggle struct{ down, want bool }
+
+func (key *fishDisplayToggle) hotkey(msg win.MSG, focused bool) bool {
+	if !focused || msg.Message != win.WM_HOTKEY || msg.WParam != fishDisplayHotkeyID {
+		return false
+	}
+	key.want = !key.want
+	return true
+}
 
 func (key *fishDisplayToggle) update(down, focused bool) bool {
 	pressed := down && !key.down && focused
@@ -140,6 +170,8 @@ type fishDisplayWindow struct {
 var (
 	fishDisplayUser32         = windows.NewLazySystemDLL("user32.dll")
 	fishDisplayAsyncKey       = fishDisplayUser32.NewProc("GetAsyncKeyState")
+	fishDisplayRegisterKey    = fishDisplayUser32.NewProc("RegisterHotKey")
+	fishDisplayUnregisterKey  = fishDisplayUser32.NewProc("UnregisterHotKey")
 	fishDisplayDPI            = fishDisplayUser32.NewProc("GetDpiForWindow")
 	fishDisplayThreadDPI      = fishDisplayUser32.NewProc("SetThreadDpiAwarenessContext")
 	fishDisplayOpacity        = fishDisplayUser32.NewProc("SetLayeredWindowAttributes")
@@ -169,6 +201,14 @@ func runFishDisplay(ctx context.Context, pid uint32, bridge *storeBridge, logf f
 	tick := time.NewTicker(32 * time.Millisecond)
 	defer tick.Stop()
 	var key fishDisplayToggle
+	var msg win.MSG
+	win.PeekMessage(&msg, 0, 0, 0, win.PM_NOREMOVE) // Create the queue for a thread hotkey.
+	focusedBefore, registered, fallbackLogged := false, false, false
+	defer func() {
+		if registered {
+			fishDisplayUnregisterKey.Call(0, fishDisplayHotkeyID)
+		}
+	}()
 	var pending <-chan fishDisplayReply
 	var cancelFetch context.CancelFunc
 	defer func() {
@@ -177,24 +217,52 @@ func runFishDisplay(ctx context.Context, pid uint32, bridge *storeBridge, logf f
 		}
 	}()
 	var lines []fishDisplayLine
+	var status string
+	denied, hasReply := false, false
 	var nextFetch time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			var msg win.MSG
-			for win.PeekMessage(&msg, 0, 0, 0, win.PM_REMOVE) {
-				win.TranslateMessage(&msg)
-				win.DispatchMessage(&msg)
-			}
 			game := win.GetForegroundWindow()
 			var owner uint32
 			win.GetWindowThreadProcessId(game, &owner)
 			focused := owner == pid && !win.IsIconic(game)
-			state, _, _ := fishDisplayAsyncKey.Call(win.VK_F7)
-			if key.update(state&0x8000 != 0, focused) {
+			if focused != focusedBefore {
+				focusedBefore = focused
+				if focused {
+					ok, _, err := fishDisplayRegisterKey.Call(0, fishDisplayHotkeyID, fishDisplayNoRepeat, win.VK_F7)
+					registered = ok != 0
+					if !registered && !fallbackLogged {
+						logf("鱼显 F7 热键注册失败，启用按键轮询: %v", err)
+						fallbackLogged = true
+					}
+				} else if registered {
+					fishDisplayUnregisterKey.Call(0, fishDisplayHotkeyID)
+					registered = false
+				}
+			}
+			toggled := false
+			for win.PeekMessage(&msg, 0, 0, 0, win.PM_REMOVE) {
+				if msg.Message == win.WM_HOTKEY {
+					toggled = key.hotkey(msg, focused && registered) || toggled
+					continue
+				}
+				win.TranslateMessage(&msg)
+				win.DispatchMessage(&msg)
+			}
+			if !registered {
+				state, _, _ := fishDisplayAsyncKey.Call(win.VK_F7)
+				toggled = key.update(state&0x8001 != 0, focused) || toggled
+			}
+			if toggled {
 				nextFetch = time.Time{}
+				if key.want {
+					logf("鱼显 F7：请求显示")
+				} else {
+					logf("鱼显 F7：隐藏")
+				}
 			}
 			if !key.want || !focused {
 				if cancelFetch != nil {
@@ -202,6 +270,7 @@ func runFishDisplay(ctx context.Context, pid uint32, bridge *storeBridge, logf f
 					cancelFetch, pending = nil, nil
 				}
 				lines = nil
+				status, denied, hasReply = "", false, false
 				nextFetch = time.Time{}
 				panel.hide()
 				continue
@@ -212,25 +281,33 @@ func runFishDisplay(ctx context.Context, pid uint32, bridge *storeBridge, logf f
 				cancelFetch()
 				cancelFetch, pending = nil, nil
 				lines = reply.lines
+				message := reply.message()
+				if !hasReply || message != status {
+					if message == "" {
+						logf("鱼显：已收到鱼情")
+					} else {
+						logf("鱼显：%s（HTTP %d）", message, reply.status)
+					}
+				}
+				status, denied, hasReply = message, reply.status == http.StatusForbidden, true
 				nextFetch = now.Add(700 * time.Millisecond)
-				switch reply.status {
-				case http.StatusForbidden:
-					key.want = false
-				case http.StatusOK:
-				default:
+				if reply.status != http.StatusOK {
 					nextFetch = now.Add(2 * time.Second)
 				}
 			default:
 			}
-			if key.want && pending == nil && !now.Before(nextFetch) {
+			if !denied && pending == nil && !now.Before(nextFetch) {
 				reply := make(chan fishDisplayReply, 1)
 				request, cancel := context.WithCancel(ctx)
 				cancelFetch, pending = cancel, reply
 				go func() { reply <- fetchFishDisplay(request, bridge) }()
 			}
 			if len(lines) == 0 {
-				panel.hide()
-				continue
+				message := status
+				if message == "" {
+					message = "正在读取鱼情…"
+				}
+				lines = []fishDisplayLine{{rod: message}}
 			}
 			if !panel.show(game, lines) {
 				logf("鱼显窗口创建或显示失败")

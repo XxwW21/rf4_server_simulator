@@ -31,6 +31,8 @@ func TestFishDisplayPermissionAndRowLabels(t *testing.T) {
 	bridge := &storeBridge{client: server.Client(), upstream: strings.TrimPrefix(server.URL, "https://"), secret: "fixture"}
 	if reply := fetchFishDisplay(t.Context(), bridge); reply.status != http.StatusForbidden || len(reply.lines) != 0 {
 		t.Fatalf("nonmembers received a panel: %+v", reply)
+	} else if reply.message() != "鱼显仅对有效会员开放" {
+		t.Fatalf("F7 did not report the permission decision: %q", reply.message())
 	}
 	allow.Store(true)
 	want := []fishDisplayLine{
@@ -41,6 +43,23 @@ func TestFishDisplayPermissionAndRowLabels(t *testing.T) {
 	}
 	if reply := fetchFishDisplay(t.Context(), bridge); reply.status != http.StatusOK || !slices.Equal(reply.lines, want) {
 		t.Fatalf("got %+v, want %+v", reply, want)
+	}
+}
+
+func TestFishDisplayHandlesQueuedF7WhileGameHasFocus(t *testing.T) {
+	var key fishDisplayToggle
+	event := win.MSG{Message: win.WM_HOTKEY, WParam: fishDisplayHotkeyID}
+	if key.hotkey(event, false) || key.want {
+		t.Fatal("ignoring a hotkey event after the game loses focus changed the panel")
+	}
+	if key.hotkey(win.MSG{Message: win.WM_HOTKEY, WParam: fishDisplayHotkeyID + 1}, true) {
+		t.Fatal("handled another hotkey")
+	}
+	if !key.hotkey(event, true) || !key.want {
+		t.Fatal("short F7 press released before the next poll did not open the panel")
+	}
+	if !key.hotkey(event, true) || key.want {
+		t.Fatal("the next F7 event did not close the panel")
 	}
 }
 
