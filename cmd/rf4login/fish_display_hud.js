@@ -2,8 +2,9 @@
 
 const fishHUDMaxRows = 12;
 const fishHUDGrades = {
-  3: { name: '奖杯', sprite: 'icon_fish_trophy_big' },
-  4: { name: '蓝冠', sprite: 'icon_fish_strophy_big' },
+  2: { color: [.44, .76, 1, 1] },
+  3: { color: [1, .69, .38, 1], name: '奖杯', sprite: 'icon_fish_trophy_big' },
+  4: { color: [1, .45, .47, 1], name: '蓝冠', sprite: 'icon_fish_strophy_big' },
 };
 
 function fishHUDRows(rods) {
@@ -33,7 +34,7 @@ function fishHUDRows(rods) {
         if (Number.isInteger(grams) && grams > 0) {
           row.weight = grams >= 1000 ? (grams / 1000).toFixed(3) + ' kg' : grams + ' g';
         }
-        if (fish.grade === 3 || fish.grade === 4) row.grade = fish.grade;
+        if (Number.isInteger(fish.grade) && fishHUDGrades[fish.grade]) row.grade = fish.grade;
       }
       if (hooked && Number.isInteger(fish.stamina) && fish.stamina >= 0 && fish.stamina <= 100) {
         row.stamina = '耐力 ' + fish.stamina + '%';
@@ -144,8 +145,7 @@ function initializeFishDisplayHUD(game) {
   };
   const white = rgba([.96, .96, .94, 1]);
   const soft = rgba([.85, .87, .82, 1]);
-  const gold = rgba([1, .84, .38, 1]);
-  const blue = rgba([.48, .84, 1, 1]);
+  const gradeColors = Object.fromEntries(Object.entries(fishHUDGrades).map(([id, grade]) => [id, rgba(grade.color)]));
   const shadow = rgba([.025, .027, .022, .95]);
 
   function position(object, x, y) {
@@ -235,15 +235,15 @@ function initializeFishDisplayHUD(game) {
         pivot(badge, 0);
         depth(badge, 81);
         size(badge, 16, 16);
-        position(badgeObject, 123, -2);
+        position(badgeObject, 260, -2);
       }
       return {
         row, badgeObject, badge,
         label: makeLabel(0, 60, white),
-        state: makeLabel(65, 58, soft),
-        fish: makeLabel(146, 140, white),
-        weight: makeLabel(290, 74, white),
-        stamina: makeLabel(368, 86, soft),
+        state: makeLabel(65, 51, soft),
+        fish: makeLabel(116, 140, white),
+        weight: makeLabel(282, 74, white),
+        stamina: makeLabel(360, 86, soft),
       };
     }
 
@@ -262,9 +262,9 @@ function initializeFishDisplayHUD(game) {
         const top = sides.add(48).readFloat();
         const right = sides.add(56).readFloat();
         if (!Number.isFinite(left) || !Number.isFinite(top) || !(right > left + 300)) return show(false);
-        const x = Math.round(left + (right - left >= 665 ? 207 : 110));
+        const x = Math.round(left + (right - left >= 665 ? 243 : 146));
         const y = Math.round(top - 16);
-        const scale = Math.min(1, (right - x - 12) / 454);
+        const scale = Math.min(1, (right - x - 12) / 446);
         if (x !== originX || y !== originY) {
           position(obj, x, y);
           originX = x;
@@ -280,16 +280,16 @@ function initializeFishDisplayHUD(game) {
           lines.forEach((line, index) => {
             const display = rows[index] ?? (rows[index] = makeRow(index));
             const grade = fishHUDGrades[line.grade];
-            const prefix = grade && !display.badge ? grade.name + ' · ' : '';
+            const prefix = grade?.name && !display.badge ? grade.name + ' · ' : '';
             renderText(display.label, text(line.label));
             renderText(display.state, text(line.state));
             renderText(display.fish, text(prefix + (line.name ?? '')));
-            color(display.fish, line.grade === 4 ? blue : line.grade === 3 ? gold : white);
+            color(display.fish, gradeColors[line.grade] ?? white);
             renderText(display.weight, text(line.weight ?? ''));
             renderText(display.stamina, text(line.stamina ?? ''));
             if (display.badge) {
-              if (grade) spriteName(display.badge, text(grade.sprite));
-              setActive(display.badgeObject, grade ? 1 : 0);
+              if (grade?.sprite) spriteName(display.badge, text(grade.sprite));
+              setActive(display.badgeObject, grade?.sprite ? 1 : 0);
             }
             setActive(display.row, 1);
           });

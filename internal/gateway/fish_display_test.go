@@ -185,6 +185,11 @@ func TestFishDisplayMembershipAndMultipleRods(t *testing.T) {
 	if rods := get(secret, http.StatusOK); len(rods) != 1 || rods[0].Slot != 1 || rods[0].State != "waiting" {
 		t.Fatalf("released fish still shown: %+v", rods)
 	}
+	push(presenceTestRod, presenceTestFish, "a.sleeper", 340, 2)
+	self.presenceFish.request(presenceFishTestRequest(t, 7, 14, 11, 1, proto.Guid(presenceTestRod), proto.Guid(presenceTestFish), strike))
+	if rods := get(secret, http.StatusOK); len(rods) != 1 || len(rods[0].Fish) != 1 || rods[0].Fish[0].Grade != 2 {
+		t.Fatalf("qualified fish grade missing: %+v", rods)
+	}
 	membership(self.userid, 1, now-1)
 	get(secret, http.StatusForbidden)
 	membership(self.userid, 2, 0)

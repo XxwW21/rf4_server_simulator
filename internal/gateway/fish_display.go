@@ -186,7 +186,7 @@ func fishDisplayRods(ctx context.Context, db *store.DB, session *clientSession, 
 				item.Name = i18n.FishName("zh", entry.Species, "")
 				if entry.Prop != "" {
 					item.Name, item.WeightG = "福袋", 0
-				} else if entry.grade == 3 || entry.grade == 4 {
+				} else if entry.grade >= 2 && entry.grade <= 4 {
 					item.Grade = entry.grade
 				}
 				if entry.landed {
