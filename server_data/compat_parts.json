@@ -18348,5 +18348,40 @@
    "reef_fb_cnv75",
    "reef_fb_cnv74"
   ]
+ },
+ "spin_5372_amethyst": {
+  "52": [
+   "RGM_BLG_Venga_AM460",
+   "RGM_BLG_Venga_10000_6ann",
+   "RGM_BLG_Tagara_10000",
+   "RGM_BLG_Imperial_R605H",
+   "RGM_BLG_TAIGC302S"
+  ],
+  "7": [
+   "blg_bb_sp_level1",
+   "blg_bb_sp_level2",
+   "blg_bb_sp_level3",
+   "blg_bb_bc_level1",
+   "blg_bb_cnv_level1",
+   "blg_bb_cnv_level2"
+  ],
+  "8": [
+   "BLG_Spool_VengaAM30000",
+   "BLG_Spool_Venga_10000",
+   "BLG_Spool_VengaBLK10000",
+   "BLG_Spool_VengaMMXXII10000",
+   "BLG_Spool_VengaTE_10000",
+   "BLG_Spool_Venga1000-6anni",
+   "BLG_Spool_VengaMMXXIII"
+  ],
+  "9": [
+   "blg_fb_venga_am100",
+   "blg_fb_sp_60",
+   "blg_fb_sp_56",
+   "blg_fb_sp_54",
+   "blg_fb_sp_50",
+   "blg_fb_sp_42",
+   "blg_fb_sp_40"
+  ]
  }
 }

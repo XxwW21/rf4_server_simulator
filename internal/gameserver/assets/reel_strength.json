@@ -2605,6 +2605,12 @@
    "root_spec": 99.0,
    "tier": "exact"
   },
+  "spin_5372_amethyst": {
+   "base_drag": 100.0,
+   "model": "Venga Amethyst 30000",
+   "root_spec": 300.0,
+   "tier": "exact"
+  },
   "spin_5373": {
    "base_drag": 22.6,
    "model": "Venga Black 6000",

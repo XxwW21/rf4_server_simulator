@@ -68,7 +68,7 @@ func TestPikachuEditionShelfPurchaseAndMotor(t *testing.T) {
 	for _, entry := range []struct {
 		typ, count uint32
 	}{
-		{1, 16441}, {2, 12617},
+		{1, 16445}, {2, 12621},
 	} {
 		client.send(1, 4, 10+entry.typ, request(proto.Args524(proto.U32(entry.typ))), 0)
 		body := waitReceiptResponse(t, client).Body

@@ -15,6 +15,8 @@ import (
 	"rf4server/internal/limitedgear"
 )
 
+const vengaAmethystItemID = "spin_5372_amethyst"
+
 // shop_kind_defs.json 保存商店定义与 7 类基础货架数据。它只提供默认货架，
 // 不替代玩家库中的门店货架或 shop_item_override 覆盖数据。
 //
@@ -214,7 +216,7 @@ func shopBrandKey(brands []string) string {
 func copyShopPrices(rows []*ShopPrice) []*ShopPrice {
 	out := make([]*ShopPrice, 0, len(rows))
 	for _, row := range rows {
-		if row == nil {
+		if row == nil || row.ItemID == vengaAmethystItemID {
 			continue
 		}
 		v := *row
@@ -226,6 +228,9 @@ func copyShopPrices(rows []*ShopPrice) []*ShopPrice {
 func catalogShopPrices(rows []shopCatalogSKU) []*ShopPrice {
 	out := make([]*ShopPrice, 0, len(rows))
 	for _, row := range rows {
+		if row.ItemID == vengaAmethystItemID {
+			continue
+		}
 		out = append(out, &ShopPrice{
 			ItemID: row.ItemID,
 			Silver: row.Silver,
