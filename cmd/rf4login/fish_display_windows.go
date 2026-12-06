@@ -24,6 +24,7 @@ const (
 	fishDisplaySnapshotPath = "/fish-display/snapshot"
 	fishDisplayHotkeyID     = 0x5246
 	fishDisplayNoRepeat     = 0x4000
+	fishDisplayLayerAlpha   = 0x2
 )
 
 type fishDisplaySnapshot struct {
@@ -174,12 +175,11 @@ var (
 	fishDisplayUnregisterKey  = fishDisplayUser32.NewProc("UnregisterHotKey")
 	fishDisplayDPI            = fishDisplayUser32.NewProc("GetDpiForWindow")
 	fishDisplayThreadDPI      = fishDisplayUser32.NewProc("SetThreadDpiAwarenessContext")
-	fishDisplayOpacity        = fishDisplayUser32.NewProc("SetLayeredWindowAttributes")
+	fishDisplayUpdateLayer    = fishDisplayUser32.NewProc("UpdateLayeredWindow")
 	fishDisplayFillRect       = fishDisplayUser32.NewProc("FillRect")
 	fishDisplayClass          = windows.StringToUTF16Ptr("RF4FishDisplay")
 	fishDisplayClassOnce      sync.Once
 	fishDisplayClassAvailable bool
-	fishDisplayWindows        sync.Map
 )
 
 func runFishDisplay(ctx context.Context, pid uint32, bridge *storeBridge, logf func(string, ...any)) {
@@ -194,7 +194,6 @@ func runFishDisplay(ctx context.Context, pid uint32, bridge *storeBridge, logf f
 	panel := &fishDisplayWindow{}
 	defer func() {
 		if panel.hwnd != 0 {
-			fishDisplayWindows.Delete(panel.hwnd)
 			win.DestroyWindow(panel.hwnd)
 		}
 	}()
@@ -360,15 +359,16 @@ func (p *fishDisplayWindow) show(game win.HWND, lines []fishDisplayLine) bool {
 	}
 	var current win.RECT
 	win.GetWindowRect(p.hwnd, &current)
-	if current != bounds || !win.IsWindowVisible(p.hwnd) {
-		if !win.SetWindowPos(p.hwnd, win.HWND_TOPMOST, bounds.Left, bounds.Top,
-			bounds.Right-bounds.Left, bounds.Bottom-bounds.Top, win.SWP_NOACTIVATE|win.SWP_SHOWWINDOW) {
+	visible := win.IsWindowVisible(p.hwnd)
+	if !visible || current != bounds || p.scale != dpi || p.col != columns || !slices.Equal(p.lines, lines) {
+		p.scale, p.col, p.lines = dpi, columns, lines
+		if !p.present(bounds) {
 			return false
 		}
 	}
-	if p.scale != dpi || p.col != columns || !slices.Equal(p.lines, lines) {
-		p.scale, p.col, p.lines = dpi, columns, lines
-		win.InvalidateRect(p.hwnd, nil, false)
+	if !visible {
+		return win.SetWindowPos(p.hwnd, win.HWND_TOPMOST, 0, 0, 0, 0,
+			win.SWP_NOACTIVATE|win.SWP_SHOWWINDOW|win.SWP_NOMOVE|win.SWP_NOSIZE)
 	}
 	return true
 }
@@ -386,12 +386,7 @@ func (p *fishDisplayWindow) create() bool {
 	}
 	p.hwnd = win.CreateWindowEx(win.WS_EX_NOACTIVATE|win.WS_EX_TOOLWINDOW|win.WS_EX_TRANSPARENT|win.WS_EX_LAYERED,
 		fishDisplayClass, windows.StringToUTF16Ptr("RF4 鱼显"), win.WS_POPUP, 0, 0, 0, 0, 0, 0, instance, nil)
-	if p.hwnd == 0 {
-		return false
-	}
-	fishDisplayWindows.Store(p.hwnd, p)
-	ok, _, _ := fishDisplayOpacity.Call(uintptr(p.hwnd), 0, 245, 0x2) // LWA_ALPHA
-	return ok != 0
+	return p.hwnd != 0
 }
 
 func fishDisplayWndProc(hwnd win.HWND, message uint32, wParam, lParam uintptr) uintptr {
@@ -400,36 +395,49 @@ func fishDisplayWndProc(hwnd win.HWND, message uint32, wParam, lParam uintptr) u
 		return ^uintptr(0) // HTTRANSPARENT
 	case win.WM_ERASEBKGND:
 		return 1
-	case win.WM_PAINT:
-		var paint win.PAINTSTRUCT
-		dc := win.BeginPaint(hwnd, &paint)
-		if panel, ok := fishDisplayWindows.Load(hwnd); ok && dc != 0 {
-			var rect win.RECT
-			win.GetClientRect(hwnd, &rect)
-			panel.(*fishDisplayWindow).paint(dc, rect)
-		}
-		win.EndPaint(hwnd, &paint)
-		return 0
 	}
 	return win.DefWindowProc(hwnd, message, wParam, lParam)
 }
 
-func (p *fishDisplayWindow) paint(dc win.HDC, rect win.RECT) {
-	if p.scale == 0 || rect.Right <= 0 || rect.Bottom <= 0 {
-		return
+// The layered window gets its pixels from a 32-bit DIB, independent of WM_PAINT.
+func (p *fishDisplayWindow) present(bounds win.RECT) bool {
+	dc := win.GetDC(0)
+	if dc == 0 {
+		return false
 	}
+	defer win.ReleaseDC(0, dc)
 	buf := win.CreateCompatibleDC(dc)
 	if buf == 0 {
-		return
+		return false
 	}
 	defer win.DeleteDC(buf)
-	image := win.CreateCompatibleBitmap(dc, rect.Right, rect.Bottom)
+	size := win.SIZE{CX: bounds.Right - bounds.Left, CY: bounds.Bottom - bounds.Top}
+	if size.CX <= 0 || size.CY <= 0 {
+		return false
+	}
+	header := win.BITMAPINFOHEADER{BiSize: uint32(unsafe.Sizeof(win.BITMAPINFOHEADER{})),
+		BiWidth: size.CX, BiHeight: -size.CY, BiPlanes: 1, BiBitCount: 32}
+	var pixels unsafe.Pointer
+	image := win.CreateDIBSection(dc, &header, win.DIB_RGB_COLORS, &pixels, 0, 0)
 	if image == 0 {
-		return
+		return false
 	}
 	defer win.DeleteObject(win.HGDIOBJ(image))
 	oldImage := win.SelectObject(buf, win.HGDIOBJ(image))
+	if oldImage == 0 {
+		return false
+	}
 	defer win.SelectObject(buf, oldImage)
+	p.paint(buf, win.RECT{Right: size.CX, Bottom: size.CY})
+	dst, src := win.POINT{X: bounds.Left, Y: bounds.Top}, win.POINT{}
+	blend := win.BLENDFUNCTION{SourceConstantAlpha: 245}
+	ok, _, _ := fishDisplayUpdateLayer.Call(uintptr(p.hwnd), uintptr(dc),
+		uintptr(unsafe.Pointer(&dst)), uintptr(unsafe.Pointer(&size)), uintptr(buf),
+		uintptr(unsafe.Pointer(&src)), 0, uintptr(unsafe.Pointer(&blend)), fishDisplayLayerAlpha)
+	return ok != 0
+}
+
+func (p *fishDisplayWindow) paint(buf win.HDC, rect win.RECT) {
 	px := func(n int32) int32 { return n * p.scale / 96 }
 	fill := func(box win.RECT, color win.COLORREF) {
 		brush := win.CreateBrushIndirect(&win.LOGBRUSH{LbColor: color})
@@ -498,5 +506,4 @@ func (p *fishDisplayWindow) paint(dc win.HDC, rect win.RECT) {
 		}
 		draw(line.detail, win.RECT{Left: split + px(6), Top: y, Right: right, Bottom: y + px(28)}, color, win.DT_RIGHT)
 	}
-	win.BitBlt(dc, 0, 0, rect.Right, rect.Bottom, buf, 0, 0, win.SRCCOPY)
 }

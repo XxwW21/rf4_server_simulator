@@ -5,12 +5,14 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/lxn/win"
+	"golang.org/x/sys/windows"
 )
 
 func TestFishDisplayPermissionAndRowLabels(t *testing.T) {
@@ -60,6 +62,37 @@ func TestFishDisplayHandlesQueuedF7WhileGameHasFocus(t *testing.T) {
 	}
 	if !key.hotkey(event, true) || key.want {
 		t.Fatal("the next F7 event did not close the panel")
+	}
+}
+
+func TestFishDisplaySubmitsNativeLayerAndRestoresVisibility(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	host := win.CreateWindowEx(win.WS_EX_TOOLWINDOW, windows.StringToUTF16Ptr("Static"), nil,
+		win.WS_POPUP, -30000, -30000, 800, 400, 0, 0, win.GetModuleHandle(nil), nil)
+	if host == 0 {
+		t.Fatal("could not create an offscreen host window")
+	}
+	defer win.DestroyWindow(host)
+	panel := &fishDisplayWindow{}
+	defer func() {
+		if panel.hwnd != 0 {
+			win.DestroyWindow(panel.hwnd)
+		}
+	}()
+	lines := []fishDisplayLine{{rod: "1 号竿", detail: "等口"}}
+	for _, state := range []string{"initial show", "same-content reshow"} {
+		if !panel.show(host, lines) || !win.IsWindowVisible(panel.hwnd) {
+			t.Fatalf("%s could not submit and show the composited layer", state)
+		}
+		var rect win.RECT
+		if !win.GetClientRect(panel.hwnd, &rect) || rect.Right == 0 || rect.Bottom == 0 {
+			t.Fatalf("%s lost the layer dimensions: %+v", state, rect)
+		}
+		panel.hide()
+		if win.IsWindowVisible(panel.hwnd) {
+			t.Fatalf("%s left the layer visible after hiding", state)
+		}
 	}
 }
 
