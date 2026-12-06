@@ -369,7 +369,11 @@ func consumeItemQtyTx(ctx context.Context, tx *sql.Tx, row *store.Item, n int64)
 	if row == nil || row.GUID == "" {
 		return 0, errors.New("空材料")
 	}
-	have := stackCountTx(ctx, tx, row)
+	return consumeKnownItemQtyTx(ctx, tx, row, n, stackCountTx(ctx, tx, row))
+}
+
+// consumeKnownItemQtyTx 扣除事务内已读取的库存数量。
+func consumeKnownItemQtyTx(ctx context.Context, tx *sql.Tx, row *store.Item, n, have int64) (int64, error) {
 	if have < 1 {
 		have = 1
 	}

@@ -52,10 +52,41 @@ func TestMailLineTransferPreservesSentLength(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			send := economyTestCtx(srv, sender, proto.Args524(
-				proto.U32(recipient), proto.U32(uint32(tc.sent)), proto.Guid(source.GUID)))
-			if body, ok := hMailSendItem(send); !ok || len(body) == 0 || body[0] == 0x0f {
-				t.Fatalf("19/2 did not send attachment: ok=%v body=%x", ok, body)
+			if tc.legacySnapshot {
+				row, err := db.GetItemByGUID(ctx, source.GUID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				old, err := mailItemSnapshotFromRow(row, tc.sent, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := json.Marshal([]store.MailItem{old})
+				if err != nil {
+					t.Fatal(err)
+				}
+				tx, err := db.SQL.BeginTx(ctx, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer tx.Rollback()
+				if taken, err := consumeItemQtyTx(ctx, tx, row, tc.sent); err != nil || taken != tc.sent {
+					t.Fatalf("legacy sender debit: taken=%d err=%v", taken, err)
+				}
+				if _, err := tx.ExecContext(ctx, `
+					INSERT INTO mail(uid,sender,kind,text,items_json,attachment_snapshot_version,created_ts,read)
+					VALUES(?,?,1,'',?,?,0,0)`, recipient, sender, string(raw), mailItemSnapshotVersion); err != nil {
+					t.Fatal(err)
+				}
+				if err := tx.Commit(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				send := economyTestCtx(srv, sender, proto.Args524(
+					proto.U32(recipient), proto.U32(uint32(tc.sent)), proto.Guid(source.GUID)))
+				if body, ok := hMailSendItem(send); !ok || len(body) == 0 || body[0] == 0x0f {
+					t.Fatalf("19/2 did not send attachment: ok=%v body=%x", ok, body)
+				}
 			}
 			var id int64
 			var raw string
@@ -69,17 +100,6 @@ func TestMailLineTransferPreservesSentLength(t *testing.T) {
 			}
 			if attachment[0].Qty != tc.sent || attachment[0].GUID != source.GUID {
 				t.Fatalf("mail metadata did not retain the sent length and source identity")
-			}
-			if tc.legacySnapshot {
-				// Old mails stored the full pre-send wire fields alongside the correct Qty.
-				attachment[0].FieldsJSON = source.FieldsJSON
-				data, err := json.Marshal(attachment)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := db.SQL.ExecContext(ctx, "UPDATE mail SET items_json=? WHERE id=?", string(data), id); err != nil {
-					t.Fatal(err)
-				}
 			}
 
 			accept := economyTestCtx(srv, recipient, proto.Args524(proto.Guid(mailIDToGUID(id))))

@@ -235,9 +235,13 @@ func setTreeQty(tree *proto.Value, qty int64) {
 
 const mailItemSnapshotVersion int64 = 1
 
+func mailAttachmentUsesLength(category int64) bool {
+	return category == gearCatLine || category == gearCatLeaderWire
+}
+
 // 计件物品和按米寄出的线材共享数量槽，线材仍按独立线轴入包。
 func mailAttachmentUsesQuantity(category int64) bool {
-	return countableCategories[category] || category == gearCatLine || category == gearCatLeaderWire
+	return countableCategories[category] || mailAttachmentUsesLength(category)
 }
 
 // mailItemSnapshotFromRow 在寄件事务内复制源实例属性，并同步本次寄出的件数或米数。
@@ -395,13 +399,6 @@ func hMailSendItem(ctx *Ctx) ([]byte, bool) {
 		body, _ := proto.EncodeValue(out, ctx.Sess.Table())
 		return body, true
 	}
-	have := srv.stackCountOf(cctx, row)
-	if have < 1 {
-		have = 1
-	}
-	if count > have {
-		count = have
-	}
 	snapshot, _ := srv.ItemToTree(cctx, row)
 
 	tx, err := beginEconomyTx(cctx, srv.DB)
@@ -410,29 +407,50 @@ func hMailSendItem(ctx *Ctx) ([]byte, bool) {
 		return []byte{0x0F}, true
 	}
 	defer func() { _ = tx.Rollback() }()
+	// 先取得写锁，再读取待寄的库存，避免并发修改后升级事务失败。
+	if _, err := tx.ExecContext(cctx, `UPDATE item SET uid=uid WHERE guid=? AND uid=?`, guids[0], uid); err != nil {
+		ctx.Log.Warn("19/2 锁定寄件失败", "err", err)
+		return []byte{0x0F}, true
+	}
 	locked, err := getOwnedItemTx(cctx, tx, uid, guids[0])
 	if err != nil || locked.Container != "backpack" {
 		body, _ := proto.EncodeValue(out, ctx.Sess.Table())
 		return body, true
-	}
-	reallyHave := stackCountTx(cctx, tx, locked)
-	if reallyHave < 1 {
-		reallyHave = 1
-	}
-	if count > reallyHave {
-		count = reallyHave
 	}
 	def, err := itemDefByItemIDTx(cctx, tx, locked.ItemID)
 	if err != nil {
 		ctx.Log.Warn("19/2 读取寄件定义失败", "item", locked.ItemID, "err", err)
 		return []byte{0x0F}, true
 	}
+	var have int64
+	if mailAttachmentUsesLength(def.Category) {
+		fields, err := FieldsFromJSON(locked.FieldsJSON)
+		if err != nil {
+			ctx.Log.Warn("19/2 读取线轴长度失败", "err", err)
+			return []byte{0x0F}, true
+		}
+		have = locked.Qty
+		if length, ok := itemStackQtyValue(locked.WireClass, fields); ok {
+			have = int64(length)
+		}
+		if have <= 0 {
+			ctx.ReplyFailure("System.ArgumentException", "线轴没有可寄出的长度")
+			return nil, true
+		}
+		// 游戏内默认寄出一个物品。单卷的默认数量是 1，实际扣除剩余米数。
+		if count == 1 {
+			count = have
+		}
+	} else {
+		have = stackCountTx(cctx, tx, locked)
+	}
+	count = min(count, have)
 	mailItem, err := mailItemSnapshotFromRow(locked, count, mailAttachmentUsesQuantity(def.Category))
 	if err != nil {
 		ctx.Log.Warn("19/2 抓取物品快照失败", "guid", locked.GUID, "err", err)
 		return []byte{0x0F}, true
 	}
-	got, err := consumeItemQtyTx(cctx, tx, locked, count)
+	got, err := consumeKnownItemQtyTx(cctx, tx, locked, count, have)
 	if err != nil || got != count {
 		ctx.Log.Warn("19/2 扣除寄件失败", "guid", guids[0], "err", err, "got", got)
 		return []byte{0x0F}, true
@@ -458,8 +476,17 @@ func hMailSendItem(ctx *Ctx) ([]byte, bool) {
 		return []byte{0x0F}, true
 	}
 	srv.notifyMail(cctx, toUID, mailID)
-	if locked.Qty == 0 {
-		ctx.Sess.Push4_21([]string{locked.GUID})
+	refresh := func() {
+		if locked.Qty == 0 {
+			ctx.Sess.Push4_21([]string{locked.GUID})
+		} else {
+			ctx.Sess.Push4_22ItemGUIDs([]string{locked.GUID})
+		}
+	}
+	if ctx.ExpectResponse {
+		ctx.AfterResponse(refresh)
+	} else {
+		refresh()
 	}
 	if snapshot != nil {
 		setTreeQty(snapshot, count)
