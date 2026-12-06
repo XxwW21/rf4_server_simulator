@@ -104,7 +104,9 @@ function installStorePatch(settings) {
   async function connect(event) {
     const conn = await Socket.connect({ host: '127.0.0.1', port: settings.port });
     try {
-      await write(conn, JSON.stringify({ ...event, key: settings.key }) + '\n');
+      const line = JSON.stringify({ ...event, key: settings.key })
+        .replace(/[\u007f-\uffff]/g, char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'));
+      await write(conn, line + '\n');
       return conn;
     } catch (error) {
       await conn.close();
@@ -116,9 +118,9 @@ function installStorePatch(settings) {
     return conn.output.writeAll(Uint8Array.from(value, char => char.charCodeAt(0)).buffer);
   }
 
-  async function read(conn) {
+  async function read(conn, limit = 4096) {
     const bytes = [];
-    while (bytes.length < 4096) {
+    for (;;) {
       const chunk = new Uint8Array(await conn.input.read(512));
       if (chunk.length === 0) throw Error('游戏商店连接已关闭');
       for (const byte of chunk) {
@@ -126,10 +128,10 @@ function installStorePatch(settings) {
           const text = decodeURIComponent(bytes.map(x => '%' + x.toString(16).padStart(2, '0')).join(''));
           return JSON.parse(text);
         }
+        if (bytes.length === limit) throw Error('本地连接响应过长');
         bytes.push(byte);
       }
     }
-    throw Error('游戏商店响应过长');
   }
 
   async function checkout(event) {
@@ -162,6 +164,26 @@ function installStorePatch(settings) {
       });
     } catch (error) {
       console.error('福袋地图补丁: ' + error);
+    }
+  }
+
+  if (settings.fishDisplay) {
+    const report = message => {
+      console.log('原生鱼情 ' + message);
+      void connect({ fishDisplayDiagnostic: message.slice(0, 400) })
+        .then(conn => conn.close()).catch(() => {});
+    };
+    try {
+      installFishDisplayHUD(async () => {
+        const conn = await connect({ fishDisplay: true });
+        try {
+          return await read(conn, 64 * 1024);
+        } finally {
+          await conn.close();
+        }
+      }, report);
+    } catch (error) {
+      report('初始化失败：' + error.message);
     }
   }
 

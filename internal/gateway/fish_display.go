@@ -20,6 +20,7 @@ type fishDisplayCatch struct {
 	State   string `json:"state"`
 	Name    string `json:"name,omitempty"`
 	WeightG uint32 `json:"weightG,omitempty"`
+	Grade   uint32 `json:"grade,omitempty"`
 	Stamina *uint8 `json:"stamina,omitempty"`
 }
 
@@ -185,6 +186,8 @@ func fishDisplayRods(ctx context.Context, db *store.DB, session *clientSession, 
 				item.Name = i18n.FishName("zh", entry.Species, "")
 				if entry.Prop != "" {
 					item.Name, item.WeightG = "福袋", 0
+				} else if entry.grade == 3 || entry.grade == 4 {
+					item.Grade = entry.grade
 				}
 				if entry.landed {
 					item.State = "landed"

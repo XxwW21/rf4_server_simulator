@@ -125,15 +125,15 @@ func TestFishDisplayMembershipAndMultipleRods(t *testing.T) {
 	if rods := get(secret, http.StatusOK); rods[0].State != "waiting" || rods[1].State != "waiting" {
 		t.Fatalf("both casts should be waiting: %+v", rods)
 	}
-	push := func(rod, guid, species string, grams uint32) {
+	push := func(rod, guid, species string, grams, grade uint32) {
 		t.Helper()
 		value := wiregen.MustMakeObj("fgogccpglhb", map[int]*proto.Value{
-			0: proto.Guid(guid), 1: proto.StrVal(species), 3: proto.F32(0.75), 4: proto.U32(grams), 23: proto.Guid(guid),
+			0: proto.Guid(guid), 1: proto.StrVal(species), 2: proto.U32(grade), 3: proto.F32(0.75), 4: proto.U32(grams), 23: proto.Guid(guid),
 		})
 		self.presenceFish.response(presenceFishTestRequest(t, 3, 14, 14, 1, proto.Guid(rod), value))
 	}
-	push(presenceTestRod, presenceTestFish, "a.sleeper", 1234)
-	push(presenceTestOtherRod, presenceTestOtherFish, "c.roach", 567)
+	push(presenceTestRod, presenceTestFish, "a.sleeper", 1234, 3)
+	push(presenceTestOtherRod, presenceTestOtherFish, "c.roach", 567, 4)
 	presenceFishTestReport(t, &self.presenceFish, presenceTestRod, presenceTestFish, 6)
 	if rods := get(secret, http.StatusOK); rods[0].Fish[0] != (fishDisplayCatch{State: "bite"}) {
 		t.Fatalf("accepting the fish entity revealed an unhooked fish: %+v", rods)
@@ -145,7 +145,7 @@ func TestFishDisplayMembershipAndMultipleRods(t *testing.T) {
 	self.presenceFish.response(proto.BuildRequestEnvelope(3, 4, 22, append(mounted, 1)))
 	rods := get(secret, http.StatusOK)
 	if len(rods) != 2 || len(rods[0].Fish) != 1 || len(rods[1].Fish) != 1 ||
-		rods[0].Fish[0] != (fishDisplayCatch{State: "hooked", Name: "葛氏鲈塘鳢", WeightG: 1234}) ||
+		rods[0].Fish[0] != (fishDisplayCatch{State: "hooked", Name: "葛氏鲈塘鳢", WeightG: 1234, Grade: 3}) ||
 		rods[1].Fish[0] != (fishDisplayCatch{State: "bite"}) {
 		t.Fatalf("wrong per-rod snapshot: %+v", rods)
 	}
@@ -169,7 +169,7 @@ func TestFishDisplayMembershipAndMultipleRods(t *testing.T) {
 	}
 	strike := wiregen.MustMakeObj("ogcmpcbkgep", nil)
 	self.presenceFish.request(presenceFishTestRequest(t, 5, 14, 11, 1, proto.Guid(presenceTestOtherRod), proto.Guid(presenceTestOtherFish), strike))
-	if rods := get(secret, http.StatusOK); rods[1].Fish[0].State != "hooked" || rods[1].Fish[0].WeightG != 567 {
+	if rods := get(secret, http.StatusOK); rods[1].Fish[0].State != "hooked" || rods[1].Fish[0].WeightG != 567 || rods[1].Fish[0].Grade != 4 {
 		t.Fatalf("strike did not update its rod: %+v", rods)
 	}
 	caught := wiregen.MustMakeObj("ecknbkpeeji", map[int]*proto.Value{16: proto.Guid(presenceTestOtherFish)})

@@ -32,7 +32,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-//go:embed store_patch.js gift_pond.js lucky_bag_*.js profile_nickname.js player_presence_*.js player_presence_*_assets.json patchpayload
+//go:embed store_patch.js gift_pond.js fish_display_hud.js lucky_bag_*.js profile_nickname.js player_presence_*.js player_presence_*_assets.json patchpayload
 var storePatchAssets embed.FS
 
 const storePatchFolder = "RF4补丁包"
@@ -93,6 +93,7 @@ func prepareStorePatch(gamePath string) (*storePatch, error) {
 		"lucky_bag_confirm.js",
 		"lucky_bag_result.js",
 		"gift_pond.js",
+		"fish_display_hud.js",
 		"profile_nickname.js",
 		"player_presence_patch.js", "player_presence_motion.js", "player_presence_animation.js",
 		"player_presence_visuals.js", "player_presence_rods.js", "player_presence_objects.js",
@@ -232,6 +233,7 @@ func (p *storePatch) attach(ctx context.Context, gamePID int, b *storeBridge, lo
 	settings, err := json.Marshal(map[string]any{
 		"port": b.listener.Addr().(*net.TCPAddr).Port, "key": b.key, "playerPresence": p.supportedAssembly,
 		"gameData": p.gameData, "luckyBagConfirm": p.supportedAssembly, "profileNickname": p.supportedAssembly,
+		"fishDisplay": p.supportedAssembly,
 	})
 	if err != nil {
 		return err
@@ -280,16 +282,18 @@ func (b *storeBridge) handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	var event struct {
-		Key                string
-		Ready              bool
-		SKU                string
-		Quantity           int64
-		Window             string
-		Presence           json.RawMessage
-		PresenceLevel      string
-		PresenceWorld      bool
-		PresenceDiagnostic string
-		GiftPond           bool
+		Key                   string
+		Ready                 bool
+		SKU                   string
+		Quantity              int64
+		Window                string
+		Presence              json.RawMessage
+		PresenceLevel         string
+		PresenceWorld         bool
+		PresenceDiagnostic    string
+		GiftPond              bool
+		FishDisplay           bool
+		FishDisplayDiagnostic string
 	}
 	if json.Unmarshal(line, &event) != nil || subtle.ConstantTimeCompare([]byte(event.Key), []byte(b.key)) != 1 {
 		return
@@ -310,6 +314,16 @@ func (b *storeBridge) handle(ctx context.Context, conn net.Conn) {
 	}
 	if event.GiftPond {
 		b.giftPondStatus(ctx, conn)
+		return
+	}
+	if event.FishDisplay {
+		b.fishDisplay(ctx, conn)
+		return
+	}
+	if event.FishDisplayDiagnostic != "" {
+		if b.logf != nil {
+			b.logf("原生鱼情 %.400q", event.FishDisplayDiagnostic)
+		}
 		return
 	}
 	handle, err := strconv.ParseUint(event.Window, 0, 64)

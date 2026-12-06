@@ -39,6 +39,7 @@ type presenceFightEntry struct {
 	hook         string
 	sequence     uint64
 	weightG      uint32
+	grade        uint32
 	acknowledged bool
 	hooked       bool
 	landed       bool
@@ -225,10 +226,11 @@ func (s *presenceFishState) push(env *proto.Envelope) {
 	if rod == "" || presenceFishObjectID(value) != 27 || value.FieldCount() <= 22 {
 		return
 	}
-	guid, species, length, weight, variant, hook := value.Field(0), value.Field(1), value.Field(3), value.Field(4), value.Field(22), value.Field(23)
+	guid, species, grade := value.Field(0), value.Field(1), value.Field(2)
+	length, weight, variant, hook := value.Field(3), value.Field(4), value.Field(22), value.Field(23)
 	entry := presenceFightEntry{rod: rod, presenceFightFish: presenceFightFish{
 		GUID: nonzeroPresenceFishGUID(guid.GuidHex()), Species: species.StrOr(), Length: float64(math.Float32frombits(length.U32())),
-	}, hook: nonzeroPresenceFishGUID(hook.GuidHex()), weightG: weight.U32()}
+	}, hook: nonzeroPresenceFishGUID(hook.GuidHex()), weightG: weight.U32(), grade: grade.U32()}
 	if entry.GUID == "" || !presenceFishKey.MatchString(entry.Species) ||
 		math.IsNaN(entry.Length) || math.IsInf(entry.Length, 0) || entry.Length <= 0 {
 		return
