@@ -1,4 +1,4 @@
-/* global Process, Interceptor, NativeFunction, Socket, Memory, ptr, initializePresenceAnimation, initializePresenceRods, initializePresenceVisuals, initializePresenceObjects, initializePresencePlacedRods, initializePresenceNameplates, initializePresenceMarineBoats, initializePresenceLandVehicles, initializePresenceFishing, initializePresenceTools, initializePresenceReels, initializePresenceBobbers, updatePresenceMotion, presenceMotionPose, presenceYaw, presenceBoatLocalPose, presenceBoatWorldPose, presenceRentalBoatStance, presenceMapPose */
+/* global simplifyPresenceLine, presenceLegacyLineLimit, Process, Interceptor, NativeFunction, Socket, Memory, ptr, initializePresenceAnimation, initializePresenceRods, initializePresenceVisuals, initializePresenceObjects, initializePresencePlacedRods, initializePresenceNameplates, initializePresenceMarineBoats, initializePresenceLandVehicles, initializePresenceFishing, initializePresenceTools, initializePresenceReels, initializePresenceBobbers, updatePresenceMotion, presenceMotionPose, presenceYaw, presenceBoatLocalPose, presenceBoatWorldPose, presenceRentalBoatStance, presenceMapPose */
 
 // GameAssembly 4.0.25034, checked by the launcher before enabling this module.
 function installPlayerPresence(settings) {
@@ -34,7 +34,7 @@ function installPlayerPresence(settings) {
   let mapMarkers = emptyMapMarkers;
   let objectsAllowed = false, objectsInitialized = false, objectSamplingFailed = false, objectRenderingFailed = false;
   let fishingAllowed = false, bottomLeaderAllowed = false, fishingInitialized = false, fishingSamplingFailed = false, activeFight = false;
-  let aboard = false;
+  let aboard = false, detailedFishingLines = false;
   let nextSampleAt = 0, nextRenderAt = 0, lastSent, retryAt = 0, neighbors = false, remoteScene, sceneGeneration = 0;
   let nextTimingLog = 0;
   const actors = new Map();
@@ -378,7 +378,7 @@ function installPlayerPresence(settings) {
     remoteScene = heldModel = undefined;
     aboard = neighbors = activeFight = false;
     animationAllowed = nativeAnimationAllowed = rodAllowed = toolsAllowed = handGearAllowed = objectsAllowed = fishingAllowed = false;
-    bottomLeaderAllowed = false;
+    bottomLeaderAllowed = detailedFishingLines = false;
     landingGripAllowed = rentalGaffAllowed = groundbaitBallAllowed = lureBranchesAllowed = false;
     lureBranchSlots = undefined;
     tackleAllowed = terminalAllowed = false;
@@ -738,9 +738,14 @@ function installPlayerPresence(settings) {
     const tool = toolsAllowed && unity.tools?.accepts(pose.tool, handGearAllowed, landingGripAllowed, rentalGaffAllowed, groundbaitBallAllowed)
       ? pose.tool : undefined;
     const negotiatedFishing = sample => {
-      if (!sample?.bottomLeader || bottomLeaderAllowed) return sample;
+      if (!sample) return;
+      const bounded = points => detailedFishingLines || !points || points.length <= presenceLegacyLineLimit
+        ? points : simplifyPresenceLine(points, presenceLegacyLineLimit);
       const { line, belowFloat, fish } = sample;
-      if (line || belowFloat || fish) return { line, belowFloat, fish };
+      const bottomLeader = bottomLeaderAllowed ? bounded(sample.bottomLeader) : undefined;
+      if (line || belowFloat || bottomLeader || fish) {
+        return { line: bounded(line), belowFloat: bounded(belowFloat), bottomLeader, fish };
+      }
     };
     const negotiatedTerminal = parts => {
       if (!terminalAllowed) return;
@@ -756,7 +761,7 @@ function installPlayerPresence(settings) {
       const terminal = negotiatedTerminal(object.terminal);
       if ((!groundRestAllowed && object.groundRest) || (!placedReelAllowed && object.reel) ||
           terminal !== object.terminal || (!placedLineAllowed && object.fishing) ||
-          (!bottomLeaderAllowed && object.fishing?.bottomLeader) || (!rackHeightAllowed && object.rackHeight)) {
+          (!detailedFishingLines && object.fishing) || (!bottomLeaderAllowed && object.fishing?.bottomLeader) || (!rackHeightAllowed && object.rackHeight)) {
         return { ...object, groundRest: groundRestAllowed ? object.groundRest : undefined,
           reel: placedReelAllowed ? object.reel : undefined, terminal,
           fishing: placedLineAllowed ? negotiatedFishing(object.fishing) : undefined,
@@ -789,6 +794,7 @@ function installPlayerPresence(settings) {
       vehicleDisplay: vehicleAllowed && (unity.marineBoats || unity.landVehicles) ? true : undefined,
       tackleDisplay: tackleAllowed && (unity.reels || unity.bobbers || unity.terminal) ? true : undefined, tackle,
       fishingVisuals: fishingAllowed && unity.fishing ? true : undefined,
+      detailedFishingLines: detailedFishingLines ? true : undefined,
       fishing: fishingAllowed ? negotiatedFishing(pose.fishing) : undefined };
     const request = JSON.stringify({ key: settings.key, presenceLevel: level, presenceWorld: level === presenceNorthSea, presence }) + '\n';
     polling = true;
@@ -830,6 +836,7 @@ function installPlayerPresence(settings) {
           if (snapshot.sceneObjects === true) objectsAllowed = true;
           rackHeightAllowed = snapshot.sceneObjects === true && snapshot.rackHeightDisplay === true;
           fishingAllowed = snapshot.fishingVisuals === true;
+          detailedFishingLines = fishingAllowed && snapshot.detailedFishingLines === true;
           bottomLeaderAllowed = fishingAllowed && snapshot.bottomLeaderDisplay === true;
           placedLineAllowed = gearDetails && fishingAllowed && snapshot.placedLineDisplay === true;
           activeFight = snapshot.activeFight === true;

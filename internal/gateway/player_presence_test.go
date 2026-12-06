@@ -62,6 +62,7 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 			PlacedReelDisplay     bool             `json:"placedReelDisplay"`
 			PlacedLineDisplay     bool             `json:"placedLineDisplay"`
 			BottomLeaderDisplay   bool             `json:"bottomLeaderDisplay"`
+			DetailedFishingLines  bool             `json:"detailedFishingLines"`
 			TerminalDisplay       bool             `json:"terminalDisplay"`
 			LureBranchesDisplay   bool             `json:"lureBranchesDisplay"`
 			LureBranchSlots       []string         `json:"lureBranchSlots"`
@@ -72,7 +73,7 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 			Aboard                bool             `json:"aboard"`
 			Objects               []presenceObject `json:"objects"`
 		}
-		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.Peers == nil || result.Objects == nil || !result.FishingAnimation || !result.NativeAnimation || !result.SceneObjects || !result.FishingVisuals || !result.ToolDisplay || !result.HandGearDisplay || !result.GroundbaitBallDisplay || !result.RentalGaff || !result.TackleDisplay || !result.GearDetails || !result.GroundRestDisplay || !result.RackHeightDisplay || !result.PlacedReelDisplay || !result.PlacedLineDisplay || !result.BottomLeaderDisplay || !result.TerminalDisplay || !result.LureBranchesDisplay || !result.VehicleDisplay {
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.Peers == nil || result.Objects == nil || !result.FishingAnimation || !result.NativeAnimation || !result.SceneObjects || !result.FishingVisuals || !result.ToolDisplay || !result.HandGearDisplay || !result.GroundbaitBallDisplay || !result.RentalGaff || !result.TackleDisplay || !result.GearDetails || !result.GroundRestDisplay || !result.RackHeightDisplay || !result.PlacedReelDisplay || !result.PlacedLineDisplay || !result.BottomLeaderDisplay || !result.DetailedFishingLines || !result.TerminalDisplay || !result.LureBranchesDisplay || !result.VehicleDisplay {
 			t.Fatalf("invalid presence reply: %s (%v)", response.Body.String(), err)
 		}
 		if !slices.Equal(result.LureBranchSlots, []string{"rootRing", "spinnerBlade", "swivelSpoon",
@@ -431,6 +432,33 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 		if sample := observer(0); sample == nil || sample.Fish != nil {
 			t.Fatalf("ended fish was not removed from an already published pose: %+v", sample)
 		}
+		const detailFlag = `,"detailedFishingLines":true`
+		detailed := make([][]float64, playerPresenceMaxLinePoints)
+		for i := range detailed {
+			detailed[i] = []float64{float64(10 + i), 2, 3}
+		}
+		detailed[4][1] = 5
+		withDetailedLine := func(points [][]float64, detail string) string {
+			t.Helper()
+			lineJSON, err := json.Marshal(points)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return withFishing(held, detail+`,"fishing":{"line":`+string(lineJSON)+`}`)
+		}
+		call(http.MethodPost, "https", secondSecret, withDetailedLine(detailed, ""), http.StatusBadRequest)
+		call(http.MethodPost, "https", secondSecret, withDetailedLine(append(detailed, []float64{26, 2, 3}), detailFlag), http.StatusBadRequest)
+		call(http.MethodPost, "https", secondSecret, withDetailedLine(detailed, detailFlag), http.StatusOK)
+		if sample := observer(0); sample == nil || len(sample.Line) > playerPresenceLegacyLinePoints ||
+			sample.Line[0][0] != 10 || sample.Line[len(sample.Line)-1][0] != 25 ||
+			!slices.ContainsFunc(sample.Line, func(point []float64) bool { return point[0] == 14 && point[1] == 5 }) {
+			t.Fatalf("legacy observer lost the endpoints or strongest bend: %+v", sample)
+		}
+		_, detailPeers := call(http.MethodPost, "https", firstSecret, withFishing(valid, detailFlag), http.StatusOK)
+		if len(detailPeers) != 1 || detailPeers[0].Fishing == nil || len(detailPeers[0].Fishing.Line) != playerPresenceMaxLinePoints {
+			t.Fatalf("modern observer did not receive the original detailed line: %+v", detailPeers)
+		}
+
 		const leaderFlag = `,"bottomLeaderDisplay":true`
 		const bottomLeader = `,"bottomLeader":[[40,0,5],[40,-1.5,5]]`
 		const leaderLine = `,"fishing":{` + line + bottomLeader + `}`
@@ -819,6 +847,30 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 		call(http.MethodPost, "https", secondSecret, withPlacedLines(placedPose(publisher,
 			strings.Replace(groundFishing, "[33,0,3]", "[34,0,3]", 1), rackFishing)), http.StatusOK)
 		checkPlacedLines(observer, 34)
+
+		detailedRackPoints := make([][]float64, playerPresenceMaxLinePoints)
+		for i := range detailedRackPoints {
+			detailedRackPoints[i] = []float64{float64(9 + i), float64(i % 3), 3}
+		}
+		wire, err := json.Marshal(detailedRackPoints)
+		if err != nil {
+			t.Fatal(err)
+		}
+		detailedRack := strings.Replace(rackFishing, "[[9,2.8,3],[35,-4,3]]", string(wire), 1)
+		withDetail := func(body string) string {
+			return strings.TrimSuffix(body, "}") + `,"detailedFishingLines":true}`
+		}
+		call(http.MethodPost, "https", secondSecret, withPlacedLines(placedPose(publisher, detailedRack)), http.StatusBadRequest)
+		call(http.MethodPost, "https", secondSecret, withDetail(withPlacedLines(placedPose(publisher, detailedRack))), http.StatusOK)
+		call(http.MethodPost, "https", firstSecret, withPlacedLines(observer), http.StatusOK)
+		if len(objects) != 1 || objects[0].Fishing == nil || len(objects[0].Fishing.Line) > playerPresenceLegacyLinePoints ||
+			objects[0].Fishing.Line[0][0] != 9 {
+			t.Fatalf("legacy observer did not receive the adapted mounted line: %s", lastSnapshot)
+		}
+		call(http.MethodPost, "https", firstSecret, withDetail(withPlacedLines(observer)), http.StatusOK)
+		if len(objects) != 1 || objects[0].Fishing == nil || len(objects[0].Fishing.Line) != playerPresenceMaxLinePoints {
+			t.Fatalf("modern observer did not receive the detailed mounted line: %s", lastSnapshot)
+		}
 		withBottomLeader := func(body string) string {
 			return strings.TrimSuffix(withPlacedLines(body), "}") + `,"bottomLeaderDisplay":true}`
 		}

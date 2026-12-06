@@ -115,6 +115,7 @@ type presencePeer struct {
 	PlacedReelDisplay     bool                     `json:"-"`
 	PlacedLineDisplay     bool                     `json:"-"`
 	BottomLeaderDisplay   bool                     `json:"-"`
+	DetailedFishingLines  bool                     `json:"-"`
 	TerminalDisplay       bool                     `json:"-"`
 	LureBranchesDisplay   bool                     `json:"-"`
 	VehicleDisplay        bool                     `json:"-"`
@@ -213,6 +214,7 @@ func decodePresencePose(w http.ResponseWriter, r *http.Request) (presencePeer, s
 		PlacedReelDisplay     bool                     `json:"placedReelDisplay"`
 		PlacedLineDisplay     bool                     `json:"placedLineDisplay"`
 		BottomLeaderDisplay   bool                     `json:"bottomLeaderDisplay"`
+		DetailedFishingLines  bool                     `json:"detailedFishingLines"`
 		TerminalDisplay       bool                     `json:"terminalDisplay"`
 		LureBranchesDisplay   bool                     `json:"lureBranchesDisplay"`
 		VehicleDisplay        bool                     `json:"vehicleDisplay"`
@@ -227,7 +229,7 @@ func decodePresencePose(w http.ResponseWriter, r *http.Request) (presencePeer, s
 			Parameters presenceAnimationParameters `json:"parameters"`
 		} `json:"animation"`
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 12*1024))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 20*1024))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&body); err != nil {
 		return presencePeer{}, "", err
@@ -249,8 +251,8 @@ func decodePresencePose(w http.ResponseWriter, r *http.Request) (presencePeer, s
 		RackHeightDisplay: body.RackHeightDisplay,
 		PlacedReelDisplay: body.PlacedReelDisplay, PlacedLineDisplay: body.PlacedLineDisplay, TerminalDisplay: body.TerminalDisplay,
 		LureBranchesDisplay: body.LureBranchesDisplay,
-		BottomLeaderDisplay: body.BottomLeaderDisplay,
-		VehicleDisplay:      body.VehicleDisplay, MapMarkers: body.MapMarkers}
+		BottomLeaderDisplay: body.BottomLeaderDisplay, DetailedFishingLines: body.DetailedFishingLines,
+		VehicleDisplay: body.VehicleDisplay, MapMarkers: body.MapMarkers}
 	if tackle := body.Tackle; tackle != nil {
 		if !pose.LureBranchesDisplay {
 			tackle.Terminal = terminalPartsWithoutBranches(tackle.Terminal)
@@ -299,7 +301,7 @@ func decodePresencePose(w http.ResponseWriter, r *http.Request) (presencePeer, s
 		if !pose.LureBranchesDisplay {
 			object.Terminal = terminalPartsWithoutBranches(object.Terminal)
 		}
-		if !object.valid() || seen[object.ID] || object.Kind == "setRod" && !body.GearDetails ||
+		if !object.valid() || object.Fishing != nil && !object.Fishing.withinPointLimit(pose.linePointLimit()) || seen[object.ID] || object.Kind == "setRod" && !body.GearDetails ||
 			object.GroundRest != nil && !body.GroundRestDisplay || object.Reel != nil && !body.PlacedReelDisplay ||
 			len(object.RackHeight) != 0 && !body.RackHeightDisplay ||
 			object.Fishing != nil && (!body.PlacedLineDisplay || !body.FishingVisuals ||
@@ -514,11 +516,7 @@ func (p *playerPresence) visible(ctx context.Context, scope presenceScope, sampl
 				object.Reel = nil
 			}
 			if object.Fishing != nil {
-				if !origin.BottomLeaderDisplay && len(object.Fishing.BottomLeader) != 0 {
-					withoutLeader := *object.Fishing
-					withoutLeader.BottomLeader = nil
-					object.Fishing = &withoutLeader
-				}
+				object.Fishing = object.Fishing.forObserver(origin, true)
 				if !origin.PlacedLineDisplay || !origin.FishingVisuals || placedLines >= playerPresenceMaxPlacedLines ||
 					object.Fishing.empty() || object.distanceSquared(origin) > playerPresenceFishingRange*playerPresenceFishingRange {
 					object.Fishing = nil
@@ -662,6 +660,7 @@ func (p *playerPresence) serve(w http.ResponseWriter, r *http.Request) {
 		Peers                 []presencePeer   `json:"peers"`
 		FishingAnimation      bool             `json:"fishingAnimation"`
 		FishingVisuals        bool             `json:"fishingVisuals"`
+		DetailedFishingLines  bool             `json:"detailedFishingLines"`
 		ActiveFight           bool             `json:"activeFight,omitempty"`
 		NativeAnimation       bool             `json:"nativeAnimation"`
 		HeldRod               string           `json:"heldRod,omitempty"`
@@ -690,7 +689,7 @@ func (p *playerPresence) serve(w http.ResponseWriter, r *http.Request) {
 		MapMarkers bool                 `json:"mapMarkers"`
 		Markers    *[]presenceMapMarker `json:"markers,omitempty"`
 	}{SelfUID: pose.UID, Peers: peers, FishingAnimation: true, FishingVisuals: true, NativeAnimation: true, HeldRod: selfRod, RodDisplay: true, ToolDisplay: true, HandGearDisplay: true, TackleDisplay: true, GearDetails: true, VehicleDisplay: true,
-		ActiveFight: activeFight, MapMarkers: true, Markers: markerSnapshot, GroundRestDisplay: true, RackHeightDisplay: true,
+		ActiveFight: activeFight, DetailedFishingLines: true, MapMarkers: true, Markers: markerSnapshot, GroundRestDisplay: true, RackHeightDisplay: true,
 		PlacedReelDisplay: true, PlacedLineDisplay: true,
 		TerminalDisplay: true, LureBranchesDisplay: true, LureBranchSlots: presenceLureBranchSlots,
 		BottomLeaderDisplay: true, LandingGrip: true, RentalGaff: true, GroundbaitBallDisplay: true,

@@ -273,7 +273,7 @@ func (b *storeBridge) handle(ctx context.Context, conn net.Conn) {
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	reader := bufio.NewReaderSize(conn, 16*1024)
+	reader := bufio.NewReaderSize(conn, 21*1024)
 	line, err := reader.ReadSlice('\n')
 	if err != nil {
 		return

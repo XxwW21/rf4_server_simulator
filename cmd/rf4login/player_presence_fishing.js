@@ -1,7 +1,8 @@
 /* global Memory, ptr, initializePresenceFishingSource, presenceFishAssets */
 
-const presenceLineLimit = 8;
-const presenceLineDrawPoints = 14;
+const presenceLegacyLineLimit = 8;
+const presenceLineLimit = 16;
+const presenceLineErrorSquared = .015 ** 2;
 const presenceFishingBlendMs = 125;
 const presenceGiftBagKey = /^gift_bag_(?:(?:ny22_|ny23_)(?:[1-9]|10)|(?:[1-9]|1[0-5]))$/;
 const presenceLineSections = [
@@ -16,37 +17,95 @@ function presenceLineDistance(a, b) {
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 }
 
-// Use the same positions along the arc even when the sender changes the
-// number of rope or leader samples. Keep two short segments near the tip.
-function resamplePresenceLine(points) {
+// Give each additional vertex to the interval with the largest visible deflection.
+function simplifyPresenceLine(points, limit) {
+  const selected = [0, points.length - 1];
+  while (selected.length < limit) {
+    let knot, insertAt, maxError = presenceLineErrorSquared;
+    for (let slot = 1; slot < selected.length; ++slot) {
+      const lo = selected[slot - 1], hi = selected[slot];
+      const [ax, ay, az] = points[lo], [bx, by, bz] = points[hi];
+      const dx = bx - ax, dy = by - ay, dz = bz - az;
+      const length = dx * dx + dy * dy + dz * dz;
+      for (let i = lo + 1; i < hi; ++i) {
+        const [px, py, pz] = points[i];
+        const x = px - ax, y = py - ay, z = pz - az;
+        const t = length > 0 ? Math.min(1, Math.max(0, (x * dx + y * dy + z * dz) / length)) : 0;
+        const error = (x - t * dx) ** 2 + (y - t * dy) ** 2 + (z - t * dz) ** 2;
+        if (error > maxError) {
+          maxError = error;
+          knot = i;
+          insertAt = slot;
+        }
+      }
+    }
+    if (insertAt === undefined) break;
+    selected.splice(insertAt, 0, knot);
+  }
+  return selected.map(i => points[i]);
+}
+
+function presenceLineArc(points) {
   const lengths = [0];
-  for (let i = 1; i < points.length; i++) {
+  for (let i = 1; i < points.length; ++i) {
     lengths.push(lengths.at(-1) + presenceLineDistance(points[i - 1], points[i]));
   }
-  const length = lengths.at(-1);
-  const near = Math.min(1.2, length / 3);
+  const total = lengths.at(-1);
+  return { total, knots: lengths.map((v, i) => total > 0 ? v / total : i / (lengths.length - 1)) };
+}
+
+function samplePresenceLineAt(points, fractions, knots = presenceLineArc(points).knots) {
   let index = 1;
-  return Array.from({ length: presenceLineDrawPoints }, (_, i) => {
-    if (i === 0) return points[0];
-    if (i === presenceLineDrawPoints - 1) return points.at(-1);
-    const meters = i <= 2 ? near * i / 2 : near + (length - near) * (i - 2) / (presenceLineDrawPoints - 3);
-    while (index < lengths.length - 1 && lengths[index] <= meters) index++;
-    const span = lengths[index] - lengths[index - 1];
-    const t = span > 0 ? (meters - lengths[index - 1]) / span : 0;
-    return points[index - 1].map((v, c) => v + (points[index][c] - v) * t);
+  return fractions.map(fraction => {
+    if (fraction === 0) return points[0];
+    if (fraction === 1) return points.at(-1);
+    while (index < knots.length - 1 && knots[index] < fraction) ++index;
+    const span = knots[index] - knots[index - 1];
+    const t = span > 0 ? (fraction - knots[index - 1]) / span : 0;
+    return points[index - 1].map((v, axis) => v + (points[index][axis] - v) * t);
   });
+}
+
+function receivePresenceLine(last, points, now) {
+  if (!Array.isArray(points) || points.length < 2 || points.length > presenceLineLimit ||
+      !points.every(point => presenceVector(point, 3))) return null;
+  if (last?.source.length === points.length &&
+      points.every((point, i) => point.every((v, j) => v === last.source[i][j]))) return last;
+  const state = { source: points, at: now };
+  if (!last?.shown || last.guideOnly) return state;
+  // Use only the current and previous network vertices to cap work after rapid updates.
+  const knots = [...new Set(presenceLineArc(last.source).knots.concat(presenceLineArc(points).knots))].sort((a, b) => a - b);
+  state.from = samplePresenceLineAt(last.shown, knots);
+  state.to = samplePresenceLineAt(points, knots);
+  state.duration = Math.min(200, Math.max(100, now - last.at));
+  return state;
+}
+
+function presenceLinePose(state, now) {
+  if (!state.from || now >= state.at + state.duration) return state.source;
+  const t = Math.max(0, (now - state.at) / state.duration);
+  return state.to.map((point, i) => point.map((v, j) => state.from[i][j] + (v - state.from[i][j]) * t));
 }
 
 function attachPresenceLine(points, tip) {
   const offset = tip.map((v, i) => v - points[0][i]);
-  const length = points.reduce((sum, point, i) => i ? sum + presenceLineDistance(points[i - 1], point) : sum, 0);
-  const reach = Math.max(.001, Math.min(length, 3, Math.max(1.2, 2 * Math.hypot(...offset))));
-  let distance = 0;
-  return points.map((point, i) => {
+  const displacement = Math.hypot(...offset);
+  if (displacement < .0001) return points;
+  const { total, knots } = presenceLineArc(points);
+  const reach = Math.max(.001, Math.min(total, 3, Math.max(1.2, 2 * displacement)));
+  // Keep a local transition near the tip even when a straight line supplied only two vertices.
+  const correction = reach / total;
+  const fractions = knots.slice();
+  if (correction > 0 && correction <= 1) {
+    for (const fraction of [correction / 2, correction]) {
+      if (!knots.some(knot => Math.abs(knot - fraction) * total < .005)) fractions.push(fraction);
+    }
+    fractions.sort((a, b) => a - b);
+  }
+  return samplePresenceLineAt(points, fractions, knots).map((point, i) => {
     if (i === 0) return tip;
-    if (i === points.length - 1) return point;
-    distance += presenceLineDistance(points[i - 1], point);
-    const t = Math.min(1, distance / reach);
+    if (i === fractions.length - 1) return point;
+    const t = Math.min(1, fractions[i] * total / reach);
     const weight = 1 - t * t * (3 - 2 * t);
     return point.map((v, c) => v + weight * offset[c]);
   });
@@ -295,19 +354,9 @@ function initializePresenceFishing(bind, klass, assembly, core, animation, unity
     removeFish(actor);
   }
 
-  function receiveLine(last, points, now) {
-    if (Array.isArray(points) && points.length >= 2 && points.length <= presenceLineLimit &&
-        points.every(point => presenceVector(point, 3))) {
-      if (last?.source.length === points.length && points.every((point, i) => point.every((v, j) => v === last.source[i][j]))) return last;
-      return { source: points, points: resamplePresenceLine(points), from: last?.guideOnly ? undefined : last?.shown, at: now,
-        duration: last ? Math.min(200, Math.max(100, now - last.at)) : 0 };
-    }
-    return null;
-  }
-
   function applyLines(actor, sample, now) {
     for (const section of presenceLineSections) {
-      actor[section.state] = receiveLine(actor[section.state], sample?.[section.sample], now);
+      actor[section.state] = receivePresenceLine(actor[section.state], sample?.[section.sample], now);
       if (!actor[section.state] && actor[section.display]) disposeLine(actor, section);
     }
   }
@@ -336,10 +385,7 @@ function initializePresenceFishing(bind, klass, assembly, core, animation, unity
   function lineFrame(actor, now, section, rod, localTip, placed) {
     const state = actor[section.state];
     if (!state) return;
-    const { from, points, at, duration } = state;
-    const t = duration === 0 ? 1 : Math.max(0, Math.min(1, (now - at) / duration));
-    const current = !from || t >= 1 ? points :
-      points.map((point, i) => point.map((v, j) => from[i][j] + (v - from[i][j]) * t));
+    const current = presenceLinePose(state, now);
     let guides, tip, guideOnly = false;
     if (!section.submerged) {
       const toCanonical = point => unity.canonicalPosition?.(point) ?? point;
@@ -356,9 +402,9 @@ function initializePresenceFishing(bind, klass, assembly, core, animation, unity
         }
       }
       tip = guides.at(-1) ?? (localTip ? toCanonical(localTip) : null);
-      if (placed && (!presenceVector(tip, 3) || presenceLineDistance(tip, points[0]) > 6)) {
+      if (placed && (!presenceVector(tip, 3) || presenceLineDistance(tip, state.source[0]) > 6)) {
         guides = [];
-        tip = points[0];
+        tip = state.source[0];
         guideOnly = false;
       }
       if (!presenceVector(tip, 3)) {

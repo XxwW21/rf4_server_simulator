@@ -1,4 +1,6 @@
-/* global Memory, presenceGiftBagKey */
+/* global Memory, presenceGiftBagKey, simplifyPresenceLine, presenceLineLimit */
+
+const presenceLineCandidateLimit = 64;
 
 function initializePresenceFishingSource(bind, klass, assembly, core, unity, visual) {
   const sceneNS = 'RF4.Client.FishingScene';
@@ -84,7 +86,7 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
   const distance = (point, origin) => Math.hypot(point[0] - origin.x, point[1] - origin.y, point[2] - origin.z);
   const separation = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
-  function readLine(line, origin, limit) {
+  function readLine(line, origin) {
     if (line.isNull() || !unity.alive(line) || !rendererEnabled(line)) return;
     const holder = unity.gameObject(line);
     if (holder.isNull() || !active(holder)) return;
@@ -92,7 +94,7 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
     if (count < 2 || count > 32768) return;
     const transform = worldSpace(line) ? null : goTransform(holder);
     const points = [];
-    const size = Math.min(limit, count);
+    const size = Math.min(presenceLineCandidateLimit, count);
     for (let i = 0; i < size; ++i) {
       getPoint(line, Math.round(i * (count - 1) / (size - 1)), position);
       if (transform) transformPoint(transform, position, transformed);
@@ -108,7 +110,7 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
     if (connector.isNull() || !unity.alive(connector)) return;
     const rope = mainRope(connector);
     if (rope.isNull() || !unity.alive(rope)) return;
-    const points = readLine(ropeRenderer(rope), origin, 8);
+    const points = readLine(ropeRenderer(rope), origin);
     if (!points) return;
     if (tip && Math.min(separation(points[0], tip), separation(points.at(-1), tip)) < 2) {
       if (separation(points.at(-1), tip) < separation(points[0], tip)) points.reverse();
@@ -118,13 +120,11 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
     if (distance(points[0], origin) > 24 || !points.some(point => separation(point, points[0]) > .13)) return;
     const tail = leader(rope);
     if (!tail.isNull() && unity.alive(tail)) {
-      const section = readLine(leaderRenderer(tail), origin, 3);
+      const section = readLine(leaderRenderer(tail), origin);
       if (section) {
         const end = points.at(-1);
         if (separation(end, section.at(-1)) < separation(end, section[0])) section.reverse();
         if (separation(end, section[0]) < .5 && separation(section.at(-1), section[0]) > .04) {
-          // Reserve room for the actual leader without dropping the tip or the main line endpoint.
-          if (points.length + section.length - 1 > 8) points.splice(2, points.length + section.length - 9);
           points.push(...section.slice(1));
         }
       }
@@ -144,7 +144,7 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
       }
     }
     if (isAssignable(reelSet, objectClass(set))) {
-      const points = readLine(readyLine(set), origin, 8);
+      const points = readLine(readyLine(set), origin);
       if (points) {
         const from = point => pointNearTip ? separation(point, pointNearTip) : distance(point, origin);
         if (from(points.at(-1)) < from(points[0])) points.reverse();
@@ -170,9 +170,9 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
     const anchor = read(position, 3);
     const tail = chainLeader(chain);
     const sections = [
-      readLine(chainLine(chain), origin, 5),
-      readLine(chainExtra(chain), origin, 3),
-      !tail.isNull() && unity.alive(tail) ? readLine(leaderRenderer(tail), origin, 3) : undefined,
+      readLine(chainLine(chain), origin),
+      readLine(chainExtra(chain), origin),
+      !tail.isNull() && unity.alive(tail) ? readLine(leaderRenderer(tail), origin) : undefined,
     ].filter(points => points && points.some(point => separation(point, points[0]) > .005));
     const result = [];
     let end = anchor;
@@ -188,8 +188,7 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
       end = result.at(-1);
     }
     if (result.length < 2 || result.some(point => separation(point, anchor) > 50)) return;
-    if (result.length <= 8) return result;
-    return Array.from({ length: 8 }, (_, i) => result[Math.round(i * (result.length - 1) / 7)]);
+    return result;
   }
 
   function componentPosition(component) {
@@ -221,8 +220,7 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
     const result = points.slice(start.index);
     if (separation(start.point, result[0]) > .005) result.unshift(start.point);
     if (result.length < 2 || result.some(point => separation(point, result[0]) > 50)) return;
-    if (result.length <= 8) return result;
-    return Array.from({ length: 8 }, (_, i) => result[Math.round(i * (result.length - 1) / 7)]);
+    return result;
   }
 
   function sampleBottomLeader(set, origin, line, terminal) {
@@ -236,7 +234,7 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
 
     const sections = [];
     const add = renderer => {
-      const points = readLine(renderer, origin, 8);
+      const points = readLine(renderer, origin);
       if (points?.some(point => separation(point, points[0]) > .005)) sections.push(points);
     };
     const addLeader = component => {
@@ -337,9 +335,11 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
   }
 
   function sampleLines(set, origin, tip, gearDetails, terminal, bottomLeaderAllowed) {
-    const line = sampleLine(set, origin, tip) || sampleReadyLine(set, origin, tip, terminal);
-    const belowFloat = gearDetails ? sampleBelowFloat(set, origin) : undefined;
-    const bottomLeader = bottomLeaderAllowed ? sampleBottomLeader(set, origin, line, terminal) : undefined;
+    const simplify = points => points && simplifyPresenceLine(points, presenceLineLimit);
+    const main = sampleLine(set, origin, tip) || sampleReadyLine(set, origin, tip, terminal);
+    const line = simplify(main);
+    const belowFloat = gearDetails ? simplify(sampleBelowFloat(set, origin)) : undefined;
+    const bottomLeader = bottomLeaderAllowed ? simplify(sampleBottomLeader(set, origin, main, terminal)) : undefined;
     if (line || belowFloat || bottomLeader) return { line, belowFloat, bottomLeader };
   }
 

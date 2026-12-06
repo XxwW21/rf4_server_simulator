@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"math"
+	"slices"
 	"time"
 
 	"rf4server/internal/store"
@@ -12,7 +13,8 @@ const (
 	playerPresenceFishingRange             = 60
 	playerPresenceMaxFishing               = 6
 	playerPresenceMaxPlacedLines           = 4
-	playerPresenceMaxLinePoints            = 8
+	playerPresenceLegacyLinePoints         = 8
+	playerPresenceMaxLinePoints            = 16
 	playerPresenceMaxCastRange             = 500
 	playerPresenceMaxTipDistance           = 24
 	playerPresenceMaxBottomLeaderLength    = 52
@@ -66,13 +68,24 @@ func validFishingPoint(point []float64, pose presencePeer, maxDistance float64) 
 	return dx*dx+dy*dy+dz*dz <= maxDistance*maxDistance
 }
 
+func (p presencePeer) linePointLimit() int {
+	if p.DetailedFishingLines {
+		return playerPresenceMaxLinePoints
+	}
+	return playerPresenceLegacyLinePoints
+}
+
+func (input presenceFishingLines) withinPointLimit(limit int) bool {
+	return len(input.Line) <= limit && len(input.BelowFloat) <= limit && len(input.BottomLeader) <= limit
+}
+
 func (input presenceFishingLines) valid(pose presencePeer) bool {
-	if len(input.Line) > playerPresenceMaxLinePoints || len(input.Line) == 1 {
+	if !input.withinPointLimit(pose.linePointLimit()) ||
+		len(input.Line) == 1 || len(input.BelowFloat) == 1 || len(input.BottomLeader) == 1 ||
+		!pose.GearDetails && len(input.BelowFloat) != 0 {
 		return false
 	}
-	if len(input.BelowFloat) > playerPresenceMaxLinePoints || len(input.BelowFloat) == 1 || !pose.GearDetails && len(input.BelowFloat) != 0 {
-		return false
-	}
+
 	for _, point := range input.BelowFloat {
 		if !validFishingPoint(point, pose, playerPresenceMaxCastRange) {
 			return false
@@ -86,9 +99,6 @@ func (input presenceFishingLines) valid(pose presencePeer) bool {
 		if !validFishingPoint(point, pose, distance) {
 			return false
 		}
-	}
-	if len(input.BottomLeader) == 1 || len(input.BottomLeader) > playerPresenceMaxLinePoints {
-		return false
 	}
 	length := 0.0
 	for i, point := range input.BottomLeader {
@@ -131,7 +141,7 @@ func (input presenceFishingInput) valid(pose presencePeer) bool {
 }
 
 func (input presenceFishingLines) validPlaced(position []float64) bool {
-	origin := presencePeer{X: position[0], Y: position[1], Z: position[2], GearDetails: true}
+	origin := presencePeer{X: position[0], Y: position[1], Z: position[2], GearDetails: true, DetailedFishingLines: true}
 	if input.empty() || !input.valid(origin) {
 		return false
 	}
@@ -214,28 +224,84 @@ func (p *presencePeer) bindFishing(ctx context.Context, db *store.DB, owner *cli
 	}
 }
 
+// Keep the largest remaining deflection when sending a detailed line to an older launcher.
+func legacyPresenceLine(points [][]float64) [][]float64 {
+	if len(points) <= playerPresenceLegacyLinePoints {
+		return points
+	}
+	selected := make([]int, 2, playerPresenceLegacyLinePoints)
+	selected[1] = len(points) - 1
+	for len(selected) < playerPresenceLegacyLinePoints {
+		knot, insertAt := 0, 0
+		maxError := .015 * .015
+		for slot := 1; slot < len(selected); slot++ {
+			lo, hi := selected[slot-1], selected[slot]
+			a, b := points[lo], points[hi]
+			dx, dy, dz := b[0]-a[0], b[1]-a[1], b[2]-a[2]
+			length := dx*dx + dy*dy + dz*dz
+			for i := lo + 1; i < hi; i++ {
+				p := points[i]
+				x, y, z := p[0]-a[0], p[1]-a[1], p[2]-a[2]
+				t := 0.0
+				if length > 0 {
+					t = math.Max(0, math.Min(1, (x*dx+y*dy+z*dz)/length))
+				}
+				x, y, z = x-t*dx, y-t*dy, z-t*dz
+				if err := x*x + y*y + z*z; err > maxError {
+					knot, insertAt, maxError = i, slot, err
+				}
+			}
+		}
+		if insertAt == 0 {
+			break
+		}
+		selected = slices.Insert(selected, insertAt, knot)
+	}
+	path := make([][]float64, 0, len(selected))
+	for _, i := range selected {
+		path = append(path, points[i])
+	}
+	return path
+}
+
+func (input *presenceFishingLines) forObserver(observer presencePeer, keepBelowFloat bool) *presenceFishingLines {
+	trim := !input.withinPointLimit(observer.linePointLimit())
+	if !trim && (observer.BottomLeaderDisplay || len(input.BottomLeader) == 0) && (keepBelowFloat || len(input.BelowFloat) == 0) {
+		return input
+	}
+	lines := *input
+	if !observer.BottomLeaderDisplay {
+		lines.BottomLeader = nil
+	}
+	if !keepBelowFloat {
+		lines.BelowFloat = nil
+	}
+	if trim {
+		lines.Line = legacyPresenceLine(lines.Line)
+		lines.BelowFloat = legacyPresenceLine(lines.BelowFloat)
+		lines.BottomLeader = legacyPresenceLine(lines.BottomLeader)
+	}
+	return &lines
+}
+
 func (p presencePeer) visibleFishing(observer presencePeer, owner *clientSession, distanceSquared float64) *presenceFishing {
 	if p.Fishing == nil || !observer.FishingVisuals || distanceSquared > playerPresenceFishingRange*playerPresenceFishingRange ||
 		!owner.presenceRod.stillHolding(p.Fishing.rod) {
 		return nil
 	}
-	if (observer.GearDetails && observer.TackleDisplay || len(p.Fishing.BelowFloat) == 0) &&
-		(observer.BottomLeaderDisplay || len(p.Fishing.BottomLeader) == 0) &&
-		(p.Fishing.Fish == nil || owner.presenceFish.lookup(p.Fishing.rod, p.Fishing.Fish.ID).GUID != "") {
+	lines := p.Fishing.presenceFishingLines.forObserver(observer, observer.GearDetails && observer.TackleDisplay)
+	fish := p.Fishing.Fish
+	if fish != nil && owner.presenceFish.lookup(p.Fishing.rod, fish.ID).GUID == "" {
+		fish = nil
+	}
+	if lines.empty() && fish == nil {
+		return nil
+	}
+	if lines == &p.Fishing.presenceFishingLines && fish == p.Fishing.Fish {
 		return p.Fishing
 	}
 	visible := *p.Fishing
-	if !observer.GearDetails || !observer.TackleDisplay {
-		visible.BelowFloat = nil
-	}
-	if !observer.BottomLeaderDisplay {
-		visible.BottomLeader = nil
-	}
-	if f := visible.Fish; f != nil && owner.presenceFish.lookup(visible.rod, f.ID).GUID == "" {
-		visible.Fish = nil
-	}
-	if visible.empty() && visible.Fish == nil {
-		return nil
-	}
+	visible.presenceFishingLines = *lines
+	visible.Fish = fish
 	return &visible
 }
