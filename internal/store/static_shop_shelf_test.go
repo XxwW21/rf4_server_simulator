@@ -58,8 +58,8 @@ func TestStaticSpecialtyShopShelvesReferenceKnownItems(t *testing.T) {
 	if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM static.shop_item WHERE store_id='craft_baits_012'`).Scan(&craftRows); err != nil {
 		t.Fatal(err)
 	}
-	if craftRows != 8254 {
-		t.Fatalf("craft_baits_012 基础货架=%d，期望 8254（%d 个目标商店）", craftRows, len(stores))
+	if craftRows != 8255 {
+		t.Fatalf("craft_baits_012 基础货架=%d，期望 8255（%d 个目标商店）", craftRows, len(stores))
 	}
 }
 
