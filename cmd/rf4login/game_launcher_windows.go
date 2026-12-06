@@ -194,6 +194,9 @@ func startNativeGame(ctx context.Context, dir, stateDir, hostsPath, gamePath str
 			<-exited
 			return fmt.Errorf("加载商店补丁: %w", err)
 		}
+		fishDisplayCtx, stopFishDisplay := context.WithCancel(ctx)
+		defer stopFishDisplay()
+		go runFishDisplay(fishDisplayCtx, uint32(cmd.Process.Pid), bridge, logf)
 	}
 	update("请在游戏界面登录。游玩期间请保持此窗口开启。")
 	select {

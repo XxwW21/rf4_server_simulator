@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
@@ -35,9 +36,15 @@ type presenceFightFish struct {
 type presenceFightEntry struct {
 	presenceFightFish
 	rod          string
+	hook         string
 	sequence     uint64
+	weightG      uint32
 	acknowledged bool
+	hooked       bool
 	landed       bool
+	primary      bool
+	stamina      uint8
+	staminaAt    time.Time
 }
 
 type presenceFishCall struct {
@@ -52,6 +59,7 @@ type presenceFishState struct {
 	mu       sync.Mutex
 	sequence uint64
 	fish     map[string]presenceFightEntry
+	casts    map[string]uint64
 	calls    map[uint32]presenceFishCall
 }
 
@@ -86,7 +94,7 @@ func (s *presenceFishState) request(payload []byte) {
 	main, sub := payload[9], payload[10]
 	switch {
 	case main == 1 && (sub == 13 || sub == 14),
-		main == 14 && (sub == 2 || sub == 4 || sub == 5 || sub == 6 || sub == 11 || sub == 12),
+		main == 14 && (sub == 2 || sub == 4 || sub == 5 || sub == 6 || sub == 8 || sub == 11 || sub == 12),
 		main == 17 && (sub == 9 || sub == 10):
 	default:
 		return
@@ -106,6 +114,10 @@ func (s *presenceFishState) request(payload []byte) {
 	rod := nonzeroPresenceFishGUID(args.ArgItem(0).GuidHex())
 	fish := nonzeroPresenceFishGUID(args.ArgItem(1).GuidHex())
 	if rod == "" {
+		return
+	}
+	if main == 14 && sub == 8 {
+		s.observeStamina(rod, args.ArgItem(1))
 		return
 	}
 	if main != 14 || sub < 11 {
@@ -135,6 +147,7 @@ func (s *presenceFishState) request(payload []byte) {
 	// remove this visual candidate until the server pushes it again.
 	if sub == 11 || status.U32() == 6 {
 		entry.acknowledged = true
+		entry.hooked = entry.hooked || sub == 11
 		s.fish[fish] = entry
 	} else {
 		delete(s.fish, fish)
@@ -176,6 +189,10 @@ func (s *presenceFishState) response(payload []byte) {
 		s.push(env)
 		return
 	}
+	if env.Marker == -1 && env.Main == 4 && env.Sub == 22 {
+		s.confirmMountedFish(env.Body)
+		return
+	}
 	if env.Marker != -2 && env.Marker != -3 {
 		return
 	}
@@ -208,10 +225,10 @@ func (s *presenceFishState) push(env *proto.Envelope) {
 	if rod == "" || presenceFishObjectID(value) != 27 || value.FieldCount() <= 22 {
 		return
 	}
-	guid, species, length, variant := value.Field(0), value.Field(1), value.Field(3), value.Field(22)
+	guid, species, length, weight, variant, hook := value.Field(0), value.Field(1), value.Field(3), value.Field(4), value.Field(22), value.Field(23)
 	entry := presenceFightEntry{rod: rod, presenceFightFish: presenceFightFish{
 		GUID: nonzeroPresenceFishGUID(guid.GuidHex()), Species: species.StrOr(), Length: float64(math.Float32frombits(length.U32())),
-	}}
+	}, hook: nonzeroPresenceFishGUID(hook.GuidHex()), weightG: weight.U32()}
 	if entry.GUID == "" || !presenceFishKey.MatchString(entry.Species) ||
 		math.IsNaN(entry.Length) || math.IsInf(entry.Length, 0) || entry.Length <= 0 {
 		return
@@ -237,6 +254,16 @@ func (s *presenceFishState) push(env *proto.Envelope) {
 	if previous.rod == rod && previous.landed {
 		return
 	}
+	entry.primary = true
+	for _, candidate := range s.fish {
+		if candidate.rod == rod && candidate.GUID != entry.GUID {
+			entry.primary = false
+			break
+		}
+	}
+	if previous.rod == rod {
+		entry.primary, entry.stamina, entry.staminaAt = previous.primary, previous.stamina, previous.staminaAt
+	}
 	if len(s.fish) >= presenceFishMaxEntries && previous.GUID == "" {
 		var oldest presenceFightEntry
 		for _, candidate := range s.fish {
@@ -252,7 +279,89 @@ func (s *presenceFishState) push(env *proto.Envelope) {
 	s.sequence++
 	entry.sequence = s.sequence
 	entry.acknowledged = previous.rod == rod && previous.acknowledged
+	entry.hooked = previous.rod == rod && previous.hooked
 	s.fish[entry.GUID] = entry
+}
+
+func (s *presenceFishState) observeStamina(rod string, load *proto.Value) {
+	if presenceFishObjectID(load) != 21 {
+		return
+	}
+	// 14/8 args[1].f4 is the ratio confirmed at byte 45 in the captured body.
+	// The report is for the rod's main fish and carries no individual fish GUID.
+	field := load.Field(4)
+	stamina := float64(proto.F32FromBits(field.U32()))
+	if field.Num == nil || math.IsNaN(stamina) || stamina < 0 || stamina > 1.0001 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for guid, entry := range s.fish {
+		if entry.rod == rod && entry.primary && entry.hooked && !entry.landed && entry.Prop == "" {
+			entry.stamina = uint8(math.Round(min(stamina, 1) * 100))
+			entry.staminaAt = time.Now()
+			s.fish[guid] = entry
+			return
+		}
+	}
+}
+
+// 14/12 state 6 acknowledges a bite. For sea rigs the hook can be confirmed
+// by a 14/9 pull, whose server reply is a mounted item in 4/22.
+func (s *presenceFishState) confirmMountedFish(body []byte) {
+	s.mu.Lock()
+	var candidates []presenceFightEntry
+	for _, entry := range s.fish {
+		if entry.hook != "" && !entry.hooked {
+			candidates = append(candidates, entry)
+		}
+	}
+	s.mu.Unlock()
+	if len(candidates) == 0 {
+		return
+	}
+	tree := decodePresenceFishValue(body)
+	if tree.ArgCodeStr() != "61" {
+		return
+	}
+	mounted := make(map[string]bool)
+	collectMountedFishHooks(tree, mounted)
+	if len(mounted) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, candidate := range candidates {
+		entry := s.fish[candidate.GUID]
+		if mounted[candidate.hook] && entry.sequence == candidate.sequence {
+			entry.hooked = true
+			s.fish[entry.GUID] = entry
+		}
+	}
+}
+
+func collectMountedFishHooks(v *proto.Value, mounted map[string]bool) {
+	switch presenceFishObjectID(v) {
+	case 131, 141:
+		guidIndex, flagsIndex := 1, 9
+		if v.TypeID == 141 {
+			guidIndex, flagsIndex = 2, 10
+		}
+		guid, flags := v.Field(guidIndex), v.Field(flagsIndex)
+		if flags.U32()&1024 != 0 {
+			mounted[guid.GuidHex()] = true
+		}
+	}
+	for _, field := range v.Fields {
+		if field.Val != nil {
+			collectMountedFishHooks(field.Val, mounted)
+		}
+	}
+	for _, item := range v.Items {
+		if item != nil {
+			collectMountedFishHooks(item, mounted)
+		}
+	}
 }
 
 func (s *presenceFishState) finish(call presenceFishCall, body []byte) {
@@ -262,6 +371,7 @@ func (s *presenceFishState) finish(call presenceFishCall, body []byte) {
 			presenceFishWireObjectID(body[5:]) == 205 {
 			s.mu.Lock()
 			clear(s.fish)
+			clear(s.casts)
 			s.mu.Unlock()
 		}
 		return
@@ -311,13 +421,25 @@ func (s *presenceFishState) finish(call presenceFishCall, body []byte) {
 			return
 		}
 	}
+	if s.casts[call.rod] <= call.sequence {
+		if call.main == 14 && call.sub == 2 {
+			if s.casts == nil {
+				s.casts = make(map[string]uint64)
+			}
+			if len(s.casts) < presenceFishMaxEntries || s.casts[call.rod] != 0 {
+				s.casts[call.rod] = call.sequence
+			}
+		} else {
+			delete(s.casts, call.rod)
+		}
+	}
 	for guid, entry := range s.fish {
 		if entry.rod != call.rod || entry.sequence > call.sequence || call.fish != "" && guid != call.fish ||
 			call.main == 17 && entry.landed {
 			continue
 		}
 		if guid == landed {
-			entry.acknowledged, entry.landed = true, true
+			entry.acknowledged, entry.hooked, entry.landed = true, true, true
 			s.fish[guid] = entry
 		} else {
 			delete(s.fish, guid)

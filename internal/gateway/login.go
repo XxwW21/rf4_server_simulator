@@ -71,6 +71,7 @@ type LoginServer struct {
 	requireAccount bool
 	nativeAccount  *portal.Server
 	playerPresence *playerPresence
+	realtime       *RealtimeServer
 	boundUID       func(ctx context.Context, ip string, now time.Time) (int64, bool, error)
 	// 登录限流：单来源 IP 每分钟请求上限（抗公网扫描），回环来源不参与。
 	loginMu   sync.Mutex
@@ -145,6 +146,10 @@ func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metr
 			s.nativeAccount = accountPortal
 		}
 		s.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == fishDisplayPath {
+				s.serveFishDisplay(storage.DB, w, r)
+				return
+			}
 			if r.URL.Path == playerPresencePath {
 				if s.playerPresence == nil {
 					http.NotFound(w, r)

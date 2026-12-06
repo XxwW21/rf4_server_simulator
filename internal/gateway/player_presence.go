@@ -41,6 +41,7 @@ const (
 // SetPresenceRealtime connects the login HTTP handler to the authenticated game
 // connections. It is called once before Start.
 func (s *LoginServer) SetPresenceRealtime(realtime *RealtimeServer, obs *metrics.Server) {
+	s.realtime = realtime
 	if !s.cfg.PlayerPresence || realtime == nil {
 		return
 	}
@@ -175,19 +176,19 @@ func scanPresenceIdentity(row interface{ Scan(...any) error }) (presenceIdentity
 	return id, err
 }
 
-func (p *playerPresence) current(session *clientSession) bool {
-	return session != nil && !session.closed.Load() && p.realtime.byID(session.id) == session &&
-		p.realtime.ownsToken(session.token, session.id)
+func (r *RealtimeServer) currentSession(session *clientSession) bool {
+	return session != nil && !session.closed.Load() && r.byID(session.id) == session &&
+		r.ownsToken(session.token, session.id)
 }
 
-func (p *playerPresence) gameSession(id presenceIdentity) *clientSession {
-	p.realtime.ownerMu.Lock()
-	full := p.realtime.presenceOwners[id.tokenHash]
-	short := p.realtime.presenceOwners[id.loginHash]
-	p.realtime.ownerMu.Unlock()
+func (r *RealtimeServer) gameSession(id presenceIdentity) *clientSession {
+	r.ownerMu.Lock()
+	full := r.presenceOwners[id.tokenHash]
+	short := r.presenceOwners[id.loginHash]
+	r.ownerMu.Unlock()
 	for _, sid := range [2]uint64{max(full, short), min(full, short)} {
-		session := p.realtime.byID(sid)
-		if session != nil && session.userid == id.uid && p.current(session) {
+		session := r.byID(sid)
+		if session != nil && session.userid == id.uid && r.currentSession(session) {
 			return session
 		}
 	}
@@ -330,7 +331,7 @@ func (p *playerPresence) removeStaleScope(session *clientSession, scope presence
 func (p *playerPresence) publish(session *clientSession, scope presenceScope, pose presencePeer, now time.Time) ([]*presenceSample, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.current(session) {
+	if !p.realtime.currentSession(session) {
 		return nil, false
 	}
 	p.spatial.store(presenceSample{session: session, seen: now, pose: pose, scope: scope})
@@ -434,7 +435,7 @@ func (p *playerPresence) visible(ctx context.Context, scope presenceScope, sampl
 	}
 	stillVisible := func(uid int64, session *clientSession) bool {
 		id, ok := eligible[uid]
-		return ok && id.matches(session) && p.current(session)
+		return ok && id.matches(session) && p.realtime.currentSession(session)
 	}
 	bentRods, fishingRigs := 0, 0
 	terminalPartsLeft := playerPresenceMaxVisibleTerminalParts
@@ -581,7 +582,7 @@ func (p *playerPresence) serve(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusInternalServerError, "角色同步暂时不可用")
 		return
 	}
-	session := p.gameSession(id)
+	session := p.realtime.gameSession(id)
 	scope := presenceScope{id.level, id.scene}
 	if session != nil {
 		p.clearForeignRental(session, id.level)

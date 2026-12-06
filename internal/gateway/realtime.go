@@ -531,10 +531,12 @@ func (s *clientSession) handleFrame(f *proto.Frame) bool {
 			rtAcksSent.Inc()
 		}
 		plain := s.rc4In.Crypt(f.Payload)
-		if s.srv.cfg.PlayerPresence {
+		if s.srv.cfg.PlayerPresence || s.srv.cfg.NativeGameLogin {
 			s.presenceRod.request(plain)
-			s.presenceBoat.request(plain)
 			s.presenceFish.request(plain)
+		}
+		if s.srv.cfg.PlayerPresence {
+			s.presenceBoat.request(plain)
 		}
 		if err := s.srv.tm.sendData(s.id, plain); err != nil {
 			s.log.Warn("隧道转发失败，断开", "err", err)
@@ -636,7 +638,7 @@ func (s *RealtimeServer) claimOwnership(token string, sid uint64) {
 	defer unlock()
 	s.ownerMu.Lock()
 	s.owners[token] = sid
-	if s.cfg.PlayerPresence {
+	if s.cfg.PlayerPresence || s.cfg.NativeGameLogin {
 		if s.presenceOwners == nil {
 			s.presenceOwners = make(map[string]uint64)
 		}
@@ -678,7 +680,7 @@ func (s *RealtimeServer) releaseOwnership(token string, sid uint64) {
 	defer s.ownerMu.Unlock()
 	if cur, ok := s.owners[token]; ok && cur == sid {
 		delete(s.owners, token)
-		if s.cfg.PlayerPresence {
+		if s.cfg.PlayerPresence || s.cfg.NativeGameLogin {
 			delete(s.presenceOwners, presenceHash(token))
 		}
 	}
@@ -734,10 +736,14 @@ func (s *clientSession) saveHandoff(nextWireID uint64) {
 // 因此生命周期只认 done，发送一律非阻塞，且 outCh 从不关闭——不存在
 // 「判定未关闭之后、发送之前被关闭」的窗口。
 func (s *clientSession) EnqueueData(payload []byte) bool {
-	if s.srv != nil && s.srv.cfg.PlayerPresence {
-		s.presenceRod.response(payload)
-		s.presenceBoat.response(payload)
-		s.presenceFish.response(payload)
+	if s.srv != nil {
+		if s.srv.cfg.PlayerPresence || s.srv.cfg.NativeGameLogin {
+			s.presenceRod.response(payload)
+			s.presenceFish.response(payload)
+		}
+		if s.srv.cfg.PlayerPresence {
+			s.presenceBoat.response(payload)
+		}
 	}
 	return s.enqueue(outbound{kind: outData, payload: payload})
 }

@@ -131,6 +131,12 @@ func (r *presenceRodSelection) stillHolding(guid string) bool {
 	return guid != "" && r.guid == guid
 }
 
+func (r *presenceRodSelection) selectedGUID() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.guid
+}
+
 type presenceRodPose struct {
 	Model    string    `json:"model"`
 	Position []float64 `json:"position"`
