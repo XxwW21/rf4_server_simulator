@@ -197,6 +197,13 @@ rpc.exports = {
     }
     installStorePatch(settings);
     if (settings.profileNickname) installProfileNickname();
-    if (settings.playerPresence) installPlayerPresence(settings);
+    if (settings.playerPresence) {
+      const report = createPresenceDiagnostic(settings);
+      try {
+        installPlayerPresence(settings, report);
+      } catch (error) {
+        report('挂载失败', error.stack ?? error.message);
+      }
+    }
   },
 };

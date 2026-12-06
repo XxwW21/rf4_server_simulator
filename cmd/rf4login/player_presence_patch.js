@@ -1,7 +1,26 @@
 /* global simplifyPresenceLine, presenceLegacyLineLimit, Process, Interceptor, NativeFunction, Socket, Memory, ptr, initializePresenceAnimation, initializePresenceRods, initializePresenceVisuals, initializePresenceObjects, initializePresencePlacedRods, initializePresenceNameplates, initializePresenceMarineBoats, initializePresenceLandVehicles, initializePresenceFishing, initializePresenceTools, initializePresenceReels, initializePresenceBobbers, updatePresenceMotion, presenceMotionPose, presenceYaw, presenceBoatLocalPose, presenceBoatWorldPose, presenceRentalBoatStance, presenceMapPose */
 
+function createPresenceDiagnostic(settings) {
+  const lastReported = new Map();
+  return (stage, detail) => {
+    const now = Date.now();
+    if (now - (lastReported.get(stage) ?? -Infinity) < 15000) return;
+    lastReported.set(stage, now);
+    const message = stage + '：' + String(detail).slice(0, 800);
+    const wire = JSON.stringify({ key: settings.key, presenceDiagnostic: message })
+      .replace(/[\u007f-\uffff]/g, char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0')) + '\n';
+    void Socket.connect({ host: '127.0.0.1', port: settings.port }).then(async conn => {
+      try {
+        await conn.output.writeAll(Uint8Array.from(wire, char => char.charCodeAt(0)).buffer);
+      } finally {
+        await conn.close();
+      }
+    }).catch(() => console.error(message));
+  };
+}
+
 // GameAssembly 4.0.25034, checked by the launcher before enabling this module.
-function installPlayerPresence(settings) {
+function installPlayerPresence(settings, report) {
   const game = Process.getModuleByName('GameAssembly.dll');
   const user32 = Process.getModuleByName('user32.dll');
   const bind = (name, ret, args) => new NativeFunction(game.getExportByName('il2cpp_' + name), ret, args);
@@ -17,7 +36,7 @@ function installPlayerPresence(settings) {
   const retain = object => newHandle(object, 0);
   const release = bind('gchandle_free', 'void', ['uint']);
 
-  let unity, local, lastFetch = 0, mainThread, pending, polling = false, disabled = false, rendering = false;
+  let unity, local, lastFetch = 0, mainThread, pending, polling = false, rendering = false;
   let animationAllowed = false, nativeAnimationAllowed = false, animationInitialized = false, animationSamplingFailed = false;
   let rodAllowed = false, rodInitialized = false, rodSamplingFailed = false, heldModel;
   let toolsAllowed = false, handGearAllowed = false, landingGripAllowed = false, rentalGaffAllowed = false;
@@ -35,9 +54,13 @@ function installPlayerPresence(settings) {
   let objectsAllowed = false, objectsInitialized = false, objectSamplingFailed = false, objectRenderingFailed = false;
   let fishingAllowed = false, bottomLeaderAllowed = false, fishingInitialized = false, fishingSamplingFailed = false, activeFight = false;
   let aboard = false, detailedFishingLines = false;
-  let nextSampleAt = 0, nextRenderAt = 0, lastSent, retryAt = 0, neighbors = false, remoteScene, sceneGeneration = 0;
+  let nextSampleAt = 0, nextRenderAt = 0, lastSent, neighbors = false, remoteScene, sceneGeneration = 0;
   let nextTimingLog = 0;
+  const samplingRetry = { after: 0, failures: 0 };
+  const renderingRetry = { after: 0, failures: 0 };
+  const syncRetry = { after: 0, failures: 0 };
   const actors = new Map();
+  const actorRetryAt = new Map();
   const tackleParts = [
     ['reels', 'reel', '渔轮', initializePresenceReels],
     ['bobbers', 'bobber', '浮子', initializePresenceBobbers],
@@ -48,6 +71,19 @@ function installPlayerPresence(settings) {
   const responseBytes = new Uint8Array(128 * 1024);
   const utf8Decoder = typeof TextDecoder === 'function' ? new TextDecoder() : null;
   const escapedBytes = utf8Decoder ? null : Array.from({ length: 256 }, (_, n) => '%' + n.toString(16).padStart(2, '0'));
+
+  function retry(state, stage, reason, firstDelay = 500) {
+    const delay = Math.min(Math.max(8000, firstDelay), firstDelay * 2 ** Math.min(state.failures, 4));
+    state.failures++;
+    state.after = Date.now() + delay;
+    report(stage + '失败', delay + ' ms 后重试，' + (reason?.stack ?? reason));
+  }
+
+  function recovered(state, stage) {
+    if (!state.failures) return;
+    report(stage + '恢复', '连续失败 ' + state.failures + ' 次后恢复');
+    state.failures = state.after = 0;
+  }
 
   function initialize() {
     const count = Memory.alloc(8);
@@ -225,17 +261,22 @@ function installPlayerPresence(settings) {
     unity = api;
   }
 
-  function dispose(actor) {
-    unity.nameplates?.dispose(actor);
-    if (unity.fishing) unity.fishing.dispose(actor);
-    if (unity.reels) unity.reels.dispose(actor);
-    if (unity.bobbers) unity.bobbers.dispose(actor);
-    if (unity.terminal) unity.terminal.dispose(actor);
-    if (unity.rods) unity.rods.dispose(actor);
-    if (unity.tools) unity.tools.dispose(actor);
-    if (unity.alive(actor.object)) unity.destroy(unity.gameObject(actor.object));
-    if (unity.animation) unity.animation.retire(actor);
-    release(actor.handle);
+  function disposeActor(uid, actor) {
+    actors.delete(uid);
+    try {
+      try {
+        for (const module of ['nameplates', 'fishing', 'reels', 'bobbers', 'terminal', 'rods', 'tools']) {
+          unity[module]?.dispose(actor);
+        }
+      } finally {
+        if (unity.alive(actor.object)) unity.destroy(unity.gameObject(actor.object));
+        unity.animation?.retire(actor);
+      }
+    } catch (error) {
+      report('清理角色失败', error.message);
+    } finally {
+      release(actor.handle);
+    }
   }
 
   function draw(peers, now, objects = []) {
@@ -255,19 +296,26 @@ function installPlayerPresence(settings) {
       seen.add(peer.uid);
       let actor = actors.get(peer.uid);
       if (actor && !unity.alive(actor.object)) {
-        dispose(actor);
-        actors.delete(peer.uid);
+        disposeActor(peer.uid, actor);
         actor = null;
       }
       if (!actor) {
-        if (createdActor) continue;
+        if (createdActor || now < (actorRetryAt.get(peer.uid) ?? 0)) continue;
         createdActor = true;
-        const object = unity.create(local?.level);
-        if (object.isNull()) continue;
-        actor = { object, handle: retain(object), at: now };
-        actors.set(peer.uid, actor);
-        unity.setDisplayOnly(object);
-        unity.show(object);
+        try {
+          const object = unity.create(local?.level);
+          if (object.isNull()) throw Error('原生角色对象为空');
+          actor = { object, handle: retain(object), at: now };
+          unity.setDisplayOnly(object);
+          unity.show(object);
+          actors.set(peer.uid, actor);
+          actorRetryAt.delete(peer.uid);
+        } catch (error) {
+          if (actor) disposeActor(peer.uid, actor);
+          actorRetryAt.set(peer.uid, now + 2000);
+          report('创建角色失败', '2000 ms 后重试，' + (error.stack ?? error.message));
+          continue;
+        }
       }
 
       const boat = boats.get(peer.uid);
@@ -321,9 +369,9 @@ function installPlayerPresence(settings) {
     }
     for (const [uid, actor] of actors) {
       if (seen.has(uid)) continue;
-      dispose(actor);
-      actors.delete(uid);
+      disposeActor(uid, actor);
     }
+    for (const uid of actorRetryAt.keys()) if (!seen.has(uid)) actorRetryAt.delete(uid);
   }
 
   function displayMotion(now) {
@@ -374,7 +422,7 @@ function installPlayerPresence(settings) {
   function clearScene(now) {
     sceneGeneration++;
     local = pending = lastSent = null;
-    retryAt = lastFetch = 0;
+    syncRetry.after = syncRetry.failures = lastFetch = 0;
     remoteScene = heldModel = undefined;
     aboard = neighbors = activeFight = false;
     animationAllowed = nativeAnimationAllowed = rodAllowed = toolsAllowed = handGearAllowed = objectsAllowed = fishingAllowed = false;
@@ -417,9 +465,9 @@ function installPlayerPresence(settings) {
   Interceptor.attach(game.base.add(0x756350), {
     onEnter(args) { this.fisher = args[0]; },
     onLeave() {
-      if (disabled) return;
       mainThread = this.threadId;
       const now = Date.now();
+      if (now < samplingRetry.after) return;
       if (now < nextSampleAt && (!local || local.fisher.equals(this.fisher))) return;
       nextSampleAt = now + 100;
       try {
@@ -606,9 +654,11 @@ function installPlayerPresence(settings) {
         };
         local = { fisher: this.fisher, level, sceneHandle: scene.handle, at: now,
           pose: level === presenceNorthSea ? presenceMapPose(pose, unity.canonicalPosition) : pose };
+        recovered(samplingRetry, '位置采集');
       } catch (error) {
-        disabled = true;
-        console.error('同图角色同步初始化失败: ' + error.message);
+        if (!samplingRetry.failures) sceneGeneration++;
+        local = pending = lastSent = null;
+        retry(samplingRetry, '位置采集', error);
       } finally {
         reportSlowWork('采集', now);
       }
@@ -621,14 +671,14 @@ function installPlayerPresence(settings) {
     onLeave() {
       if (!unity || rendering || this.threadId !== mainThread) return;
       const now = Date.now();
-      if (now < nextRenderAt) return;
+      if (now < nextRenderAt || now < renderingRetry.after) return;
       nextRenderAt = now + 16;
       rendering = true;
       try {
         unity.updateWorld(local?.level);
         if (unity.animation) unity.animation.reap();
         if (unity.visuals) unity.visuals.advanceAssets(now);
-        if (local && (disabled || now - local.at > 500)) {
+        if (local && now - local.at > 500) {
           clearScene(now);
         } else if (now - lastFetch > 1250) {
           if (actors.size) draw([], now);
@@ -711,11 +761,10 @@ function installPlayerPresence(settings) {
             }
           }
         }
+        recovered(renderingRetry, '角色显示');
       } catch (error) {
-        disabled = true;
-        pending = null;
-        lastFetch = 0;
-        console.error('同图角色显示失败: ' + error.message);
+        retry(renderingRetry, '角色显示', error);
+        for (const [uid, actor] of actors) disposeActor(uid, actor);
       } finally {
         rendering = false;
         reportSlowWork('显示', now);
@@ -723,9 +772,52 @@ function installPlayerPresence(settings) {
     },
   });
 
+  async function readPresenceSnapshot(request) {
+    let conn, timer, expired = false;
+    const close = socket => { if (socket) void socket.close().catch(() => {}); };
+    const read = async () => {
+      conn = await Socket.connect({ host: '127.0.0.1', port: settings.port });
+      if (expired) {
+        close(conn);
+        return;
+      }
+      await conn.output.writeAll(Uint8Array.from(request, char => char.charCodeAt(0)).buffer);
+      let size = 0;
+      while (!expired && size < responseBytes.length) {
+        const chunk = new Uint8Array(await conn.input.read(4096));
+        if (expired || chunk.length === 0) break;
+        const end = chunk.indexOf(10);
+        const data = end === -1 ? chunk : chunk.subarray(0, end);
+        if (size + data.length > responseBytes.length) break;
+        responseBytes.set(data, size);
+        size += data.length;
+        if (end === -1) continue;
+        try {
+          const bytes = responseBytes.subarray(0, size);
+          const text = utf8Decoder ? utf8Decoder.decode(bytes) : decodeURIComponent(Array.from(bytes, byte => escapedBytes[byte]).join(''));
+          return JSON.parse(text);
+        } catch (_) {
+          throw Error('本地启动器返回无效的联机快照');
+        }
+      }
+      throw Error('未收到完整的联机快照');
+    };
+    try {
+      return await Promise.race([read(), new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          expired = true;
+          reject(Error('等待本地启动器响应超时'));
+        }, 1800);
+      })]);
+    } finally {
+      clearTimeout(timer);
+      close(conn);
+    }
+  }
+
   async function poll() {
     const now = Date.now();
-    if (disabled || polling || !local || now < retryAt || now - local.at > 400) return;
+    if (polling || !local || now < syncRetry.after || now - local.at > 400) return;
     const { level, pose } = local;
     const generation = sceneGeneration;
     if (!neighbors && lastSent && now - lastSent.at < 500) {
@@ -734,138 +826,128 @@ function installPlayerPresence(settings) {
       const sameTool = pose.tool?.model === previous.tool?.model && pose.tool?.hand === previous.tool?.hand;
       if (sameTool && Math.hypot(pose.x - previous.x, pose.y - previous.y, pose.z - previous.z) < 0.15 && turn < 2) return;
     }
-    lastSent = { at: now, pose };
-    const tool = toolsAllowed && unity.tools?.accepts(pose.tool, handGearAllowed, landingGripAllowed, rentalGaffAllowed, groundbaitBallAllowed)
-      ? pose.tool : undefined;
-    const negotiatedFishing = sample => {
-      if (!sample) return;
-      const bounded = points => detailedFishingLines || !points || points.length <= presenceLegacyLineLimit
-        ? points : simplifyPresenceLine(points, presenceLegacyLineLimit);
-      const { line, belowFloat, fish } = sample;
-      const bottomLeader = bottomLeaderAllowed ? bounded(sample.bottomLeader) : undefined;
-      if (line || belowFloat || bottomLeader || fish) {
-        return { line: bounded(line), belowFloat: bounded(belowFloat), bottomLeader, fish };
-      }
-    };
-    const negotiatedTerminal = parts => {
-      if (!terminalAllowed) return;
-      const supported = branch => lureBranchesAllowed &&
-        (presenceLegacyLureBranchSlots.has(branch.slot) || lureBranchSlots?.has(branch.slot));
-      if (!parts?.some(part => part.branches?.some(branch => !supported(branch)))) return parts;
-      return parts.map(part => {
-        const branches = part.branches?.filter(supported);
-        return { ...part, branches: branches?.length ? branches : undefined };
-      });
-    };
-    const objects = pose.objects?.map(object => {
-      const terminal = negotiatedTerminal(object.terminal);
-      if ((!groundRestAllowed && object.groundRest) || (!placedReelAllowed && object.reel) ||
-          terminal !== object.terminal || (!placedLineAllowed && object.fishing) ||
-          (!detailedFishingLines && object.fishing) || (!bottomLeaderAllowed && object.fishing?.bottomLeader) || (!rackHeightAllowed && object.rackHeight)) {
-        return { ...object, groundRest: groundRestAllowed ? object.groundRest : undefined,
-          reel: placedReelAllowed ? object.reel : undefined, terminal,
-          fishing: placedLineAllowed ? negotiatedFishing(object.fishing) : undefined,
-          rackHeight: rackHeightAllowed ? object.rackHeight : undefined };
-      }
-      return object;
-    });
-    let tackle = tackleAllowed ? pose.tackle : undefined;
-    if (tackle?.terminal) {
-      const terminal = negotiatedTerminal(tackle.terminal);
-      if (terminal !== tackle.terminal) {
-        tackle = tackle.reel || tackle.bobber || terminal ? { ...tackle, terminal } : undefined;
-      }
-    }
-    const requestMapMarkers = mapMarkersAllowed && !mapMarkersFailed && unity.initializeMapMarkers && now >= nextMapRequest;
-    if (requestMapMarkers) nextMapRequest = now + presenceMapMarkerInterval;
-    const presence = { ...pose, nativeAnimation: nativeAnimationAllowed ? pose.nativeAnimation : undefined,
-      mapMarkers: requestMapMarkers ? true : undefined,
-      toolDisplay: toolsAllowed && unity.tools ? true : undefined, tool,
-      handGearDisplay: handGearAllowed && unity.tools ? true : undefined,
-      groundbaitBallDisplay: groundbaitBallAllowed && unity.tools ? true : undefined,
-      gearDetails: gearDetails ? true : undefined,
-      groundRestDisplay: groundRestAllowed && unity.objects ? true : undefined, objects,
-      rackHeightDisplay: rackHeightAllowed && unity.objects ? true : undefined,
-      placedReelDisplay: placedReelAllowed && unity.reels ? true : undefined,
-      placedLineDisplay: placedLineAllowed && unity.fishing ? true : undefined,
-      bottomLeaderDisplay: bottomLeaderAllowed && unity.fishing ? true : undefined,
-      terminalDisplay: terminalAllowed && unity.terminal ? true : undefined,
-      lureBranchesDisplay: lureBranchesAllowed && unity.terminal ? true : undefined,
-      vehicleDisplay: vehicleAllowed && (unity.marineBoats || unity.landVehicles) ? true : undefined,
-      tackleDisplay: tackleAllowed && (unity.reels || unity.bobbers || unity.terminal) ? true : undefined, tackle,
-      fishingVisuals: fishingAllowed && unity.fishing ? true : undefined,
-      detailedFishingLines: detailedFishingLines ? true : undefined,
-      fishing: fishingAllowed ? negotiatedFishing(pose.fishing) : undefined };
-    const request = JSON.stringify({ key: settings.key, presenceLevel: level, presenceWorld: level === presenceNorthSea, presence }) + '\n';
     polling = true;
-    let conn;
     try {
-      conn = await Socket.connect({ host: '127.0.0.1', port: settings.port });
-      await conn.output.writeAll(Uint8Array.from(request, char => char.charCodeAt(0)).buffer);
-      let size = 0;
-      while (size < responseBytes.length) {
-        const chunk = new Uint8Array(await conn.input.read(4096));
-        if (chunk.length === 0) break;
-        const end = chunk.indexOf(10);
-        const data = end === -1 ? chunk : chunk.subarray(0, end);
-        if (size + data.length > responseBytes.length) break;
-        responseBytes.set(data, size);
-        size += data.length;
-        if (end === -1) continue;
-        const bytes = responseBytes.subarray(0, size);
-        const text = utf8Decoder ? utf8Decoder.decode(bytes) : decodeURIComponent(Array.from(bytes, byte => escapedBytes[byte]).join(''));
-        const snapshot = JSON.parse(text);
-        if (local && sceneGeneration === generation) {
-          if (snapshot.fishingAnimation === true) animationAllowed = true;
-          nativeAnimationAllowed = snapshot.nativeAnimation === true;
-          if (snapshot.rodDisplay === true) rodAllowed = true;
-          toolsAllowed = snapshot.toolDisplay === true;
-          handGearAllowed = toolsAllowed && snapshot.handGearDisplay === true;
-          groundbaitBallAllowed = toolsAllowed && snapshot.groundbaitBallDisplay === true;
-          landingGripAllowed = handGearAllowed && snapshot.landingGrip === true;
-          rentalGaffAllowed = handGearAllowed && snapshot.rentalGaff === true;
-          tackleAllowed = snapshot.tackleDisplay === true;
-          gearDetails = snapshot.gearDetails === true;
-          groundRestAllowed = gearDetails && snapshot.groundRestDisplay === true;
-          placedReelAllowed = gearDetails && snapshot.placedReelDisplay === true;
-          terminalAllowed = tackleAllowed && snapshot.terminalDisplay === true;
-          lureBranchesAllowed = terminalAllowed && snapshot.lureBranchesDisplay === true;
-          lureBranchSlots = lureBranchesAllowed && Array.isArray(snapshot.lureBranchSlots) ?
-            new Set(snapshot.lureBranchSlots) : undefined;
-          vehicleAllowed = snapshot.vehicleDisplay === true;
-          if (snapshot.sceneObjects === true) objectsAllowed = true;
-          rackHeightAllowed = snapshot.sceneObjects === true && snapshot.rackHeightDisplay === true;
-          fishingAllowed = snapshot.fishingVisuals === true;
-          detailedFishingLines = fishingAllowed && snapshot.detailedFishingLines === true;
-          bottomLeaderAllowed = fishingAllowed && snapshot.bottomLeaderDisplay === true;
-          placedLineAllowed = gearDetails && fishingAllowed && snapshot.placedLineDisplay === true;
-          activeFight = snapshot.activeFight === true;
-          aboard = snapshot.aboard === true;
-          heldModel = typeof snapshot.heldRod === 'string' ? snapshot.heldRod : undefined;
-          pending = {
-            peers: Array.isArray(snapshot.peers) ? snapshot.peers.slice(0, 24) : [],
-            objects: Array.isArray(snapshot.objects) ? snapshot.objects.slice(0, 24) : [],
-            scene: snapshot.scene,
-          };
-          mapMarkersAllowed = snapshot.mapMarkers === true;
-          if (pending.scene !== markerScene) {
-            markerScene = pending.scene;
-            mapMarkers = emptyMapMarkers;
-            nextMapRequest = 0;
-          }
-          if (!mapMarkersAllowed) mapMarkers = pending.peers;
-          else if (Array.isArray(snapshot.markers)) mapMarkers = snapshot.markers;
-          neighbors = pending.peers.length > 0 || pending.objects.length > 0;
-          if (snapshot.unavailable) retryAt = Date.now() + 1000;
-          lastFetch = Date.now();
+      lastSent = { at: now, pose };
+      const tool = toolsAllowed && unity.tools?.accepts(pose.tool, handGearAllowed, landingGripAllowed, rentalGaffAllowed, groundbaitBallAllowed)
+        ? pose.tool : undefined;
+      const negotiatedFishing = sample => {
+        if (!sample) return;
+        const bounded = points => detailedFishingLines || !points || points.length <= presenceLegacyLineLimit
+          ? points : simplifyPresenceLine(points, presenceLegacyLineLimit);
+        const { line, belowFloat, fish } = sample;
+        const bottomLeader = bottomLeaderAllowed ? bounded(sample.bottomLeader) : undefined;
+        if (line || belowFloat || bottomLeader || fish) {
+          return { line: bounded(line), belowFloat: bounded(belowFloat), bottomLeader, fish };
         }
-        if (snapshot.disabled) disabled = true;
-        break;
+      };
+      const negotiatedTerminal = parts => {
+        if (!terminalAllowed) return;
+        const supported = branch => lureBranchesAllowed &&
+          (presenceLegacyLureBranchSlots.has(branch.slot) || lureBranchSlots?.has(branch.slot));
+        if (!parts?.some(part => part.branches?.some(branch => !supported(branch)))) return parts;
+        return parts.map(part => {
+          const branches = part.branches?.filter(supported);
+          return { ...part, branches: branches?.length ? branches : undefined };
+        });
+      };
+      const objects = pose.objects?.map(object => {
+        const terminal = negotiatedTerminal(object.terminal);
+        if ((!groundRestAllowed && object.groundRest) || (!placedReelAllowed && object.reel) ||
+            terminal !== object.terminal || (!placedLineAllowed && object.fishing) ||
+            (!detailedFishingLines && object.fishing) || (!bottomLeaderAllowed && object.fishing?.bottomLeader) || (!rackHeightAllowed && object.rackHeight)) {
+          return { ...object, groundRest: groundRestAllowed ? object.groundRest : undefined,
+            reel: placedReelAllowed ? object.reel : undefined, terminal,
+            fishing: placedLineAllowed ? negotiatedFishing(object.fishing) : undefined,
+            rackHeight: rackHeightAllowed ? object.rackHeight : undefined };
+        }
+        return object;
+      });
+      let tackle = tackleAllowed ? pose.tackle : undefined;
+      if (tackle?.terminal) {
+        const terminal = negotiatedTerminal(tackle.terminal);
+        if (terminal !== tackle.terminal) {
+          tackle = tackle.reel || tackle.bobber || terminal ? { ...tackle, terminal } : undefined;
+        }
       }
-    } catch (_) {
-      // A missed response is cleared by the render timeout.
+      const requestMapMarkers = mapMarkersAllowed && !mapMarkersFailed && unity.initializeMapMarkers && now >= nextMapRequest;
+      if (requestMapMarkers) nextMapRequest = now + presenceMapMarkerInterval;
+      const presence = { ...pose, nativeAnimation: nativeAnimationAllowed ? pose.nativeAnimation : undefined,
+        mapMarkers: requestMapMarkers ? true : undefined,
+        toolDisplay: toolsAllowed && unity.tools ? true : undefined, tool,
+        handGearDisplay: handGearAllowed && unity.tools ? true : undefined,
+        groundbaitBallDisplay: groundbaitBallAllowed && unity.tools ? true : undefined,
+        gearDetails: gearDetails ? true : undefined,
+        groundRestDisplay: groundRestAllowed && unity.objects ? true : undefined, objects,
+        rackHeightDisplay: rackHeightAllowed && unity.objects ? true : undefined,
+        placedReelDisplay: placedReelAllowed && unity.reels ? true : undefined,
+        placedLineDisplay: placedLineAllowed && unity.fishing ? true : undefined,
+        bottomLeaderDisplay: bottomLeaderAllowed && unity.fishing ? true : undefined,
+        terminalDisplay: terminalAllowed && unity.terminal ? true : undefined,
+        lureBranchesDisplay: lureBranchesAllowed && unity.terminal ? true : undefined,
+        vehicleDisplay: vehicleAllowed && (unity.marineBoats || unity.landVehicles) ? true : undefined,
+        tackleDisplay: tackleAllowed && (unity.reels || unity.bobbers || unity.terminal) ? true : undefined, tackle,
+        fishingVisuals: fishingAllowed && unity.fishing ? true : undefined,
+        detailedFishingLines: detailedFishingLines ? true : undefined,
+        fishing: fishingAllowed ? negotiatedFishing(pose.fishing) : undefined };
+      const request = JSON.stringify({ key: settings.key, presenceLevel: level, presenceWorld: level === presenceNorthSea, presence }) + '\n';
+      const snapshot = await readPresenceSnapshot(request);
+      if (!local || sceneGeneration !== generation) return;
+      if (snapshot?.disabled) {
+        retry(syncRetry, '位置同步', '网关暂未开启同图联机', 30000);
+        return;
+      }
+      if (snapshot?.unavailable) {
+        retry(syncRetry, '位置同步', '当前会话或场景暂不支持同步', 1000);
+        return;
+      }
+      if (snapshot?.syncError) throw Error(snapshot.syncError);
+      if (!Array.isArray(snapshot?.peers)) throw Error('联机快照缺少玩家列表');
+      if (snapshot.fishingAnimation === true) animationAllowed = true;
+      nativeAnimationAllowed = snapshot.nativeAnimation === true;
+      if (snapshot.rodDisplay === true) rodAllowed = true;
+      toolsAllowed = snapshot.toolDisplay === true;
+      handGearAllowed = toolsAllowed && snapshot.handGearDisplay === true;
+      groundbaitBallAllowed = toolsAllowed && snapshot.groundbaitBallDisplay === true;
+      landingGripAllowed = handGearAllowed && snapshot.landingGrip === true;
+      rentalGaffAllowed = handGearAllowed && snapshot.rentalGaff === true;
+      tackleAllowed = snapshot.tackleDisplay === true;
+      gearDetails = snapshot.gearDetails === true;
+      groundRestAllowed = gearDetails && snapshot.groundRestDisplay === true;
+      placedReelAllowed = gearDetails && snapshot.placedReelDisplay === true;
+      terminalAllowed = tackleAllowed && snapshot.terminalDisplay === true;
+      lureBranchesAllowed = terminalAllowed && snapshot.lureBranchesDisplay === true;
+      lureBranchSlots = lureBranchesAllowed && Array.isArray(snapshot.lureBranchSlots) ?
+        new Set(snapshot.lureBranchSlots) : undefined;
+      vehicleAllowed = snapshot.vehicleDisplay === true;
+      if (snapshot.sceneObjects === true) objectsAllowed = true;
+      rackHeightAllowed = snapshot.sceneObjects === true && snapshot.rackHeightDisplay === true;
+      fishingAllowed = snapshot.fishingVisuals === true;
+      detailedFishingLines = fishingAllowed && snapshot.detailedFishingLines === true;
+      bottomLeaderAllowed = fishingAllowed && snapshot.bottomLeaderDisplay === true;
+      placedLineAllowed = gearDetails && fishingAllowed && snapshot.placedLineDisplay === true;
+      activeFight = snapshot.activeFight === true;
+      aboard = snapshot.aboard === true;
+      heldModel = typeof snapshot.heldRod === 'string' ? snapshot.heldRod : undefined;
+      pending = {
+        peers: snapshot.peers.slice(0, 24),
+        objects: Array.isArray(snapshot.objects) ? snapshot.objects.slice(0, 24) : [],
+        scene: snapshot.scene,
+      };
+      mapMarkersAllowed = snapshot.mapMarkers === true;
+      if (pending.scene !== markerScene) {
+        markerScene = pending.scene;
+        mapMarkers = emptyMapMarkers;
+        nextMapRequest = 0;
+      }
+      if (!mapMarkersAllowed) mapMarkers = pending.peers;
+      else if (Array.isArray(snapshot.markers)) mapMarkers = snapshot.markers;
+      neighbors = pending.peers.length > 0 || pending.objects.length > 0;
+      lastFetch = Date.now();
+      recovered(syncRetry, '位置同步');
+    } catch (error) {
+      if (local && sceneGeneration === generation) retry(syncRetry, '位置同步', error);
     } finally {
-      if (conn) await conn.close().catch(() => {});
       polling = false;
     }
   }

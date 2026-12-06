@@ -133,7 +133,7 @@ func startNativeGame(ctx context.Context, dir, stateDir, hostsPath, gamePath str
 	var bridge *storeBridge
 	var storeSession string
 	if patch != nil {
-		bridge, err = newStoreBridge(pool, upstreamServer)
+		bridge, err = newStoreBridge(pool, upstreamServer, logf)
 		if err != nil {
 			return fmt.Errorf("启动本地商店连接: %w", err)
 		}

@@ -183,13 +183,14 @@ type storeBridge struct {
 	upstream  string
 	secret    string
 	key       string
+	logf      func(string, ...any)
 	pid       uint32
 	ready     chan struct{}
 	initOnce  sync.Once
 	checkout  sync.Mutex
 }
 
-func newStoreBridge(pool *x509.CertPool, upstream string) (*storeBridge, error) {
+func newStoreBridge(pool *x509.CertPool, upstream string, logf func(string, ...any)) (*storeBridge, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -199,7 +200,7 @@ func newStoreBridge(pool *x509.CertPool, upstream string) (*storeBridge, error) 
 		listener: listener, transport: transport, upstream: upstream,
 		client: &http.Client{Transport: transport, Timeout: 8 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		secret: randomStoreKey(), key: randomStoreKey(), ready: make(chan struct{}),
+		secret: randomStoreKey(), key: randomStoreKey(), ready: make(chan struct{}), logf: logf,
 	}, nil
 }
 
@@ -279,21 +280,28 @@ func (b *storeBridge) handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	var event struct {
-		Key           string
-		Ready         bool
-		SKU           string
-		Quantity      int64
-		Window        string
-		Presence      json.RawMessage
-		PresenceLevel string
-		PresenceWorld bool
-		GiftPond      bool
+		Key                string
+		Ready              bool
+		SKU                string
+		Quantity           int64
+		Window             string
+		Presence           json.RawMessage
+		PresenceLevel      string
+		PresenceWorld      bool
+		PresenceDiagnostic string
+		GiftPond           bool
 	}
 	if json.Unmarshal(line, &event) != nil || subtle.ConstantTimeCompare([]byte(event.Key), []byte(b.key)) != 1 {
 		return
 	}
 	if event.Ready {
 		b.initOnce.Do(func() { close(b.ready) })
+		return
+	}
+	if event.PresenceDiagnostic != "" {
+		if b.logf != nil {
+			b.logf("同图联机 %.900q", event.PresenceDiagnostic)
+		}
 		return
 	}
 	if len(event.Presence) != 0 {

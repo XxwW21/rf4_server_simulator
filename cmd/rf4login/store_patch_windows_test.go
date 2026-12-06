@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,69 @@ import (
 	"testing"
 	"time"
 )
+
+func TestPresenceBridgeLogsOnlyAuthenticatedDiagnostics(t *testing.T) {
+	var lines []string
+	bridge := &storeBridge{key: "local-test"}
+	bridge.logf = func(format string, args ...any) {
+		lines = append(lines, fmt.Sprintf(format, args...))
+	}
+	for _, key := range []string{"incorrect", bridge.key} {
+		launcher, game := net.Pipe()
+		_ = game.SetWriteDeadline(time.Now().Add(time.Second))
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			bridge.handle(t.Context(), launcher)
+		}()
+		err := json.NewEncoder(game).Encode(map[string]string{
+			"key": key, "presenceDiagnostic": "位置同步失败\n准备重试",
+		})
+		_ = game.Close()
+		<-done
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], "位置同步失败\\n准备重试") || strings.Contains(lines[0], bridge.key) {
+		t.Fatalf("unexpected diagnostic log: %q", lines)
+	}
+}
+
+func TestPresenceBridgePreservesRetryableGatewayFailures(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		code int
+		body string
+		want string
+	}{
+		{"snapshot", http.StatusOK, "{\"peers\":[]}", "{\"peers\":[]}"},
+		{"bad snapshot", http.StatusOK, "{\"peers\":", "{\"syncError\":\"联机网关返回无效或不完整的快照\"}"},
+		{"route disabled", http.StatusNotFound, "", "{\"disabled\":true,\"peers\":[]}"},
+		{"unavailable scene", http.StatusConflict, "", "{\"unavailable\":true,\"peers\":[]}"},
+		{"unauthorized", http.StatusUnauthorized, "", "{\"syncError\":\"联机网关返回 HTTP 401\"}"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tt.code)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer upstream.Close()
+			bridge := &storeBridge{client: upstream.Client(), upstream: strings.TrimPrefix(upstream.URL, "https://")}
+			launcher, game := net.Pipe()
+			_ = game.SetReadDeadline(time.Now().Add(2 * time.Second))
+			defer game.Close()
+			go func() {
+				defer launcher.Close()
+				bridge.syncPlayerPresence(t.Context(), launcher, json.RawMessage("{}"), "level_012_north_sea", true)
+			}()
+			var response json.RawMessage
+			if err := json.NewDecoder(game).Decode(&response); err != nil || string(response) != tt.want {
+				t.Fatalf("got %s (%v), want %s", response, err, tt.want)
+			}
+		})
+	}
+}
 
 func TestStoreCheckoutRequiresNativeConfirmation(t *testing.T) {
 	var purchases atomic.Int32
