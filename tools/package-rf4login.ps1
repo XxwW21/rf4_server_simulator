@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)] [string]$ServerCertificate,
     [Parameter(Mandatory)] [string]$Output,
+    [Parameter(Mandatory)] [string]$EquipmentAssetDirectory,
     [string]$StorePatchRuntimeDirectory
 )
 
@@ -18,6 +19,22 @@ $encoded = [Convert]::ToBase64String([IO.File]::ReadAllBytes($certPath))
 $repo = Split-Path -Parent $PSScriptRoot
 $resource = Join-Path $repo 'cmd/rf4login/launcher_windows_amd64.syso'
 $patchArchive = Join-Path $repo 'cmd/rf4login/patchpayload/runtime.zip'
+$assetDirectory = (Resolve-Path -LiteralPath $EquipmentAssetDirectory).Path
+$assetManifest = Get-Content -LiteralPath (Join-Path $repo 'cmd/rf4login/equipment_pack.json') -Raw | ConvertFrom-Json
+$assetPaths = @{}
+foreach ($asset in $assetManifest) {
+    $inputFile = Join-Path $assetDirectory $asset.path
+    if ((Get-FileHash -LiteralPath $inputFile -Algorithm SHA256).Hash -ne $asset.sha256) {
+        throw "Equipment asset hash does not match: $($asset.path)"
+    }
+    $assetPaths[$asset.path] = $inputFile
+}
+if ($assetPaths.Count -eq 0) {
+    throw 'Equipment resource manifest is empty.'
+}
+$temporaryLauncher = $outPath + '.' + [Guid]::NewGuid().ToString('N') + '.tmp.exe'
+$temporaryEquipment = $temporaryLauncher + '.zip'
+
 $createdPatchArchive = $false
 if (Test-Path -LiteralPath $resource) {
     throw "Build resource already exists: $resource"
@@ -48,10 +65,39 @@ try {
     $env:GOOS = 'windows'
     $env:GOARCH = 'amd64'
     $env:CGO_ENABLED = '0'
-    go build -trimpath -ldflags "-s -w -H windowsgui -X main.embeddedServerCA=$encoded" -o $outPath ./cmd/rf4login
+    go build -trimpath -ldflags "-s -w -H windowsgui -X main.embeddedServerCA=$encoded" -o $temporaryLauncher ./cmd/rf4login
     if ($LASTEXITCODE) { throw 'Launcher build failed.' }
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $bundle = [IO.Compression.ZipFile]::Open($temporaryEquipment, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($asset in $assetManifest) {
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $bundle, $assetPaths[$asset.path], $asset.path, [IO.Compression.CompressionLevel]::Optimal)
+        }
+    } finally {
+        $bundle.Dispose()
+    }
+    $exe = [IO.File]::Open($temporaryLauncher, [IO.FileMode]::Append, [IO.FileAccess]::Write)
+    try {
+        $archive = [IO.File]::OpenRead($temporaryEquipment)
+        try {
+            $archive.CopyTo($exe)
+            $exe.Flush($true)
+        } finally {
+            $archive.Dispose()
+        }
+    } finally {
+        $exe.Dispose()
+    }
+    [IO.File]::Move($temporaryLauncher, $outPath, $true)
     Get-Item -LiteralPath $outPath
 } finally {
+    foreach ($temporary in @($temporaryEquipment, $temporaryLauncher)) {
+        if (Test-Path -LiteralPath $temporary -PathType Leaf) {
+            Remove-Item -LiteralPath $temporary
+        }
+    }
     if ($createdPatchArchive -and (Test-Path -LiteralPath $patchArchive)) {
         Remove-Item -LiteralPath $patchArchive
     }

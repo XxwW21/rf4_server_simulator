@@ -293,6 +293,7 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
 	}
 	sess := newSession(s, sid, op.Token, userid, c)
 	sess.equipmentPack = op.EquipmentPack
+	sess.braidPack = op.BraidPack
 
 	// 同 token 重连时替换原会话。原会话不能在持有 s.mu 时关闭，
 	// 因为 Close 会经 removeSession 再次获取该锁；先更新映射，再在锁外关闭。

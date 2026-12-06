@@ -36,7 +36,7 @@ func TestGiftPondClientOffer(t *testing.T) {
 		}
 		product := appendGiftPondString(append(binary.LittleEndian.AppendUint32([]byte{1}, 12055), 5), store.GiftPondLevel)
 		product = binary.LittleEndian.AppendUint32(product, tour.gameMinutes)
-		if data := decode(config.products); binary.LittleEndian.Uint16(data[5:7]) != 16440 || !bytes.Contains(data, product) {
+		if data := decode(config.products); binary.LittleEndian.Uint16(data[5:7]) != 16441 || !bytes.Contains(data, product) {
 			t.Fatalf("tour product missing for duration %d", tour.realSeconds)
 		}
 		data := decode(config.maps)

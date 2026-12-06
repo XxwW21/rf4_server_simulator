@@ -141,7 +141,11 @@ func startNativeGame(ctx context.Context, dir, stateDir, hostsPath, gamePath str
 		storeSession = bridge.secret
 	}
 	update("正在验证限定装备资源…")
-	if err := verifyEquipmentPack(dir); err != nil {
+	launcher, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if err := updateEquipmentPack(ctx, dir, launcher, update); err != nil {
 		return err
 	}
 	certPath := filepath.Join(stateDir, "proxy.crt")

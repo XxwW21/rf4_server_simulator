@@ -1,1 +1,30 @@
-[{"path":"package.conf","sha256":"ea82a57e6c6a9a03e566027f196b031b5fdddfa884b9ae23cf7795134cb63b45"},{"path":"rf4_x64_Data/globalgamemanagers","sha256":"9074c3b100c2cd91388467de3f00f37049b9f5c1b508e50d4f5377eb7d1ec5ec"},{"path":"rf4_x64_Data/resources.assets","sha256":"e77fac690efd9538b9aa4561c6c08cbbfca725324e7456a69b6226f873d2599d"},{"path":"rf4_x64_Data/Data/reels_reef","sha256":"cfffcfbc48f9ce51a16a9d9f8b636b73dc191022edabc0e03b6d7b6c32aa1ee4"},{"path":"rf4_x64_Data/Data/rods_wta","sha256":"56178ba0a6f955c7b5d4b3eef432cdd0c1b1ab85bc71f15a72b6754e225efce4"},{"path":"rf4_x64_Data/Data/rod_rings","sha256":"827af5efdaaa15a7d1fc8bc1820861333104efa4015a0b1d4825d5cda28ec20f"}]
+[
+  {
+    "path": "package.conf",
+    "sha256": "4cb65ef91b97e06d96ce86ce5f607bcb1cc8bdd2f2b8cdf67c648a85ed45fb9e"
+  },
+  {
+    "path": "rf4_x64_Data/globalgamemanagers",
+    "sha256": "73f873ffa3b5370977a8bc74f50c37ccc03d3f72a1ba3f96aa52527724550ad0"
+  },
+  {
+    "path": "rf4_x64_Data/resources.assets",
+    "sha256": "8c76ea5047874ba3dde87995d59e0cf29640354e169c06fa83cde052ec4409c4"
+  },
+  {
+    "path": "rf4_x64_Data/Data/lines",
+    "sha256": "75cd5688dcd0eaee09c761a621b7dd61c6a6127898014a4b193d70a9dc5b6e76"
+  },
+  {
+    "path": "rf4_x64_Data/Data/reels_reef",
+    "sha256": "c7fe899f4864441e22d941fb82b0e186edc1e5b5c36516561922ae9b63faebef"
+  },
+  {
+    "path": "rf4_x64_Data/Data/rods_wta",
+    "sha256": "badf79ea67dbef6a0c25e62b07dc33d6ed44583d0bc7172f49f78bc969293ed4"
+  },
+  {
+    "path": "rf4_x64_Data/Data/rod_rings",
+    "sha256": "827af5efdaaa15a7d1fc8bc1820861333104efa4015a0b1d4825d5cda28ec20f"
+  }
+]

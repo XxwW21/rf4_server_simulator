@@ -314,11 +314,13 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 			userid, _ = s.nextUserid(r.Context())
 		}
 	}
+	equipmentPack := r.TLS != nil && r.Header.Get(limitedgear.Header) == limitedgear.Version
 	info := TokenInfo{Userid: userid, IssuedAt: time.Now().Unix(), Region: s.cfg.Region,
-		EquipmentPack: r.TLS != nil && r.Header.Get(limitedgear.Header) == limitedgear.Version}
-	if !info.EquipmentPack {
+		EquipmentPack: equipmentPack,
+		BraidPack:     equipmentPack && r.Header.Get(limitedgear.BraidHeader) == limitedgear.BraidVersion}
+	if !info.BraidPack {
 		if storage, ok := s.store.(*SQLiteStore); ok {
-			required, err := storage.requiresEquipmentPack(r.Context(), userid)
+			required, err := storage.requiresEquipmentPack(r.Context(), info)
 			if err != nil {
 				loginErrors.Inc()
 				http.Error(w, "inventory check failed", http.StatusInternalServerError)

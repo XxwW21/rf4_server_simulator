@@ -268,8 +268,8 @@ func (m *TunnelManager) readLoop(c *tunnel.Conn, gen uint64) {
 }
 
 // sendOpen 发送 OPEN。
-func (m *TunnelManager) sendOpen(sid uint64, token string, userid int64, reconnect bool, clientIP string, equipmentPack bool) error {
-	op := tunnel.OpenPayload{Token: token, Userid: userid, Reconnect: reconnect, ClientIP: clientIP, EquipmentPack: equipmentPack}
+func (m *TunnelManager) sendOpen(sid uint64, token string, userid int64, reconnect bool, clientIP string, info TokenInfo) error {
+	op := tunnel.OpenPayload{Token: token, Userid: userid, Reconnect: reconnect, ClientIP: clientIP, EquipmentPack: info.EquipmentPack, BraidPack: info.BraidPack}
 	b, err := json.Marshal(op)
 	if err != nil {
 		return err

@@ -72,6 +72,7 @@ type OpenPayload struct {
 	Reconnect     bool   `json:"reconnect"`
 	ClientIP      string `json:"client_ip"`
 	EquipmentPack bool   `json:"equipment_pack,omitempty"`
+	BraidPack     bool   `json:"braid_pack,omitempty"`
 }
 
 var ErrClosed = errors.New("tunnel: connection closed")

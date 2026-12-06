@@ -179,6 +179,7 @@ func proxyConn(ctx context.Context, client *tls.Conn, upstreamAddr string, caPoo
 			}
 			if options[0].equipmentPack {
 				req.Header.Set(limitedgear.Header, limitedgear.Version)
+				req.Header.Set(limitedgear.BraidHeader, limitedgear.BraidVersion)
 			}
 		}
 		if err := req.Write(proxyStream{upstream}); err != nil {
