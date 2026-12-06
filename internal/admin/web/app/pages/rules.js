@@ -43,7 +43,9 @@ const OTHER = [
   ['membership_full_energy', t('admin.rules.full_energy'), t('admin.rules.full_energy_help'), '1'],
   ['gear_assistant_enabled', t('admin.rules.gear_assistant'), t('admin.rules.gear_assistant_help'), '0'],
   ['hook_nibble_enabled', t('admin.rules.t867'), t('admin.rules.close_4'), '0'],
+  ['float_f19_force_one', t('admin.rules.t866'), t('admin.rules.t868'), '1'],
   ['bite_pace_enabled', t('admin.rules.t869'), t('admin.m3.t027'), '0'],
+  ['bite_watchdog_enabled', t('admin.rules.bite_watchdog'), t('admin.rules.bite_watchdog_desc'), '1'],
 ];
 
 export default async function rules(params, scope) {
@@ -158,6 +160,7 @@ export default async function rules(params, scope) {
         ...BITE_OFF.map(([k, l, d, def, kind, unit, min, max]) => form.row(
           kind ? { key: k, label: l, help: d, kind, unit, min, max, def } : { key: k, label: l, help: d, kind: 'bool', def }, val(k, def))),
         form.row({ key: 'hook_spawn_match_strength', label: t('admin.rules.t909'), help: t('admin.m3.t001'), kind: 'float', min: 0, max: 2, def: '0' }, val('hook_spawn_match_strength', '0')),
+        form.row({ key: 'hook_nibble_rate', label: t('admin.rules.hook_nibble_rate'), help: t('admin.rules.hook_nibble_rate_help'), kind: 'float', min: 0, max: 1, def: '0.04' }, val('hook_nibble_rate', '0.04')),
       ], { id: 'pg-other' }),
       pblock(2, t('admin.rules.time'), t('admin.rules.t912'), bullets([
         t('admin.rules.t913'),

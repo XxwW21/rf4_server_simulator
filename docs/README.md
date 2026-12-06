@@ -92,6 +92,10 @@
   客户端两阶段模型（f0=1 叼住吐出 / f0=2 真脱钩）；结论已正式化为
   specs/changes/lure-f0-1-silent-spit-out/spec.md。
 
+## 数据与字段
+
+- [装备字段路径清单与社区用法（2026-12-05）](analysis-equipment-fields-2026-12-05/README.md)：按物品类别整理字段路径、社区读法和待核项；不导入数据，不改服务端代码。
+
 ## 工程约定
 
 - [仓库入口](../CLAUDE.md)：硬约束（红线）与事实入口表，Agent 必读。
@@ -101,6 +105,7 @@
 - [管理界面功能对齐与工作区布局](../specs/changes/admin-ui-parity-and-layout/spec.md)：默认后台、启动器和玩家门户的功能恢复与布局验收草案。
 - [档案与技能树统一显示可用技能点](../specs/changes/issue-401-skill-points/spec.md)：Issue #401 的修复范围与验证状态。
 - [商店扣款前校验物品可下发性](../specs/changes/store-goods-wire-preflight/spec.md)：吸引成分购买可见性与异常商品拒购边界。
+- [嘬饵率与钩型几何解耦](../specs/changes/hook-nibble-decoupled-from-geometry/spec.md)：小钩不再按超载几何被判嘬饵，嘬饵率改为独立可调。
 - [领域文档约定](agents/domain.md)：文档地图、证据等级、对账表。
 - [ADR 0001](adr/0001-engineering-constraints.md)：为什么采用按风险分级的约束体系。
 

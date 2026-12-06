@@ -40,7 +40,7 @@
      → weightedChoice → 欢乐时光二次掷骰门禁
 ⑤ 重量/档位采样 (fishing.go:1018-1200, fish_hunt.go)
      grade_ratio(总闸) / 鱼猎四阶段 / 钩型软匹配 / 重量上限
-⑥ 中钩确认 (fish_hunt.go:536-560, 14/11 时)
+⑥ 中钩确认 (fish_hunt.go:600-643, 14/11 时)
      嘬饵判定 / 保持率抽样 —— 与③④的概率、档位完全独立
 ```
 
@@ -145,7 +145,7 @@
 | A4 | 技能 BiteSpeed | 玩家技能，不可配 | `1 − 熟练度×0.15/10×0.03`，下限 0.5（skills_ops.go:339-343）；满练度 ≈0.95 | 乘法，在 A3 之后 |
 | A5 | `bite_delay_max` / `bite_delay_lure_max` | 默认 20 / 6 | 上限截断：普通竿先保底 6s 再 cap；路亚保底 0.8s 再 cap；`bite_delay_max<6` 时落水保护缩到该值（fishing.go:435-439） | **cap 在倍率之前**——A6 可突破上限 |
 | A6 | `bite_delay_scale` | 默认 1.0 | cap 之后整体乘（fishing.go:462-464），0.5=快一倍；落水保护 = max(6s 或 A5)×scale，下限 0.8s（fishing.go:440-448） | 被 A1 短路；乘在 cap 之后 |
-| A7 | 钩型自动因子 | 不可配（item_def） | `0.90+0.30×hookScore` ∈ [0.90,1.20]；hookScore = 0.65×(钩号/33)+0.35×((钩长mm−1.8)/(76−1.8)) 各 clamp（fish_hunt.go:402-425）；大钩慢小钩快 | 整条链**最外层**（fishing.go:1843），不受 cap/scale 约束，连 A1 fixed 也压不住。钩子手感页"咬口倍率"不参与这里 |
+| A7 | 钩型自动因子 | 不可配（item_def） | `0.90+0.30×hookScore` ∈ [0.90,1.20]；hookScore = 0.65×(钩号/33)+0.35×((钩长mm−1.8)/(76−1.8)) 各 clamp（fish_hunt.go:441-456）；大钩慢小钩快 | 整条链**最外层**（fishing.go:1843），不受 cap/scale 约束，连 A1 fixed 也压不住。钩子手感页"咬口倍率"不参与这里 |
 | A8 | 水域覆盖组 `fish_bite_setting` | 水域编辑器"调整" | A1/A5/A6+B1 五项**整组替换**全局 tunables（fishing.go:391-398）；保存永远五列全量写（repos_admin_panel.go:650-663），逐列部分覆盖只有直写数据库才可达 | 覆盖全局；「恢复默认鱼口」删人工覆盖，优先恢复周档基线 |
 
 ---
@@ -189,10 +189,10 @@
 | # | 配置项 | 位置/默认 | 具体影响 | 与其他配置的关系 |
 |---|---|---|---|---|
 | D1 | `fish_weight_scale` | 游戏参数页；1 | 全地图体重整体缩放；与装备上限联动比较（`capG/scale` 对档位线，fishing.go:1146-1148, 1183-1185）——scale 放大后同一竿能"够到"更高档 | 进入两条采样路径；NaN/≤0 按不可钓处理 |
-| D2 | `grade_ratio_enabled` | 游戏参数页；**开** | 总闸。开：`sampleWeightDB` 走四档带采样——[1,达标)/[达标,奖杯)/[奖杯,蓝冠)/[蓝冠,×1.15] 带内对数均匀；`capG/scale<奖杯线×7.2%` → 该鱼种不可钓（fishing.go:1021-1027, 1122-1130） | **压制 D4、鱼猎四阶段权重、奖杯保底/回访、TrophyLuck**（fish_hunt.go:752-758）；不被任何开关压制 |
+| D2 | `grade_ratio_enabled` | 游戏参数页；**开** | 总闸。开：`sampleWeightDB` 走四档带采样——[1,达标)/[达标,奖杯)/[奖杯,蓝冠)/[蓝冠,×1.15] 带内对数均匀；`capG/scale<奖杯线×7.2%` → 该鱼种不可钓（fishing.go:1021-1027, 1122-1130） | **压制 D4、鱼猎四阶段权重、奖杯保底/回访、TrophyLuck**（fish_hunt.go:790-800）；不被任何开关压制 |
 | D3 | `grade_pct_*`（3/87.5/9/0.5） | 游戏参数页滑杆 | 四档相对权重，运行时按可用档自动归一（fishing.go:1131-1136）；档带被 cap 剔除时份额自动并给其余档；饵效倍率和 TrophyLuck 不得再挪动配置份额 | 仅 D2 开启时生效 |
-| D4 | `hook_spawn_match_strength` | 游戏参数页；0（关），API 校验 0~2 | 按档位代表鱼重÷钩入口容量算兼容度 c：非蓝冠三档乘 `1−strength×(1−c)`，蓝冠档同比缩放**保持蓝冠绝对概率不变**（fish_hunt.go:485-510）；小钩压大鱼出现率但不归零 | **D2 开启时被强制视为 0**（fish_hunt.go:45-50）；明确不读取钩子手感页四参数（fish_hunt.go:462-464） |
-| D5 | `fish_hunt_enabled`（**无 UI**） | tunables；**开** | D2 关 + 本开关开 + 实钓时：日常/聚鱼/发窝/巨物四阶段权重 → 奖杯保底（pity≥50 ×2、≥30 ×1.5；≥60 或连续 2 次大奖脱钩 forceTrophy）→ 装备上限砍奖杯/蓝冠份额 → 蓝冠封顶 1.6×蓝冠线（fish_hunt.go:610-800） | 与 D2 互斥（D2 优先）；窝料 A/Q 进度来自 C7 投放记录 |
+| D4 | `hook_spawn_match_strength` | 游戏参数页；0（关），API 校验 0~2 | 按档位代表鱼重÷钩入口容量算兼容度 c：非蓝冠三档乘 `1−strength×(1−c)`，蓝冠档同比缩放**保持蓝冠绝对概率不变**（fish_hunt.go:529-574）；小钩压大鱼出现率但不归零 | **D2 开启时被强制视为 0**（fish_hunt.go:75-80）；明确不读取钩子手感页四参数（fish_hunt.go:526-528） |
+| D5 | `fish_hunt_enabled`（**无 UI**） | tunables；**开** | D2 关 + 本开关开 + 实钓时：日常/聚鱼/发窝/巨物四阶段权重 → 奖杯保底（pity≥50 ×2、≥30 ×1.5；≥60 或连续 2 次大奖脱钩 forceTrophy）→ 装备上限砍奖杯/蓝冠份额 → 蓝冠封顶 1.6×蓝冠线（fish_hunt.go:727-930） | 与 D2 互斥（D2 优先）；窝料 A/Q 进度来自 C7 投放记录 |
 | D6 | `fish_weight_cap` / `hook_entry_cap` | 游戏参数页；0（关） | 各算一个重量上限（承力链/钩入口），同开取小；capG 参与档位剔除与 D2 不可钓判定 | 只压重量**不挡鱼种**；不被 D2 压制 |
 | D7 | TrophyLuck | 玩家技能 | `applyTrophyLuck` 命中奖杯幸运时重采样取重（fishing.go:917） | D2 开启时不参与 |
 
@@ -204,10 +204,11 @@
 
 | # | 配置项 | 位置/默认 | 具体影响 | 与其他配置的关系 |
 |---|---|---|---|---|
-| E1 | `hook_nibble_enabled` | 游戏参数页；关 | 开：普通/奖杯鱼派定时抽 `rand>solid` → 嘬饵，14/11 时离场轻耗饵、不累计奖杯保底；关：永不判嘬饵（fish_hunt.go:552-554）；蓝冠永远免检（LuckProtected，fish_hunt.go:542-546） | solid 基数来自 E2+E3；keep（保持率）路径只看 hold |
-| E2 | 内置入口公式 | 不可配 | `r=鱼重/钩入口容量`（容量=8×钩长mm³×1.35×过载系数）：`solid=clamp(0.96−0.45×max(0,r−0.8),0.15,0.96)`，r<0.25 再 ×(0.55+1.8r)；`hold`：r≤1 → 1（不超容量不随机脱钩），r>1 → clamp(0.98−0.30(r−1),0.50,0.98)（fish_hunt.go:437-460） | E3 四参数的底数 |
+| E1 | `hook_nibble_enabled` | 游戏参数页；关 | 开：普通/奖杯鱼派定时抽 `rand>solid` → 嘬饵，14/11 时离场轻耗饵、不累计奖杯保底；关：永不判嘬饵（fish_hunt.go:627）；蓝冠永远免检（LuckProtected，fish_hunt.go:606-609） | solid 基数只来自 E1b，与钩型几何无关；keep（保持率）路径只看 hold |
+| E1b | `hook_nibble_rate` | 游戏参数页；0.04 | 每次抬竿被判嘬饵的概率，`solid = 1 − hook_nibble_rate`，夹到 [0,1]，与鱼重/钩号/钩门容量无关 | 型号级微调仍走 E3 的 `solid_scale`；置 1 等于每次都判嘬饵 |
+| E2 | 内置保持率公式 | 不可配 | `r=鱼重/hookGapeG`（`hookGapeG`=8×钩长mm³×1.35×过载系数）：`hold`：r≤1 → 1（不超容量不随机脱钩），r>1 → clamp(0.98−0.30(r−1),0.75,0.98)（fish_hunt.go:507-524）。`solid` 不在这里计算 | E3 四参数的底数；`hold` 只在发鱼端真的筛选过本尾鱼（`HookSpawnMatched`）时生效 |
 | E3 | 钩子手感页四参数 `solid_scale`/`hold_scale`/`small_fish_floor`/`over_capacity_hold_floor` | 钩子手感页；1/1/0/0 | solid×=SolidScale、hold×=HoldScale；r<0.25 且下限>0 抬 solid 到该值；r>1 且下限>0 抬 hold 到该值；最后 clamp [0,1]（hook_profiles.go:112-135） | 乘在 E2 上；**不影响咬钩快慢（阶段 A）和发鱼（D4 明确不读它）**——UI 叫"咬口倍率"但只管中钩确认 |
-| E4 | 保持率抽样 | 行为 | solid 鱼首次 14/11 确认时 `rand>HookHoldP` → 转 nibble 走重排；只抽一次，重复确认/恢复不重抽（fish_hunt.go:557-560） | E3 的 hold_scale 直接作用于此 |
+| E4 | 保持率抽样 | 行为 | solid 鱼首次 14/11 确认时 `rand>HookHoldP` → 转 nibble 走重排；只抽一次，重复确认/恢复不重抽（fish_hunt.go:640-643） | E3 的 hold_scale 直接作用于此 |
 
 ---
 
@@ -291,14 +292,14 @@
 
 | 主题 | 位置 |
 |---|---|
-| 延迟链（样本/天气/技能/cap/scale/钩型因子） | `internal/gameserver/fishing.go:302-474`、`1842-1844`；`fish_hunt.go:402-433` |
+| 延迟链（样本/天气/技能/cap/scale/钩型因子） | `internal/gameserver/fishing.go:302-474`、`1842-1844`；`fish_hunt.go:441-480` |
 | 概率掷骰与 0.95 上限 | `internal/gameserver/fishing.go:1968-1979`、`477-495` |
 | 空轮重排 | `internal/gameserver/fishing_weather_fishing.go:92-105` |
 | 水域覆盖读写 | `internal/gameserver/fishing.go:379-401`；`internal/store/repos_admin_panel.go:615-695` |
 | 权重链（覆盖/饵料/分布/生态/窝料/饵效） | `internal/gameserver/fishing.go:764-965`；`fish_distribution.go`；`fish_ecology.go:283-348`；`groundbait.go:590-720, 870-914` |
 | 饵料规则与轮换 | `internal/gameserver/fishing_bait_rules.go:315-380`；`fishing_bait_override.go:154-172` |
-| 档位比例 / 鱼猎 / 钩型软匹配 | `internal/gameserver/fishing.go:1018-1200`；`fish_hunt.go:45-50, 485-510, 610-800` |
-| 嘬饵/保持率/钩型档案 | `internal/gameserver/fish_hunt.go:435-560`；`hook_profiles.go:112-135` |
+| 档位比例 / 鱼猎 / 钩型软匹配 | `internal/gameserver/fishing.go:1018-1200`；`fish_hunt.go:75-80, 548-576, 726-930` |
+| 嘬饵/保持率/钩型档案 | `internal/gameserver/fish_hunt.go:441-643`；`hook_profiles.go:112-135` |
 | 欢乐时光 | `internal/gameserver/happy_hour.go:64-86`；`internal/store/repos_happy_hour.go` |
 | 技能加成 | `internal/gameserver/skills_ops.go:329-348`；`effective_fishing_effects.go` |
 | 后台 UI 定义 | `internal/admin/web/index.html:170, 961-966, 1084-1131`；`internal/admin/api.go:74-107, 276-362` |

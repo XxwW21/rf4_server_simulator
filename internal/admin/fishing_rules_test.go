@@ -138,3 +138,46 @@ func testFishingSwitchAPIAndRestart(t *testing.T, key string) {
 		t.Fatalf("restart lost switch: %q %v", value, err)
 	}
 }
+
+// hook_nibble_rate 是浮点 tunable，越界与非有限值必须在后端被拒：这个值直接进
+// hookSolidP 做 `rand > solid` 的掷骰，放行 NaN 会让整条嘬饵判定失真。
+func TestHookNibbleRateAPI(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	if err := db.EnsureAdmin(ctx, "admin", "hook-nibble-rate-test"); err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(config.Admin{JWTSecret: "hook-nibble-rate-test"}, db, logging.Discard(), WebFS())
+	call := func(method, path, token, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		s.mux.ServeHTTP(w, r)
+		return w
+	}
+	var login struct {
+		Token string `json:"token"`
+	}
+	w := call("POST", "/api/login", "", `{"username":"admin","password":"hook-nibble-rate-test"}`)
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &login) != nil || login.Token == "" {
+		t.Fatalf("login=%s", w.Body)
+	}
+	for _, value := range []string{"-0.1", "1.1", "NaN", "Inf", ""} {
+		if got := call("POST", "/api/tunables", login.Token, `{"key":"hook_nibble_rate","value":"`+value+`"}`).Code; got != 400 {
+			t.Fatalf("invalid nibble rate %q=%d", value, got)
+		}
+	}
+	for _, value := range []string{"0", "0.04", "1"} {
+		w = call("POST", "/api/tunables", login.Token, `{"key":"hook_nibble_rate","value":"`+value+`"}`)
+		if w.Code != 200 {
+			t.Fatalf("save %q=%d %s", value, w.Code, w.Body)
+		}
+		if got, ok, err := db.TunableGet(ctx, "hook_nibble_rate"); err != nil || !ok || got != value {
+			t.Fatalf("saved %q got=%q err=%v", value, got, err)
+		}
+		assertQueueContains(t, db, "reload_tunables")
+	}
+}

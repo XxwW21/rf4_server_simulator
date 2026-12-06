@@ -30,6 +30,8 @@ Status: done
   1. 请求 arg1 携带的鱼 GUID 非空、`st.Pending != nil` 且两者不一致 → 忽略（陈旧上报，只能作用于它报告的那条鱼）；
   2. `completedCatchPending(st)` 为真 → 忽略（已结算未处理，任何上报不得再变更）。
   f0=6（确认入组）同样受这两道检查约束；命中时跳过 PushSent 写入与 pendingTimer 取消以外的全部副作用。
+  （2026-12-06 起另加一道：`st.Pending == nil` 的 f0=6 按迟到离场回执直接忽略，既不写 `PushSent`
+  也不动 `pendingTimer`；见 `specs/changes/bite-chain-stall/spec.md` 成因 D。）
 - `internal/gameserver/protocol_dynamic_handlers.go` `hDynamicRodBreak`：在执行 `breakLineOrRod` 之前检查 `completedCatchPending`；命中则不跑断件事务、不动物品耐久、不清鱼，回零断件 outcome 的 11028（实现时必须用 `tools/proto.ps1` 核对该形状过契约校验；不过契约则回 `ReplyFailure`）。搏鱼中（CastActive=true）的 17/9 不受影响，现有断件裁决与持久化保持不变。
 - 不改动：14/5/14/6 终态清理、`recoverCompletedCatch`、`resumeFishingState`、`scheduleBiteState`、`trip_equip` 的清鱼语义。
 - 数据与迁移：无表结构变更。兼容：客户端基线保持 `4.0.25034`，协议字段无增减；回滚方式为 revert 本改动提交。

@@ -199,9 +199,12 @@ func TestGradeRatioOverridesFishHuntStageWeights(t *testing.T) {
 	c := fishRollContext{cache: newFishingRollCache()}
 	ctx := context.Background()
 	for i := 0; i < 80; i++ {
-		weight, grade, readiness := srv.sampleHuntWeight(ctx, "perch", 1, 1, 0, c, &fishHuntState{})
+		weight, grade, readiness, hookMatched := srv.sampleHuntWeight(ctx, "perch", 1, 1, 0, c, &fishHuntState{})
 		if weight <= 0 {
 			t.Fatalf("第 %d 次抽样没有结果", i)
+		}
+		if hookMatched {
+			t.Fatalf("档位比例独占发鱼权重时钩型不得参与筛选，第 %d 次却标了已匹配", i)
 		}
 		if grade != 2 {
 			t.Fatalf("档位比例配置为 100%% 合格，实得 weight=%d grade=%d stage=%d", weight, grade, readiness.Stage)

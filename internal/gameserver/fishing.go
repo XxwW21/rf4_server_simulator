@@ -162,6 +162,17 @@ type FishState struct {
 	BaitFirstLureReroll bool
 
 	hookedChatFishGUID string // 仅进程内：同一尾鱼的确认与拒收重推共用播报标记。
+	// 仅进程内：停摆巡检让出的最近一次记录（原因 + 时刻），只用于日志节流：
+	// 轮损 / 钩上无饵的竿会一直在水里躺着，不节流就会每 2 秒刷一行 WARN。
+	watchdogSkipAt     time.Time
+	watchdogSkipReason string
+	// 仅进程内：耐力播报的节流时间与鱼标识，不进持久化快照。
+	lastStaminaReportAt time.Time
+	lastStaminaFishGUID string
+	// 仅进程内：耐力播报开关的缓存。14/8 搏鱼期约 2 秒一帧，开关落 kv，
+	// 不缓存就等于每个搏鱼玩家每 2 秒一次单行查询；菜单改设置时清掉重读。
+	staminaFlagCached bool
+	staminaFlagOn     bool
 	// 仅进程内：咬断线组的冲刺窗口状态。biteOffLastStamina 是上一条 14/8 的
 	// 鱼剩余体力，降幅 > 0 说明这尾鱼在挣扎（见 bite_off.go 顶部说明）；
 	// biteOffRollAt 是上次掷骰的时刻，用来限制冲刺判定频率。
@@ -445,9 +456,13 @@ type RolledFish struct {
 	BiteQuality    string  // solid / nibble
 	HookHoldP      float64 // 钩型保持率；蓝冠天命鱼固定 1
 	LuckProtected  bool    // 蓝冠天命保护
-	HookConfirmed  bool    // 本尾鱼已经通过首次中钩确认，后续重放不再抽样/扣饵
-	HuntStage      int     // 发鱼时的鱼猎阶段；用于结算保底，不随入护时状态变化
-	HuntStageKnown bool
+	// HookSpawnMatched 记录本尾鱼在发鱼端是否真的经过了钩型软匹配筛选。
+	// 抬竿端的钩型几何惩罚只允许作用在被筛选过的鱼上：档位比例独占发鱼权重
+	// 或奖杯保底跳过软匹配时，钩型从未参与筛选，抬竿端不得单边惩罚。
+	HookSpawnMatched bool
+	HookConfirmed    bool // 本尾鱼已经通过首次中钩确认，后续重放不再抽样/扣饵
+	HuntStage        int  // 发鱼时的鱼猎阶段；用于结算保底，不随入护时状态变化
+	HuntStageKnown   bool
 
 	// 奖池在本次鱼讯时确定并随福袋的挂起状态保存。
 	BagItemID               string
@@ -1794,9 +1809,10 @@ func (s *Server) rollFishFromDBWithRules(loc, bait string, gearCapKg float64, bo
 		key := weightedChoice(keys, wts)
 		var w, grade int64
 		var huntReady fishHuntReadiness
+		hookMatched := false
 		if s.huntStateEnabled() && c.uid > 0 {
 			h := s.loadFishHuntState(cctx, c.uid, c.loc, c.spot)
-			w, grade, huntReady = s.sampleHuntWeight(cctx, key,
+			w, grade, huntReady, hookMatched = s.sampleHuntWeight(cctx, key,
 				s.baitWeightModeForRoll(key, c.baits, c), scale, capG, c, h)
 			if w > 0 {
 				s.recordHuntBite(cctx, h)
@@ -1830,11 +1846,12 @@ func (s *Server) rollFishFromDBWithRules(loc, bait string, gearCapKg float64, bo
 		length := speciesLengthM(key, lk, lp, float64(w))
 		length = math.Round(length*100000) / 100000
 		f := &RolledFish{
-			FishGUID: newFishGUID(),
-			Species:  key,
-			Grade:    grade,
-			WeightG:  w,
-			LengthM:  length,
+			FishGUID:         newFishGUID(),
+			Species:          key,
+			Grade:            grade,
+			WeightG:          w,
+			LengthM:          length,
+			HookSpawnMatched: hookMatched,
 		}
 		if s.huntStateEnabled() && c.uid > 0 {
 			f.HuntStage = huntReady.Stage
@@ -3060,13 +3077,12 @@ func fight27StaticsForMode(species string, w float64, grade int64, marine, group
 }
 
 // buildFish27 构造 27 判鱼对象。
-// rigType 决定 27.f19 口径：官方真服抓包（2026-11-10/11，11 个 14/14）显示
-// 沉底/海钓/路亚的 f19 恒为 1.0（精确值 0x3f800000），浮钓族则是 0.001~0.0024
-// 的连续小值、随鱼种/重量上行——f19 是客户端行为 105 自动上钩尝试的强度输入，
-// 不是布尔启用位。浮钓官方低值下自动上钩仍发生但时延拉长（+4.4~11.6s vs 其他
-// 钓法 +0.3~1.1s），故浮钓族保留按鱼种/重量校准的曲线值，其余钓法固定 1。
-// tunable float_f19_force_one 非 0 时浮钓族也强制 1.0（回滚到全钓法 1 的口径，
-// 用于浮钓静置不上钩的应急恢复）。
+// rigType 决定 27.f19 口径。f19 是客户端行为 105 自动上钩尝试的强度输入，不是
+// 布尔启用位：官方真服抓包（2026-11-10/11，11 个 14/14）里浮钓族下发的是随
+// 鱼种/重量上行的小值，其余钓法恒为 1.0（精确值 0x3f800000）。低值会让自动上钩
+// 只在兜底时机发生，浮钓玩家因此被要求"非黑漂不上鱼"的看漂手感。浮钓族默认按
+// tunable float_f19_force_one（缺省 1）强制 1.0，把自动上钩强度还原成"静置也会
+// 中鱼"；置 0 可回滚到按鱼种/重量校准的曲线值。
 func (s *Server) buildFish27(f *RolledFish, hookGUID, gearGuid string, rigType int64) *proto.Value {
 	w := float64(f.WeightG)
 	st := fight27StaticsForMode(f.Species, w, f.Grade, s.fishMarineGroupHit(f.Species), s.fishFightGroupFallback())
@@ -3074,7 +3090,7 @@ func (s *Server) buildFish27(f *RolledFish, hookGUID, gearGuid string, rigType i
 	f12v, f13v, f14v, f15v := 0.0, st.f13, st.f14, st.f15
 	f16v, f17v, f18v := st.f16, st.f17, st.f18
 	f19v, f20v := st.f19, st.f20
-	if !floatRigTypes[rigType] || s.tunableF("float_f19_force_one", 0) != 0 {
+	if !floatRigTypes[rigType] || s.tunableF("float_f19_force_one", 1) != 0 {
 		f19v = 1
 	}
 	profile := s.fishFightProfileFor(f)
@@ -3337,9 +3353,13 @@ func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserv
 		return false
 	}
 	// 14/7 的“补排咬钩”只用于 14/14 尚未到达的场景。若当前鱼已经
-	// Pending、已推送或正在推送，绝不能再清空状态重排，否则会把第一条鱼
+	// Pending、或推送正在途，绝不能再清空状态重排，否则会把第一条鱼
 	// 覆盖成新鱼，几秒后客户端收到第二条 14/14。
-	if !resetCast && (st.lureOutOfWater || st.Pending != nil || st.PushSent || st.pushing != nil) {
+	//
+	// PushSent 不作为独立轴：它只在存在当前鱼（Pending != nil）时才有意义。
+	// Pending=nil 而 PushSent=true 是迟到 14/12 f0=6 留下的非法残留，
+	// 正是要靠本次重排（下面会把它清成 false）自愈的场景。
+	if !resetCast && (st.lureOutOfWater || st.Pending != nil || st.pushing != nil) {
 		st.mu.Unlock()
 		return false
 	}
@@ -3467,7 +3487,9 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 		st.mu.Unlock()
 		return
 	}
-	if !st.CastActive || st.Resolved || st.PushSent || st.pushing != nil || st.lureOutOfWater {
+	// 已推过的鱼只在它仍在 Pending 里时才算在途；Pending 空的 PushSent 是非法残留，
+	// 不能拿它挡住判鱼（否则那根竿永远等不到下一尾）。
+	if !st.CastActive || st.Resolved || st.pushing != nil || st.lureOutOfWater || (st.Pending != nil && st.PushSent) {
 		st.mu.Unlock()
 		return
 	}
@@ -3585,10 +3607,11 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 		return
 	}
 	if !s.canFishWithBait(s.dbCtx(), uid, st.GearGuid) {
-		// 空竿
+		rodGUID := st.GearGuid
 		st.Pending = nil
 		st.Resolved = true
 		st.mu.Unlock()
+		s.log.Info("咬钩到点但竿上无饵，按空竿处理", "rod", shortGUID(rodGUID))
 		return
 	}
 	// 路亚空轮到点：按独立间隔重抽整组饵效；仍未抽中则继续重排。

@@ -543,12 +543,14 @@ var boolTunableKeys = map[string]bool{
 	"fish_hunt_enabled":               true,
 	"two_stage_hunt_enabled":          true,
 	"hook_nibble_enabled":             true,
+	"float_f19_force_one":             true,
 	"event_anniversary_enabled":       true,
 	"event_newyear_enabled":           true,
 	"condition_health_enabled":        true,
 	"condition_fishing_pause_enabled": true,
 	"bite_pace_enabled":               true,
 	"sonar_echo":                      true,
+	"bite_watchdog_enabled":           true,
 }
 
 func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
@@ -591,6 +593,13 @@ func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
 		v, err := strconv.ParseFloat(req.Value, 64)
 		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 2 {
 			httpError(w, 400, apiMessage("admin.api.hook_match_range"))
+			return
+		}
+	}
+	if req.Key == "hook_nibble_rate" {
+		v, err := strconv.ParseFloat(req.Value, 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 1 {
+			httpError(w, 400, apiMessage("admin.api.hook_nibble_rate_range"))
 			return
 		}
 	}

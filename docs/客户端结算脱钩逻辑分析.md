@@ -169,7 +169,7 @@ hooked 取值：f0=1/2 搏鱼中通常 true；f0=6 硬编码 0；f0=3/0 用现�
 
 要点：
 - **无超时强制收鱼**：搏鱼期服务器纯被动等 14/4/14/12/17/9（只有咬钩/重推 timer）。
-- **服务器主动放鱼只有一处正经路径**：嘬饵否决 `finishNibbleHook`（fish_hunt.go:557-581 咬饵质量掷骰 + `hookRetentionFails` 保持率掷骰——仅"超钩容量"的鱼 hold<1，正常鱼 r≤1 时 hold=1 永不随机脱钩）→ 14/15 鱼离场（handlers_game.go:1379-1408）。
+- **服务器主动放鱼只有一处正经路径**：嘬饵否决 `finishNibbleHook`（fish_hunt.go:600-643 咬饵质量掷骰 + `hookRetentionFails` 保持率掷骰——仅"超钩容量"的鱼 hold<1，正常鱼 r≤1 时 hold=1 永不随机脱钩）→ 14/15 鱼离场（handlers_game.go:1379-1408）。
 - **脱钩不结算钩/饵磨损**：per-catch 磨损（钩/拟饵/浮漂等）只在 14/4 成功渔获走（progress_ops.go:113-120）；脱钩只结渔轮摩擦片/轮体/竿件/前导的受力账（reel_fight_wear.go:432-514），推 [reel, rod, leader] 裸部件 4/22。饵料在 14/11 已扣，脱钩不退不补扣。与官方是否一致未验证（官方脱钩是否耗饵/磨钩无抓包证据）。
 - 脱钩后同一尾鱼不再发；新鱼由咬钩重排 roll（fish_hunt 权重含 escape 补偿）。
 - 跑鱼播报：`escapeTemplateKind` 有官方 401.f0 模板映射（7=鱼脱钩/6=断线/30=子线断/5=断竿/4=轮损坏/10=牙齿咬断），当前默认走 kind3 蓝色自由文案+语气词池（tunable `fish_escape_taunt` 可关回官方模板）（fishing.go:2541-2607）。
@@ -374,6 +374,6 @@ PR #387 已验证先例："缺 1024 挂竿位时客户端钩实体不进搏鱼�
 | tid27 反序列化（f20=adiddjkcdan 0x20） | fgogccpglhb.cs:10-98；XOR 防篡改包装 ackcocopopk.cs:146-154 |
 | 状态1 退场（f0=8/1） | pmlepacfcfm.cs:28-51, 322-363 |
 | 服务器 14/12 处理 | internal/gameserver/handlers_game.go:1410-1559（注册 :1652） |
-| 嘬饵否决（唯一主动放鱼） | internal/gameserver/fish_hunt.go:557-581 + handlers_game.go:1379-1408 |
+| 嘬饵否决（唯一主动放鱼） | internal/gameserver/fish_hunt.go:600-643 + handlers_game.go:1379-1408 |
 | 跑鱼播报模板映射 | internal/gameserver/fishing.go:2541-2607 |
 | fallback 静态参数（含 f20=0.997804） | internal/gameserver/fishing.go:1638-1699 |

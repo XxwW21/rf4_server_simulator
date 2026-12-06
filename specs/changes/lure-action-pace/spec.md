@@ -100,6 +100,9 @@ pace 开启时，路亚族的档位由**复合分**决定（乘法复合，用�
   `InWater`、`!NeedBite`、`!Hooked`、`!Resolved`、`Pending==nil`、
   `!PushSent`、`pushing==nil`；`armBiteTimerLocked` 票据机制使与
   `emptyWeatherBiteLocked` 的重排互斥安全。
+  （2026-12-06 起 `!PushSent` 已从守卫移除：「在途」只按 `Pending`/`pushing` 判，
+  `Pending` 为空的 `PushSent` 是迟到 14/12 f0=6 的非法残留，见
+  `specs/changes/bite-chain-stall/spec.md` 成因 D。）
 - 日志：`咬钩节奏` 增 `action`/`combined` 字段；重排打
   `路亚动作改善，重排咬钩`。
 - 参数面：新键 `pace_lure_mid_min/max`、`pace_lure_bad_min/max`；
