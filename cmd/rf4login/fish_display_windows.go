@@ -367,8 +367,9 @@ func (p *fishDisplayWindow) show(game win.HWND, lines []fishDisplayLine) bool {
 		}
 	}
 	if !visible {
-		return win.SetWindowPos(p.hwnd, win.HWND_TOPMOST, 0, 0, 0, 0,
-			win.SWP_NOACTIVATE|win.SWP_SHOWWINDOW|win.SWP_NOMOVE|win.SWP_NOSIZE)
+		// Showing the panel should preserve the topmost band assigned at creation.
+		return win.SetWindowPos(p.hwnd, 0, 0, 0, 0, 0,
+			win.SWP_NOACTIVATE|win.SWP_SHOWWINDOW|win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_NOZORDER)
 	}
 	return true
 }
@@ -384,7 +385,9 @@ func (p *fishDisplayWindow) create() bool {
 	if !fishDisplayClassAvailable {
 		return false
 	}
-	p.hwnd = win.CreateWindowEx(win.WS_EX_NOACTIVATE|win.WS_EX_TOOLWINDOW|win.WS_EX_TRANSPARENT|win.WS_EX_LAYERED,
+	// The game owns foreground input, so promoting an ordinary window later can
+	// leave it behind the game even when SetWindowPos reports success.
+	p.hwnd = win.CreateWindowEx(win.WS_EX_TOPMOST|win.WS_EX_NOACTIVATE|win.WS_EX_TOOLWINDOW|win.WS_EX_TRANSPARENT|win.WS_EX_LAYERED,
 		fishDisplayClass, windows.StringToUTF16Ptr("RF4 鱼显"), win.WS_POPUP, 0, 0, 0, 0, 0, 0, instance, nil)
 	return p.hwnd != 0
 }

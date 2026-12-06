@@ -80,6 +80,9 @@ func TestFishDisplaySubmitsNativeLayerAndRestoresVisibility(t *testing.T) {
 			win.DestroyWindow(panel.hwnd)
 		}
 	}()
+	if !panel.create() || win.GetWindowLong(panel.hwnd, win.GWL_EXSTYLE)&win.WS_EX_TOPMOST == 0 {
+		t.Fatal("fish display must be created in the topmost band even while hidden")
+	}
 	lines := []fishDisplayLine{{rod: "1 号竿", detail: "等口"}}
 	for _, state := range []string{"initial show", "same-content reshow"} {
 		if !panel.show(host, lines) || !win.IsWindowVisible(panel.hwnd) {
@@ -88,6 +91,9 @@ func TestFishDisplaySubmitsNativeLayerAndRestoresVisibility(t *testing.T) {
 		var rect win.RECT
 		if !win.GetClientRect(panel.hwnd, &rect) || rect.Right == 0 || rect.Bottom == 0 {
 			t.Fatalf("%s lost the layer dimensions: %+v", state, rect)
+		}
+		if win.GetWindowLong(panel.hwnd, win.GWL_EXSTYLE)&win.WS_EX_TOPMOST == 0 {
+			t.Fatalf("%s moved the window out of the topmost band", state)
 		}
 		panel.hide()
 		if win.IsWindowVisible(panel.hwnd) {
