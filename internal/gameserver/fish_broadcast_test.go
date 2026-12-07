@@ -40,7 +40,7 @@ func TestAdminBroadcastUsesOfficialSystemSender(t *testing.T) {
 		}
 		message := reply.ArgItem(0)
 		kind, body, sender := message.Field(0), message.Field(1), message.Field(2)
-		if kind.U32() != 100 || body.StrOr() != notice || sender.Num == nil || sender.U32() != 0 {
+		if kind.U32() != 24 || body.StrOr() != notice || sender.Num == nil || sender.U32() != 0 {
 			t.Fatalf("notice kind=%d, text=%q, sender=%v", kind.U32(), body.StrOr(), sender.Num)
 		}
 		if place := reply.ArgItem(1); place.Str == nil || *place.Str != "" {

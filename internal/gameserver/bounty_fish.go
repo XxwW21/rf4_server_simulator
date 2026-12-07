@@ -307,5 +307,5 @@ func (s *Server) broadcastBountyCatch(ctx context.Context, f store.BountyFish) {
 	species := s.speciesZhName(ctx, f.Species)
 	text := fmt.Sprintf("%s %s在%s钓获%s %s，获得%d金币",
 		bountyAnnouncement, bountyDisplayName(f.CaughtName), loc, species, formatWeightG(f.WeightG), f.Gold)
-	s.broadcastSystemNotice(text)
+	s.broadcastSystemNotice(systemChatNotification, text)
 }

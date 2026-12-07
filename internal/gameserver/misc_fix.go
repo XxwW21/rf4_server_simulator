@@ -590,8 +590,13 @@ func (s *Session) pushChatProbe(channel, kind int, text string, kv *proto.Value)
 	}
 }
 
-// broadcastSystemNotice uses the client's built-in system sender and notification color.
-func (s *Server) broadcastSystemNotice(text string) int {
+const (
+	systemChatService      = 24  // 官方服务消息，正文使用 colorMsgService。
+	systemChatNotification = 100 // 彩色活动通知，正文使用 colorMsgNotification。
+)
+
+// broadcastSystemNotice uses the client's built-in system sender.
+func (s *Server) broadcastSystemNotice(kind int, text string) int {
 	s.mu.Lock()
 	peers := make([]*Session, 0, len(s.sessions))
 	for _, sess := range s.sessions {
@@ -601,7 +606,7 @@ func (s *Server) broadcastSystemNotice(text string) int {
 	}
 	s.mu.Unlock()
 	for _, sess := range peers {
-		sess.pushFishBroadcast(100, 0, text, nil)
+		sess.pushFishBroadcast(kind, 0, text, nil)
 	}
 	return len(peers)
 }

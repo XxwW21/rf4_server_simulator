@@ -1137,7 +1137,7 @@ func (s *Server) execAdminCmd(cmd *AdminCommand) {
 		if text == "" {
 			return
 		}
-		targets := s.broadcastSystemNotice(text)
+		targets := s.broadcastSystemNotice(systemChatService, text)
 		s.log.Info("管理指令：全服系统公告", "targets", targets)
 		if cmd.NoticeID != "" {
 			if err := s.DB.KVSet(ctx, "system-notice:"+cmd.NoticeID, strconv.Itoa(targets)); err != nil {

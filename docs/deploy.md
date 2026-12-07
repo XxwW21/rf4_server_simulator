@@ -215,7 +215,7 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 
 ### 重启前的全服维护公告
 
-会重启游戏服务端的发布，在演练通过、生产基线和回滚备份确认后，调用 [维护公告工具](../tools/maintenance_notice.py)。公告写明本次修复和玩家可见的变化。工具使用客户端内置的官方系统身份向所有在线水域发送彩色公告，收到当前游戏服务端的发出确认后倒计时 60 秒。发布钩子在工具成功退出后再替换程序并重启。
+会重启游戏服务端的发布，在演练通过、生产基线和回滚备份确认后，调用 [维护公告工具](../tools/maintenance_notice.py)。公告写明本次修复和玩家可见的变化。工具使用客户端内置的官方系统身份向所有在线水域发送黄色正文的公告，收到当前游戏服务端的发出确认后倒计时 60 秒。发布钩子在工具成功退出后再替换程序并重启。
 
 ```bash
 python3 maintenance_notice.py --database /opt/rf4server/data/rf4server.db \
