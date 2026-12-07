@@ -192,7 +192,7 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 
 1. VPS 上按前文完成构建、配置与 `seed`，启动 `gameserver` 与 `gateway`。
 2. 在 Admin 的「账号管理」生成一次性注册码，把注册码和游戏服 HTTPS 路径 `/portal/register` 发给玩家。成功注册会创建游戏账号、随机六位 UID 和 1000 银币的初始存档。管理员也可直接创建账号。
-3. 在 [launcher_version.txt](../cmd/rf4login/launcher_version.txt) 更新发布版本。将装备资源目录、商店补丁运行时目录和装备差分 ZIP 的路径传给打包脚本。用 PowerShell 7 打包，默认生成 `dist/rf4start-<版本号>.exe`。指定 `-Output` 时可选择其他目录，文件名仍使用当前版本号。
+3. 在 [launcher_version.txt](../cmd/rf4login/launcher_version.txt) 更新发布版本。 在 [Windows 启动器版本记录](launcher-changelog.md) 写下本次更新内容。将装备资源目录、商店补丁运行时目录和装备差分 ZIP 的路径传给打包脚本。用 PowerShell 7 打包，默认生成 `dist/rf4start-<版本号>.exe`。指定 `-Output` 时可选择其他目录，文件名仍使用当前版本号。
 
    ```powershell
    ./tools/package-rf4login.ps1 -ServerCertificate certs/server.crt -EquipmentAssetDirectory $equipmentDir -StorePatchRuntimeDirectory $runtimeDir -AmethystPatch $equipmentPatch

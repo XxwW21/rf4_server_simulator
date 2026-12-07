@@ -5,6 +5,7 @@
 ## 使用与部署
 
 - [部署指南](deploy.md)：构建、配置、初始化、启动、客户端接入与安全约束。
+- [Windows 启动器版本记录](launcher-changelog.md)汇总各版变更、版本提交及发布流程。
 - [Docker Compose 部署](../docker/README.md)：多服务容器、本地与局域网接入、存档和更新。
 - [Docker 单容器部署](../DOCKER.md)：单镜像构建、必需配置与数据卷。
 - [客户端兼容性检查清单](client-checklist.md)：登录、会话、玩家状态、钓鱼、物品与经济等回归项。
