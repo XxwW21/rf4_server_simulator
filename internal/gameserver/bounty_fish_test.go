@@ -26,6 +26,12 @@ func TestBountyWeekAndPage(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
+	env.srv.bountyCalibration = map[string][]bountyCandidate{level: {
+		{Species: "common", Grade: 3, FromG: 1000, Bands: []bountyBand{{1050, 30000}}},
+		{Species: "rare", Grade: 3, FromG: 1500, Bands: []bountyBand{{1575, 45000}}},
+		{Species: "mid", Grade: 3, FromG: 1800, Bands: []bountyBand{{1890, 70000}}},
+		{Species: "another", Grade: 3, FromG: 2500, Bands: []bountyBand{{2625, 90000}}},
+	}}
 	page := func(key string) []bountyPageFish {
 		t.Helper()
 		v := env.invoke(t, 24, 24, proto.Args524(proto.StrVal(key)))
@@ -81,8 +87,8 @@ func TestBountyCatchCreditsOnceAndAnnounces(t *testing.T) {
 	if _, err := db.SQL.Exec(`UPDATE profile SET name='Bounty Angler' WHERE uid=?`, winner); err != nil {
 		t.Fatal(err)
 	}
-	target := store.BountyFish{ID: newFishGUID(), Species: "perch", Grade: 3, WeightG: 1400, LengthM: 0.40, Gold: 180}
-	if err := db.CreateBountyWeek(ctx, week, level, []store.BountyFish{target}); err != nil {
+	target := store.BountyFish{ID: newFishGUID(), Species: "perch", Grade: 3, WeightG: 1400, LengthM: 0.40, Gold: 180, EncounterPPM: 100000}
+	if err := db.CreateBountyWeek(ctx, week, level, now.Unix(), []store.BountyFish{target}); err != nil {
 		t.Fatal(err)
 	}
 	fisher, conn1 := newTunnelProbe(t, srv)
@@ -96,7 +102,14 @@ func TestBountyCatchCreditsOnceAndAnnounces(t *testing.T) {
 	rod := srv.fishingState(winner)
 	f := &RolledFish{FishGUID: newFishGUID(), LocLevel: level, Species: target.Species, Grade: 3, WeightG: 1450, BaitItem: "worm_01"}
 	rod.mu.Lock()
+	srv.randFloat = func() float64 { return 0.10 }
 	srv.selectBountyLocked(rod, f, now)
+	if f.BountyID != "" || f.WeightG != 1450 {
+		t.Fatalf("roll at the 10%% limit changed the normal fish: %+v", f)
+	}
+	srv.randFloat = func() float64 { return 0.0999 }
+	srv.selectBountyLocked(rod, f, now)
+	srv.randFloat = nil
 	rod.Pending = f
 	rod.mu.Unlock()
 	if f.BountyID != target.ID || f.WeightG != target.WeightG {
@@ -146,5 +159,18 @@ func TestBountyRewardDifficulty(t *testing.T) {
 		bountyReward(.01, .2) <= bountyReward(.1, .2) ||
 		bountyReward(.01, .8) <= bountyReward(.01, .2) {
 		t.Fatal("reward must increase with rarity and bait competition within 20–300")
+	}
+}
+
+func TestBountyCalibrationAsset(t *testing.T) {
+	c, err := readBountyCalibration(bountyCalibrationJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c) != 2 || len(c["level_001_lake"]) != 4 || len(c["level_012_north_sea"]) != 1 {
+		t.Fatalf("unexpected calibrated slate: %+v", c)
+	}
+	if _, err := readBountyCalibration([]byte(`{"map":[{"species":"perch","grade":3,"from_g":10,"bands":[{"through_g":15,"ppm":100001}]}]}`)); err == nil {
+		t.Fatal("accepted a per-bite probability above 10%")
 	}
 }

@@ -163,7 +163,8 @@ type Server struct {
 	reelPartFallbackErr  error
 
 	// 测试注入的随机源；nil 时使用全局 rand。
-	randFloat func() float64
+	randFloat         func() float64
+	bountyCalibration map[string][]bountyCandidate
 }
 
 // NewServer 构建主服务器。
