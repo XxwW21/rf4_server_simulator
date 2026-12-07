@@ -21,6 +21,7 @@ function installBountyFish() {
   const weak = bind('gchandle_new_weakref', 'uint', ['pointer', 'int']);
   const target = bind('gchandle_get_target', 'pointer', ['uint']);
   const release = bind('gchandle_free', 'void', ['uint']);
+  const setField = bind('gc_wbarrier_set_field', 'void', ['pointer', 'pointer', 'pointer']);
   const resolve = bind('resolve_icall', 'pointer', ['pointer']);
   const label = native(0x888340, 'void', ['pointer', 'pointer', 'pointer']);
   const request = native(0x11666d0, 'void', ['pointer', 'pointer']);
@@ -33,7 +34,7 @@ function installBountyFish() {
   const sizes = new Map();
   const drawing = new Map();
   let historyClass, jsonString, gameObject, isActive;
-  let panel = 0, thread, wasActive = false, refresh = false, refreshAt = 0, checkAt = 0;
+  let panel = 0, thread, wasActive, refresh = false, refreshAt = 0, checkAt = 0;
 
   function initializeTypes() {
     if (historyClass && jsonString) return true;
@@ -142,7 +143,7 @@ function installBountyFish() {
       if (panel) release(panel);
       panel = weak(args[0], 0);
       thread = this.threadId;
-      wasActive = false;
+      wasActive = undefined;
     },
   });
 
@@ -172,18 +173,29 @@ function installBountyFish() {
       }
       const object = gameObject(view);
       const active = !object.isNull() && Boolean(isActive(object));
-      if (active && !wasActive) refresh = true;
+      if (active && wasActive === false) refresh = true;
       wasActive = active;
       if (!active || (!refresh && now < refreshAt)) return;
       const model = view.add(0xb0).readPointer();
       if (model.isNull() || model.add(0x81).readU8()) return;
+      const placeField = model.add(0x88);
+      const place = placeField.readPointer();
+      const level = read(place);
+      if (!/^level_[\w]+$/.test(level)) return;
       refresh = false;
       refreshAt = now + 60000;
       // The stock loader skips completed models. Reset the cached and
       // completed flags only after its in-flight request has finished.
       model.add(0x82).writeU8(0);
       model.add(0x83).writeU8(0);
-      request(model, empty);
+      // Frida suppresses nested request hooks during this native call. The
+      // loader reads the map synchronously, so set the opt-in for that call.
+      setField(model, placeField, str(level + '~bounty1'));
+      try {
+        request(model, empty);
+      } finally {
+        setField(model, placeField, place);
+      }
     },
   });
 }
