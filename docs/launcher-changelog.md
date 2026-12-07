@@ -25,6 +25,8 @@
 
 内置组件版 `rf4start-v1.3.12.exe` 的 SHA-256 为 `13b21bebdae9bdd4493427b237d65223f0d4aab694c6e724589ecf40d66e15e5`。
 
+正式服在线组件清单 `202612071311` 已随网关 `6eafb9b0` 发布。使用 `v1.3.11` 的玩家退出游戏后重新启动，即可自动下载本次联机修复的两份脚本。
+
 账号授权版 `rf4start-v1.3.11.exe` 的 SHA-256 为 `d084ea47d2fcc6a7bdfad7b8e29ffd1d24c412d80b4f07dff7ccf6481c2163b7`。
 
 本次轻量启动器 `rf4start-v1.3.10.exe` 的 SHA-256 为 `9782e29dece88b3553c27af2be6a9fe93ff413c83ee4540c29f0596c10d94875`。
