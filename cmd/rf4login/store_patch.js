@@ -182,6 +182,7 @@ function installStorePatch(settings) {
           await conn.close();
         }
       }, report);
+      report('已启用原生鱼情');
     } catch (error) {
       report('初始化失败：' + error.message);
     }

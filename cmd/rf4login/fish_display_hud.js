@@ -1,10 +1,14 @@
 /* global Process, NativeFunction, Interceptor, Memory, ptr, initializePresenceRodSets */
 
 const fishHUDMaxRows = 12;
-const fishHUDGrades = {
-  2: { color: [.44, .76, 1, 1] },
-  3: { color: [1, .69, .38, 1], name: '奖杯', sprite: 'icon_fish_trophy_big' },
-  4: { color: [1, .45, .47, 1], name: '蓝冠', sprite: 'icon_fish_strophy_big' },
+const fishHUDLayout = {
+  width: 491, rowSpacing: 28, paddingX: 10, paddingY: 8,
+  textSize: 19, textHeight: 24,
+};
+const fishHUDGradeColors = {
+  2: [.44, .76, 1, 1],
+  3: [1, .69, .38, 1],
+  4: [1, .45, .47, 1],
 };
 
 function fishHUDRows(rods) {
@@ -34,7 +38,7 @@ function fishHUDRows(rods) {
         if (Number.isInteger(grams) && grams > 0) {
           row.weight = grams >= 1000 ? (grams / 1000).toFixed(3) + ' kg' : grams + ' g';
         }
-        if (Number.isInteger(fish.grade) && fishHUDGrades[fish.grade]) row.grade = fish.grade;
+        if (Number.isInteger(fish.grade) && fishHUDGradeColors[fish.grade]) row.grade = fish.grade;
       }
       if (hooked && Number.isInteger(fish.stamina) && fish.stamina >= 0 && fish.stamina <= 100) {
         row.stamina = '耐力 ' + fish.stamina + '%';
@@ -85,7 +89,6 @@ function initializeFishDisplayHUD(game) {
   };
   const str = bind('string_new', 'pointer', ['pointer']);
   const text = value => str(utf8(value));
-  const readText = value => value.isNull() ? '' : value.add(20).readUtf16String(value.add(16).readS32());
   const classType = bind('class_get_type', 'pointer', ['pointer']);
   const typeObject = bind('type_get_object', 'pointer', ['pointer']);
   const typeOf = type => typeObject(classType(type));
@@ -98,13 +101,11 @@ function initializeFishDisplayHUD(game) {
   const core = name => klass('UnityEngine.CoreModule', 'UnityEngine', name);
   const object = core('Object'), gameObject = core('GameObject');
   const panel = ngui('UIPanel'), widget = ngui('UIWidget'), label = ngui('UILabel');
-  const sprite = ngui('UISprite'), atlasType = typeOf(ngui('UIAtlas'));
-  const panelType = typeOf(panel), labelType = typeOf(label), spriteType = typeOf(sprite);
+  const panelType = typeOf(panel), labelType = typeOf(label);
   const input = klass('UnityEngine.InputLegacyModule', 'UnityEngine', 'Input');
   const pressed = method(input, 'GetKeyDownInt', 1, 'bool', ['int']);
   const alive = method(object, 'op_Implicit', 1, 'bool', ['pointer']);
   const destroy = method(object, 'Destroy', 1, 'void', ['pointer']);
-  const goName = engine('Object::GetName', 'pointer', ['pointer']);
   const find = engine('GameObject::Find', 'pointer', ['pointer']);
   const findAssets = engine('ResourcesAPIInternal::FindObjectsOfTypeAll', 'pointer', ['pointer']);
   const goTransform = engine('GameObject::get_transform', 'pointer', ['pointer']);
@@ -135,8 +136,6 @@ function initializeFishDisplayHUD(game) {
   const pivot = setter(widget, 'pivot');
   const depth = setter(widget, 'depth');
   const size = method(widget, 'SetDimensions', 2, 'void', ['pointer', 'int', 'int']);
-  const spriteAtlas = setter(sprite, 'atlas', 'pointer');
-  const spriteName = setter(sprite, 'spriteName', 'pointer');
   const vector = Memory.alloc(12);
   const rgba = values => {
     const value = Memory.alloc(16);
@@ -145,7 +144,7 @@ function initializeFishDisplayHUD(game) {
   };
   const white = rgba([.96, .96, .94, 1]);
   const soft = rgba([.85, .87, .82, 1]);
-  const gradeColors = Object.fromEntries(Object.entries(fishHUDGrades).map(([id, grade]) => [id, rgba(grade.color)]));
+  const gradeColors = Object.fromEntries(Object.entries(fishHUDGradeColors).map(([id, tint]) => [id, rgba(tint)]));
   const shadow = rgba([.025, .027, .022, .95]);
 
   function position(object, x, y) {
@@ -167,17 +166,6 @@ function initializeFishDisplayHUD(game) {
     return null;
   }
 
-  function findAtlas() {
-    const atlases = findAssets(atlasType);
-    if (atlases.isNull()) return nil;
-    const count = Math.min(128, atlases.add(24).readU64().toNumber());
-    for (let i = 0; i < count; i++) {
-      const asset = atlases.add(32 + i * Process.pointerSize).readPointer();
-      if (!asset.isNull() && readText(goName(asset)) === 'gui_default') return asset;
-    }
-    return nil;
-  }
-
   function makeObject(name, parent, layer) {
     const obj = createObject(gameObject);
     if (obj.isNull()) throw Error('无法创建 HUD 节点');
@@ -196,13 +184,13 @@ function initializeFishDisplayHUD(game) {
     const handles = [retain(obj, 0)];
     const rows = [];
     const transform = goTransform(obj);
-    const trophyAtlas = findAtlas();
+    const layout = fishHUDLayout;
     let previous = '', originX, originY, scaleBefore, shown = false;
 
     function makeRow(index) {
       const row = makeObject('Rod status row', transform, layer);
       handles.push(retain(row, 0));
-      position(row, 0, -22 * index);
+      position(row, layout.paddingX, -layout.paddingY - layout.rowSpacing * index);
       const parent = goTransform(row);
       function makeLabel(x, width, tint) {
         const child = makeObject('Value', parent, layer);
@@ -210,7 +198,7 @@ function initializeFishDisplayHUD(game) {
         if (value.isNull()) throw Error('无法创建 HUD 标签');
         handles.push(retain(value, 0));
         renderFont(value, face);
-        fontSize(value, 16);
+        fontSize(value, layout.textSize);
         encoding(value, 0);
         overflow(value, 0); // ShrinkContent
         maxLines(value, 1);
@@ -218,32 +206,20 @@ function initializeFishDisplayHUD(game) {
         effectColor(value, shadow);
         pivot(value, 0); // TopLeft
         depth(value, 80);
-        size(value, width, 20);
+        size(value, width, layout.textHeight);
         color(value, tint);
-        position(child, x, 0);
+        position(child, x, (layout.textHeight - layout.rowSpacing) / 2);
         setActive(child, 1);
         return value;
       }
 
-      let badgeObject, badge;
-      if (!trophyAtlas.isNull()) {
-        badgeObject = makeObject('Catch grade', parent, layer);
-        badge = addComponent(badgeObject, spriteType);
-        if (badge.isNull()) throw Error('无法创建奖杯图标');
-        handles.push(retain(badge, 0));
-        spriteAtlas(badge, trophyAtlas);
-        pivot(badge, 0);
-        depth(badge, 81);
-        size(badge, 16, 16);
-        position(badgeObject, 260, -2);
-      }
       return {
-        row, badgeObject, badge,
-        label: makeLabel(0, 60, white),
-        state: makeLabel(65, 51, soft),
-        fish: makeLabel(116, 140, white),
-        weight: makeLabel(282, 74, white),
-        stamina: makeLabel(360, 86, soft),
+        row,
+        label: makeLabel(0, 68, white),
+        state: makeLabel(74, 58, soft),
+        fish: makeLabel(135, 150, white),
+        weight: makeLabel(292, 82, white),
+        stamina: makeLabel(381, 90, soft),
       };
     }
 
@@ -261,10 +237,12 @@ function initializeFishDisplayHUD(game) {
         const left = sides.add(32).readFloat();
         const top = sides.add(48).readFloat();
         const right = sides.add(56).readFloat();
-        if (!Number.isFinite(left) || !Number.isFinite(top) || !(right > left + 300)) return show(false);
+        const bottom = sides.add(72).readFloat();
+        if (!Number.isFinite(left) || !Number.isFinite(top) || !(right > left + 300) || !(top > bottom + 32)) return show(false);
         const x = Math.round(left + (right - left >= 665 ? 243 : 146));
         const y = Math.round(top - 16);
-        const scale = Math.min(1, (right - x - 12) / 446);
+        const height = lines.length * layout.rowSpacing + 2 * layout.paddingY;
+        const scale = Math.min(1, (right - x - 12) / layout.width, (y - bottom - 12) / height);
         if (x !== originX || y !== originY) {
           position(obj, x, y);
           originX = x;
@@ -279,18 +257,12 @@ function initializeFishDisplayHUD(game) {
         if (signature !== previous) {
           lines.forEach((line, index) => {
             const display = rows[index] ?? (rows[index] = makeRow(index));
-            const grade = fishHUDGrades[line.grade];
-            const prefix = grade?.name && !display.badge ? grade.name + ' · ' : '';
             renderText(display.label, text(line.label));
             renderText(display.state, text(line.state));
-            renderText(display.fish, text(prefix + (line.name ?? '')));
+            renderText(display.fish, text(line.name ?? ''));
             color(display.fish, gradeColors[line.grade] ?? white);
             renderText(display.weight, text(line.weight ?? ''));
             renderText(display.stamina, text(line.stamina ?? ''));
-            if (display.badge) {
-              if (grade?.sprite) spriteName(display.badge, text(grade.sprite));
-              setActive(display.badgeObject, grade?.sprite ? 1 : 0);
-            }
             setActive(display.row, 1);
           });
           rows.slice(lines.length).forEach(row => setActive(row.row, 0));
@@ -314,21 +286,50 @@ function initializeFishDisplayHUD(game) {
 
   const scene = name => klass('Assembly-CSharp', 'RF4.Client.FishingScene', name);
   const { deployed: deployedRods } = initializePresenceRodSets(bind, scene, alive);
-  return { findHUD, mount, alive, active, retain, release, pressed, deployedRods };
+  const fisherType = typeOf(scene('Fisher'));
+
+  function activeFisher(fisher) {
+    if (!alive(fisher)) return false;
+    const owner = transformGO(fisher);
+    return !owner.isNull() && active(owner);
+  }
+
+  function findFisher() {
+    const found = findAssets(fisherType);
+    if (found.isNull()) return null;
+    const count = Math.min(32, found.add(24).readU64().toNumber());
+    let local = null;
+    for (let i = 0; i < count; i++) {
+      const fisher = found.add(32 + i * Process.pointerSize).readPointer();
+      if (fisher.isNull() || !activeFisher(fisher)) continue;
+      if (local) return null; // Wait for the transition to leave one local player.
+      local = fisher;
+    }
+    return local;
+  }
+
+  return { findHUD, mount, alive, active, retain, release, pressed, deployedRods, findFisher, activeFisher };
 }
 
 function installFishDisplayHUD(fetch, report) {
   const game = Process.getModuleByName('GameAssembly.dll');
-  let engine, hud, view, hudHandles, rows = [];
-  let deployed = [], deployedKey = '', fisherKey = '';
+  let engine, hud, view, hudHandles, fisher, fisherHandle, rows = [];
+  let deployed = [], deployedKey = '';
   let nextLocate = 0, nextPaint = 0, nextFetch = 0, lastFrame = 0, validUntil = 0, revision = 0;
-  let nextRodSample = 0, lastRodSample = 0;
+  let nextFisherScan = 0, nextRodErrorReport = 0, lastRodSample = 0;
   let status, attached = false, fetching = false, enabled = true;
 
   function clearFish() {
     rows = [];
     revision++;
     validUntil = nextFetch = nextPaint = 0;
+  }
+
+  function forgetFisher() {
+    if (fisherHandle !== undefined) engine.release(fisherHandle);
+    fisherHandle = fisher = undefined;
+    lastRodSample = 0;
+    nextFisherScan = 0;
   }
 
   function disposeHUD() {
@@ -338,9 +339,9 @@ function installFishDisplayHUD(fetch, report) {
     hudHandles = null;
     hud = null;
     lastFrame = 0;
-    lastRodSample = 0;
     attached = false;
     clearFish();
+    forgetFisher();
     try {
       oldView?.dispose();
     } finally {
@@ -348,32 +349,35 @@ function installFishDisplayHUD(fetch, report) {
     }
   }
 
-  // Fisher.Update exposes the live local set while holding or resting a rod.
-  Interceptor.attach(game.base.add(0x756350), {
-    onEnter(args) { this.fisher = args[0]; },
-    onLeave() {
-      const now = Date.now();
-      if (!hud || !enabled || now >= lastFrame + 650 || now < nextRodSample) return;
-      nextRodSample = now + 100;
-      try {
-        const rods = engine.deployedRods(this.fisher);
-        const key = rods.join(',');
-        const owner = this.fisher.toString();
-        if (key !== deployedKey || owner !== fisherKey || now >= lastRodSample + 650) {
-          deployed = rods;
-          deployedKey = key;
-          fisherKey = owner;
-          clearFish();
-        }
-        lastRodSample = now;
-      } catch (error) {
-        lastRodSample = 0;
-        nextRodSample = now + 5000;
+  // Sample on the same Unity UI tick that decides whether the overlay can be
+  // drawn. Losing or replacing a scene's Fisher invalidates its pending reply.
+  function sampleRods(now) {
+    if (fisher && !engine.activeFisher(fisher)) forgetFisher();
+    if (!fisher && now >= nextFisherScan) {
+      nextFisherScan = now + 500;
+      fisher = engine.findFisher();
+      if (fisher) fisherHandle = engine.retain(fisher, 0);
+    }
+    if (!fisher) return;
+    try {
+      const rods = engine.deployedRods(fisher);
+      const key = rods.join(',');
+      if (key !== deployedKey || now >= lastRodSample + 650) {
+        deployed = rods;
+        deployedKey = key;
         clearFish();
-        report('取竿状态读取失败，5 秒后重试：' + error.message);
+        report('当前已拿出 ' + rods.length + ' 根竿');
       }
-    },
-  });
+      lastRodSample = now;
+    } catch (error) {
+      lastRodSample = 0;
+      clearFish();
+      if (now >= nextRodErrorReport) {
+        nextRodErrorReport = now + 5000;
+        report('读取已拿出的鱼竿失败：' + error.message);
+      }
+    }
+  }
 
   // Verified UIPanel.LateUpdate in 4.0.25034. Build widgets on the Unity thread
   // before NGUI updates its own geometry.
@@ -395,8 +399,10 @@ function installFishDisplayHUD(fetch, report) {
         if (engine.pressed(288)) { // KeyCode.F7
           enabled = !enabled;
           clearFish();
+          report(enabled ? 'F7 显示原生鱼情' : 'F7 隐藏原生鱼情');
         }
         if (now < nextPaint) return;
+        if (enabled) sampleRods(now);
         nextPaint = now + 200;
         const visible = enabled && now < lastRodSample + 650 && now < validUntil && rows.length !== 0;
         if (visible && !view) view = engine.mount(hud);
