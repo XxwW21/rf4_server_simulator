@@ -58,6 +58,12 @@ function initializePresenceRodSets(bind, scene, alive) {
     }
   }
 
+  function heldGUID(fisher) {
+    const held = fisher.add(heldOffset).readPointer();
+    if (held.isNull()) return '';
+    return isType(held, setClass) ? guidOf(held) ?? undefined : undefined;
+  }
+
   function deployed(fisher) {
     const rods = new Set();
     const held = fisher.add(heldOffset).readPointer();
@@ -69,12 +75,12 @@ function initializePresenceRodSets(bind, scene, alive) {
     return [...rods].sort();
   }
 
-  return { classOf, field, guidOf, isType, mounted, deployed, setClass, restClass };
+  return { classOf, field, guidOf, heldGUID, isType, mounted, deployed, setClass, restClass };
 }
 
 function initializePresencePlacedRods(bind, klass, assembly, unity, visual) {
   const scene = name => klass(assembly, 'RF4.Client.FishingScene', name);
-  const { classOf, field, guidOf, isType, mounted, setClass, restClass } = initializePresenceRodSets(bind, scene, unity.alive);
+  const { classOf, field, guidOf, heldGUID, isType, mounted, setClass, restClass } = initializePresenceRodSets(bind, scene, unity.alive);
   const objectIDs = new Map();
   const rodClass = scene('Rod');
   const rodOffset = field(setClass, 'okncibgkfdd', 56);
@@ -145,5 +151,5 @@ function initializePresencePlacedRods(bind, klass, assembly, unity, visual) {
     return result;
   }
 
-  return { sample, clear: () => objectIDs.clear() };
+  return { sample, heldGUID, clear: () => objectIDs.clear() };
 }

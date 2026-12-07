@@ -42,9 +42,10 @@ type presenceFishingInput struct {
 
 type presenceFishing struct {
 	presenceFishingLines
-	Fish *presenceFishVisual `json:"fish,omitempty"`
-	rod  string
-	fish *presenceFishTransform
+	Fish    *presenceFishVisual `json:"fish,omitempty"`
+	rod     string
+	fishRod string
+	fish    *presenceFishTransform
 }
 
 type presenceFishVisual struct {
@@ -176,21 +177,29 @@ func (input *presenceFishingLines) bindBottomLeader(mounted presenceMountedTermi
 	input.BottomLeader = nil
 }
 
+func (p presencePeer) fishVisualRod(selected string) string {
+	if p.fishingRod != nil {
+		return *p.fishingRod
+	}
+	return selected
+}
+
 func (p *presencePeer) bindFishing(ctx context.Context, db *store.DB, owner *clientSession, rodGUID string, now time.Time) {
 	f := p.Fishing
 	if f == nil {
 		return
 	}
 	f.rod = rodGUID
+	fishRod := p.fishVisualRod(rodGUID)
 	hasHeldAnimation := p.Animation != nil && p.Animation.Parameters.Flags&1 != 0
 	hasMountedTerminal := p.Tackle != nil && len(p.Tackle.Terminal) != 0
-	if f.rod == "" || !hasHeldAnimation && !hasMountedTerminal {
+	if f.rod == "" || fishRod != rodGUID || !hasHeldAnimation && !hasMountedTerminal {
 		f.presenceFishingLines = presenceFishingLines{}
 	}
 	if f.fish != nil {
-		fish := owner.presenceFish.entryForVisual(rodGUID, f.fish.ID)
+		fish := owner.presenceFish.entryForVisual(fishRod, f.fish.ID)
 		if fish.GUID != "" && (fish.Prop == "" || fish.Prop == f.fish.Body) {
-			f.rod = fish.rod
+			f.fishRod = fish.rod
 			f.Fish = &presenceFishVisual{
 				presenceFishTransform: *f.fish, Species: fish.Species, Model: fish.Model, Prop: fish.Prop, Length: fish.Length,
 			}
@@ -295,8 +304,8 @@ func (p presencePeer) visibleFishing(observer presencePeer, owner *clientSession
 	}
 	fish := p.Fishing.Fish
 	if fish != nil {
-		entry := owner.presenceFish.entryForVisual(held, fish.ID)
-		if entry.GUID == "" || entry.rod != p.Fishing.rod {
+		entry := owner.presenceFish.entryForVisual(p.fishVisualRod(held), fish.ID)
+		if entry.GUID == "" || entry.rod != p.Fishing.fishRod {
 			fish = nil
 		}
 	}

@@ -53,7 +53,7 @@ function installPlayerPresence(settings, report) {
   let mapMarkers = emptyMapMarkers;
   let objectsAllowed = false, objectsInitialized = false, objectSamplingFailed = false, objectRenderingFailed = false;
   let fishingAllowed = false, bottomLeaderAllowed = false, fishingInitialized = false, fishingSamplingFailed = false, activeFight = false;
-  let fishTarget;
+  let fishTarget, fishingRodInput = false;
   let aboard = false, detailedFishingLines = false;
   let nextSampleAt = 0, nextRenderAt = 0, lastSent, neighbors = false, remoteScene, sceneGeneration = 0;
   let nextTimingLog = 0;
@@ -427,6 +427,7 @@ function installPlayerPresence(settings, report) {
     remoteScene = heldModel = undefined;
     aboard = neighbors = activeFight = false;
     fishTarget = undefined;
+    fishingRodInput = false;
     animationAllowed = nativeAnimationAllowed = rodAllowed = toolsAllowed = handGearAllowed = objectsAllowed = fishingAllowed = false;
     bottomLeaderAllowed = detailedFishingLines = false;
     landingGripAllowed = rentalGaffAllowed = groundbaitBallAllowed = lureBranchesAllowed = false;
@@ -651,9 +652,11 @@ function installPlayerPresence(settings, report) {
             console.error('同图鱼线采集失败: ' + error.message);
           }
         }
+        const fishingRod = fishingRodInput && fishingAllowed && unity.fishing ?
+          unity.placedRods?.heldGUID(this.fisher) : undefined;
         const pose = {
           scene: level === 'level_001_lake' ? 'loc1_01' : level, x, y, z, yaw,
-          animation, nativeAnimation, rod, tool, objects, fishing,
+          animation, nativeAnimation, rod, tool, objects, fishing, fishingRod,
           tackle: tackle.reel || tackle.bobber || tackle.terminal ? tackle : undefined,
         };
         local = { fisher: this.fisher, level, sceneHandle: scene.handle, at: now,
@@ -892,6 +895,7 @@ function installPlayerPresence(settings, report) {
         vehicleDisplay: vehicleAllowed && (unity.marineBoats || unity.landVehicles) ? true : undefined,
         tackleDisplay: tackleAllowed && (unity.reels || unity.bobbers || unity.terminal) ? true : undefined, tackle,
         fishingVisuals: fishingAllowed && unity.fishing ? true : undefined,
+        fishingRod: fishingRodInput ? pose.fishingRod : undefined,
         detailedFishingLines: detailedFishingLines ? true : undefined,
         fishing: fishingAllowed ? negotiatedFishing(pose.fishing) : undefined };
       const request = JSON.stringify({ key: settings.key, presenceLevel: level, presenceWorld: level === presenceNorthSea, presence }) + '\n';
@@ -905,7 +909,10 @@ function installPlayerPresence(settings, report) {
         retry(syncRetry, '位置同步', '当前会话或场景暂不支持同步', 1000);
         return;
       }
-      if (snapshot?.syncError) throw Error(snapshot.syncError);
+      if (snapshot?.syncError) {
+        if (snapshot.syncError === '联机网关返回 HTTP 400') fishingRodInput = false;
+        throw Error(snapshot.syncError);
+      }
       if (!Array.isArray(snapshot?.peers)) throw Error('联机快照缺少玩家列表');
       if (snapshot.fishingAnimation === true) animationAllowed = true;
       nativeAnimationAllowed = snapshot.nativeAnimation === true;
@@ -927,6 +934,7 @@ function installPlayerPresence(settings, report) {
       if (snapshot.sceneObjects === true) objectsAllowed = true;
       rackHeightAllowed = snapshot.sceneObjects === true && snapshot.rackHeightDisplay === true;
       fishingAllowed = snapshot.fishingVisuals === true;
+      fishingRodInput = snapshot.fishingRodInput === true;
       detailedFishingLines = fishingAllowed && snapshot.detailedFishingLines === true;
       bottomLeaderAllowed = fishingAllowed && snapshot.bottomLeaderDisplay === true;
       placedLineAllowed = gearDetails && fishingAllowed && snapshot.placedLineDisplay === true;

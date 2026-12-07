@@ -123,8 +123,9 @@ type presencePeer struct {
 	MapMarkers            bool                     `json:"-"`
 	toolGUID              string
 	rentalGaff            bool
-	Fishing               *presenceFishing     `json:"fishing,omitempty"`
-	FishingVisuals        bool                 `json:"-"`
+	Fishing               *presenceFishing `json:"fishing,omitempty"`
+	FishingVisuals        bool             `json:"-"`
+	fishingRod            *string
 	Objects               []presenceObjectPose `json:"-"`
 }
 
@@ -222,6 +223,7 @@ func decodePresencePose(w http.ResponseWriter, r *http.Request) (presencePeer, s
 		MapMarkers            bool                     `json:"mapMarkers"`
 		Fishing               *presenceFishingInput    `json:"fishing"`
 		FishingVisuals        bool                     `json:"fishingVisuals"`
+		FishingRod            *string                  `json:"fishingRod"`
 		Objects               []presenceObjectPose     `json:"objects"`
 		NativeAnimation       *presenceNativeAnimation `json:"nativeAnimation"`
 		Animation             *struct {
@@ -268,6 +270,12 @@ func decodePresencePose(w http.ResponseWriter, r *http.Request) (presencePeer, s
 			return presencePeer{}, "", errors.New("invalid held tool pose")
 		}
 		pose.Tool, pose.toolGUID = &tool.presenceToolPose, tool.GUID
+	}
+	if rod := body.FishingRod; rod != nil {
+		if !body.FishingVisuals || *rod != "" && nonzeroPresenceFishGUID(*rod) == "" {
+			return presencePeer{}, "", errors.New("invalid fishing rod sample")
+		}
+		pose.fishingRod = rod
 	}
 	if f := body.Fishing; f != nil {
 		if !body.FishingVisuals || !f.valid(pose) {
@@ -630,7 +638,7 @@ func (p *playerPresence) serve(w http.ResponseWriter, r *http.Request) {
 	pose.bindTackle(r.Context(), p.db, session, rodGUID, now)
 	if pose.FishingVisuals {
 		pose.bindFishing(r.Context(), p.db, session, rodGUID, now)
-		fishTarget = session.presenceFish.target(rodGUID)
+		fishTarget = session.presenceFish.target(pose.fishVisualRod(rodGUID))
 	}
 	if err := ownedPresenceObjects(r.Context(), p.db, session, &pose, level, rented); err != nil {
 		fail(http.StatusInternalServerError, "场景物品同步暂时不可用")
@@ -687,12 +695,13 @@ func (p *playerPresence) serve(w http.ResponseWriter, r *http.Request) {
 		Aboard                bool             `json:"aboard,omitempty"`
 		Scene                 string           `json:"scene"`
 
-		FishTarget *presenceFishTarget `json:"fishTarget"`
+		FishTarget      *presenceFishTarget `json:"fishTarget"`
+		FishingRodInput bool                `json:"fishingRodInput"`
 
 		MapMarkers bool                 `json:"mapMarkers"`
 		Markers    *[]presenceMapMarker `json:"markers,omitempty"`
 	}{SelfUID: pose.UID, Peers: peers, FishingAnimation: true, FishingVisuals: true, NativeAnimation: true, HeldRod: selfRod, RodDisplay: true, ToolDisplay: true, HandGearDisplay: true, TackleDisplay: true, GearDetails: true, VehicleDisplay: true,
-		ActiveFight: fishTarget != nil, FishTarget: fishTarget, DetailedFishingLines: true, MapMarkers: true, Markers: markerSnapshot, GroundRestDisplay: true, RackHeightDisplay: true,
+		ActiveFight: fishTarget != nil, FishTarget: fishTarget, FishingRodInput: true, DetailedFishingLines: true, MapMarkers: true, Markers: markerSnapshot, GroundRestDisplay: true, RackHeightDisplay: true,
 		PlacedReelDisplay: true, PlacedLineDisplay: true,
 		TerminalDisplay: true, LureBranchesDisplay: true, LureBranchSlots: presenceLureBranchSlots,
 		BottomLeaderDisplay: true, LandingGrip: true, RentalGaff: true, GroundbaitBallDisplay: true,

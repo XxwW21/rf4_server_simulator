@@ -436,6 +436,42 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 		if sample := observer(0); sample == nil || sample.Fish != nil {
 			t.Fatalf("ended fish was not removed from an already published pose: %+v", sample)
 		}
+		// Retaking a placed rod can start reeling before a new cast-preparation reply.
+		presenceFishTestPush(t, &second.presenceFish, presenceTestOtherRod, presenceTestOtherFish, "perch", "", .375)
+		strike := wiregen.MustMakeObj("ogcmpcbkgep", nil)
+		second.presenceFish.request(presenceFishTestRequest(t, 4, 14, 11, 1,
+			proto.Guid(presenceTestOtherRod), proto.Guid(presenceTestOtherFish), strike))
+		otherFish := strings.Replace(visualPose, presenceTestFish, presenceTestOtherFish, 1)
+		call(http.MethodPost, "https", secondSecret, otherFish, http.StatusOK)
+		if fishTarget != nil {
+			t.Fatalf("legacy selection picked a different rod's fish: %+v", fishTarget)
+		}
+		if sample := observer(0); sample == nil || sample.Fish != nil {
+			t.Fatalf("legacy client published a fish for a different rod: %+v", sample)
+		}
+		withNativeRod := func(body, guid string) string {
+			return strings.TrimSuffix(body, "}") + fmt.Sprintf(`,"fishingRod":%q}`, guid)
+		}
+		call(http.MethodPost, "https", secondSecret, withNativeRod(otherFish, presenceTestOtherRod), http.StatusOK)
+		if fishTarget == nil || fishTarget.ID != presenceTestOtherFish || !strings.Contains(lastSnapshot, `"fishingRodInput":true`) {
+			t.Fatalf("native held rod did not select its fish: %s", lastSnapshot)
+		}
+		if sample := observer(0); sample == nil || sample.Fish == nil || sample.Fish.ID != presenceTestOtherFish || len(sample.Line) != 0 {
+			t.Fatalf("observer should see the reclaimed rod's fish without a line bound to the old rod: %+v", sample)
+		}
+		presenceFishTestPush(t, &second.presenceFish, rodGUID, presenceTestFish, "perch", "", .375)
+		presenceFishTestReport(t, &second.presenceFish, rodGUID, presenceTestFish, 6)
+		call(http.MethodPost, "https", secondSecret, withNativeRod(visualPose, presenceTestOtherRod), http.StatusOK)
+		if sample := observer(0); sample != nil && sample.Fish != nil {
+			t.Fatalf("native rod accepted a fish that did not belong to it: %+v", sample)
+		}
+		call(http.MethodPost, "https", secondSecret, withNativeRod(otherFish, ""), http.StatusOK)
+		if fishTarget != nil {
+			t.Fatalf("an empty native hand selected an unlanded fish: %+v", fishTarget)
+		}
+		call(http.MethodPost, "https", secondSecret, withNativeRod(otherFish, "not-a-guid"), http.StatusBadRequest)
+		second.presenceFish.response(presenceFishTestRequest(t, 5, 14, 15, 1, proto.Guid(presenceTestOtherRod), proto.Guid(presenceTestOtherFish)))
+		second.presenceFish.response(presenceFishTestRequest(t, 6, 14, 15, 1, proto.Guid(rodGUID), proto.Guid(presenceTestFish)))
 		const detailFlag = `,"detailedFishingLines":true`
 		detailed := make([][]float64, playerPresenceMaxLinePoints)
 		for i := range detailed {

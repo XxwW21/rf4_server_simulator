@@ -12,7 +12,7 @@ const level = 'level_012_north_sea';
 
 function createHarness() {
   let now = 1000, poll, calls = 0;
-  const hooks = [], logs = [], responses = [], timers = new Map();
+  const hooks = [], logs = [], responses = [], requests = [], timers = new Map();
   const address = {
     add() { return this; }, getExportByName() { return this; }, readFloat: () => 0,
     isNull: () => false, equals: () => true, writeFloat() {},
@@ -39,7 +39,7 @@ function createHarness() {
         calls++;
         const response = responses.shift();
         return {
-          output: { async writeAll() {} },
+          output: { async writeAll(data) { requests.push(JSON.parse(Buffer.from(data))); } },
           input: {
             async read() {
               if (response === 'timeout') return new Promise(() => {});
@@ -63,7 +63,7 @@ function createHarness() {
     getPosition() {}, getRotation() {}, pose: address,
   };
   return {
-    unity, logs, responses, poll,
+    unity, logs, responses, requests, poll,
     get calls() { return calls; },
     seed() {
       context.seed(unity, { at: now, level, sceneHandle: 1, fisher: address, pose: { x: 1, y: 2, z: 3, yaw: 0 } });
@@ -157,6 +157,36 @@ test('a timed-out local exchange backs off and then polls again', async () => {
   await h.poll();
   assert.equal(h.calls, 2);
   assert.equal(h.logs[1].stage, '位置同步恢复');
+});
+
+test('the client reports its held fishing rod only to a gateway that advertises support', async () => {
+  const h = createHarness();
+  const rod = 'a'.repeat(32);
+  let held = rod;
+  h.unity.placedRods = { heldGUID: () => held };
+  h.unity.fishing = {};
+  h.seed();
+  h.responses.push({ peers: [], fishingVisuals: true, fishingRodInput: true });
+  await h.poll();
+  assert.equal(h.requests[0].presence.fishingRod, undefined);
+
+  h.advance(500);
+  h.sample();
+  h.responses.push({ syncError: '联机网关返回 HTTP 400' });
+  await h.poll();
+  assert.equal(h.requests[1].presence.fishingRod, rod);
+
+  h.advance(500);
+  h.sample();
+  h.responses.push({ peers: [], fishingVisuals: true, fishingRodInput: true });
+  await h.poll();
+  assert.equal(h.requests[2].presence.fishingRod, undefined);
+
+  held = '';
+  h.advance(500);
+  h.sample();
+  await h.poll();
+  assert.equal(h.requests[3].presence.fishingRod, '');
 });
 
 test('a disabled gateway route is checked again after a longer delay', async () => {
