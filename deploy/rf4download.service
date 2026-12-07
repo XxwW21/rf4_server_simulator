@@ -1,0 +1,31 @@
+[Unit]
+Description=RF4 authenticated patch downloads
+After=network.target
+
+[Service]
+User=rf4download
+Group=rf4download
+StateDirectory=rf4download
+StateDirectoryMode=0700
+UMask=0077
+LoadCredential=tls.crt:/etc/rf4download/tls.crt
+LoadCredential=tls.key:/etc/rf4download/tls.key
+Environment=RF4_DOWNLOAD_LISTEN=:8443
+Environment=RF4_DOWNLOAD_TICKET_DAY=3221225472
+Environment=RF4_DOWNLOAD_SITE_DAY=21474836480
+Environment=RF4_DOWNLOAD_SITE_MONTH=214748364800
+Environment=RF4_DOWNLOAD_RATE=2097152
+Environment=RF4_DOWNLOAD_CONCURRENCY=6
+EnvironmentFile=-/etc/rf4download/limits.env
+ExecStart=/usr/local/bin/rf4download serve -listen ${RF4_DOWNLOAD_LISTEN} -root /srv/rf4-download -cert %d/tls.crt -key %d/tls.key -ticket-day ${RF4_DOWNLOAD_TICKET_DAY} -site-day ${RF4_DOWNLOAD_SITE_DAY} -site-month ${RF4_DOWNLOAD_SITE_MONTH} -rate ${RF4_DOWNLOAD_RATE} -concurrency ${RF4_DOWNLOAD_CONCURRENCY}
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

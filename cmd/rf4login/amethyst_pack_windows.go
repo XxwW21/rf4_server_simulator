@@ -31,6 +31,15 @@ var amethystPaths = []string{
 }
 
 func installAmethystPack(ctx context.Context, gamePath string, status func(string), online ...map[string]bool) error {
+	if len(online) > 0 {
+		allInstalled := true
+		for _, name := range amethystPaths {
+			allInstalled = allInstalled && online[0][name]
+		}
+		if allInstalled {
+			return nil
+		}
+	}
 	payload, err := storePatchAssets.ReadFile("patchpayload/amethyst.zip")
 	if errors.Is(err, os.ErrNotExist) {
 		return errors.New("启动器缺少装备资源")

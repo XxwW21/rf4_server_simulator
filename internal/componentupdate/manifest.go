@@ -12,10 +12,11 @@ import (
 )
 
 const (
-	DiscoveryPath = "/portal/api/launcher-update/source"
-	StateDir      = ".rf4-component-update"
-	MaxManifest   = 256 << 10
-	MaxAsset      = int64(4) << 30
+	DiscoveryPath     = "/portal/api/launcher-update/source"
+	DownloadChallenge = `Basic realm="RF4 Downloads", charset="UTF-8"`
+	StateDir          = ".rf4-component-update"
+	MaxManifest       = 256 << 10
+	MaxAsset          = int64(4) << 30
 )
 
 type Source struct {

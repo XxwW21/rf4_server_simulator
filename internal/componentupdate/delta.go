@@ -12,38 +12,67 @@ import (
 
 const blockSize = 64 << 10
 
-// WriteDelta writes independent COPY and DATA operations. Equal aligned blocks
-// may be reused at any source offset. Publishers can discard a delta larger
-// than the corresponding complete compressed component.
+// Content-defined boundaries let unchanged sections keep their identity even
+// when an earlier resource insertion moves both their source and target offsets.
+const minChunk = 4 << 10
+const chunkMask = (16 << 10) - 1
+
+var chunkGear = func() (table [256]uint64) {
+	for i := range table {
+		x := uint64(i) + 0x9e3779b97f4a7c15
+		x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
+		x = (x ^ (x >> 27)) * 0x94d049bb133111eb
+		table[i] = x ^ (x >> 31)
+	}
+	return
+}()
+
+func readChunk(in *bufio.Reader, block []byte) (int, error) {
+	var hash uint64
+	for i := range block {
+		b, err := in.ReadByte()
+		if err != nil {
+			return i, err
+		}
+		block[i] = b
+		hash = hash<<1 + chunkGear[b]
+		if i+1 >= minChunk && hash&chunkMask == 0 {
+			return i + 1, nil
+		}
+	}
+	return len(block), nil
+}
+
+// WriteDelta emits COPY and DATA in the original launcher wire format.
 func WriteDelta(out io.Writer, base, target *os.File) error {
 	old := make(map[[32]byte]int64)
 	block := make([]byte, blockSize)
-	for offset := int64(0); ; offset += blockSize {
-		n, err := io.ReadFull(base, block)
+	source := bufio.NewReaderSize(base, 256<<10)
+	for offset := int64(0); ; {
+		n, err := readChunk(source, block)
 		if n > 0 {
 			old[sha256.Sum256(block[:n])] = offset
+			offset += int64(n)
 		}
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
+		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			return err
 		}
 	}
+	input := bufio.NewReaderSize(target, 256<<10)
 	for {
-		n, err := io.ReadFull(target, block)
+		n, err := readChunk(input, block)
 		if n > 0 {
 			offset, copyBlock := old[sha256.Sum256(block[:n])]
-			op := byte(1)
-			if copyBlock {
-				op = 0
-			}
 			var head [13]byte
-			head[0] = op
+			head[0] = 1
 			binary.LittleEndian.PutUint32(head[1:5], uint32(n))
-			binary.LittleEndian.PutUint64(head[5:], uint64(offset))
 			length := 5
 			if copyBlock {
+				head[0] = 0
+				binary.LittleEndian.PutUint64(head[5:], uint64(offset))
 				length = len(head)
 			}
 			if _, writeErr := out.Write(head[:length]); writeErr != nil {
@@ -55,7 +84,7 @@ func WriteDelta(out io.Writer, base, target *os.File) error {
 				}
 			}
 		}
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
+		if err == io.EOF {
 			return nil
 		}
 		if err != nil {

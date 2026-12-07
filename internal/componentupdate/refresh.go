@@ -21,6 +21,7 @@ type Options struct {
 	Key             ed25519.PublicKey
 	Assembly        string
 	Targets         map[string]string // The launcher supplies fixed paths relative to the game directory.
+	Required        []string          // Components that must be present before installation.
 	DiscoveryURL    string
 	DiscoveryClient *http.Client
 	DownloadClient  *http.Client
@@ -60,7 +61,7 @@ func Refresh(ctx context.Context, dir string, options Options) (Manifest, error)
 	}
 	var installed Manifest
 	if current != nil {
-		installed, err = verify(current, options.Key, options.Assembly, options.Targets)
+		installed, err = verifyRelease(current, options)
 		if err != nil {
 			return empty, err
 		}
@@ -117,8 +118,25 @@ func fetchManifest(ctx context.Context, options Options) (*url.URL, []byte, Mani
 		return nil, nil, empty, err
 	}
 	raw := response.Bytes()
-	manifest, err := verify(raw, options.Key, options.Assembly, options.Targets)
+	manifest, err := verifyRelease(raw, options)
 	return feed, raw, manifest, err
+}
+
+func verifyRelease(raw []byte, options Options) (Manifest, error) {
+	m, err := verify(raw, options.Key, options.Assembly, options.Targets)
+	if err != nil || len(options.Required) == 0 {
+		return m, err
+	}
+	seen := make(map[string]bool, len(m.Components))
+	for _, c := range m.Components {
+		seen[c.ID] = true
+	}
+	for _, id := range options.Required {
+		if !seen[id] {
+			return Manifest{}, fmt.Errorf("更新清单缺少必需组件 %s", id)
+		}
+	}
+	return m, nil
 }
 
 func checkRevision(next, current Manifest, raw, previous []byte) error {

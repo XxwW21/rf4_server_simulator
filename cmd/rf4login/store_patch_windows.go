@@ -30,6 +30,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"rf4server/internal/componentupdate"
 )
 
 //go:embed store_patch.js gift_pond.js bounty_fish.js fish_display_hud.js lucky_bag_*.js profile_nickname.js player_presence_*.js player_presence_*_assets.json patchpayload
@@ -43,13 +45,18 @@ type storePatch struct {
 	gameData          string
 }
 
-func prepareStorePatch(gamePath string, online map[string][]byte) (*storePatch, error) {
-	payload, err := storePatchAssets.ReadFile("patchpayload/runtime.zip")
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
+func prepareStorePatch(gamePath string, online map[string][]byte, installed map[string]bool) (*storePatch, error) {
+	useOnlineRuntime := installed["runtime/frida-inject.exe"] && installed["runtime/Frida-COPYING.txt"]
+	var payload []byte
+	if !useOnlineRuntime {
+		var err error
+		payload, err = storePatchAssets.ReadFile("patchpayload/runtime.zip")
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	gameDir := filepath.Dir(gamePath)
 	actual, err := fileSHA256(filepath.Join(gameDir, "UnityPlayer.dll"))
@@ -67,22 +74,27 @@ func prepareStorePatch(gamePath string, online map[string][]byte) (*storePatch, 
 	if err != nil || abs != dir {
 		return nil, errors.New("补丁目录必须是游戏目录下的普通目录")
 	}
-	archive, err := zip.NewReader(bytes.NewReader(payload), int64(len(payload)))
-	if err != nil {
-		return nil, err
-	}
-	for _, name := range []string{"frida-inject.exe", "Frida-COPYING.txt"} {
-		file, err := archive.Open(name)
+	helper := filepath.Join(dir, "frida-inject.exe")
+	if useOnlineRuntime {
+		helper = filepath.Join(gameDir, componentupdate.StateDir, "frida-inject.exe")
+	} else {
+		archive, err := zip.NewReader(bytes.NewReader(payload), int64(len(payload)))
 		if err != nil {
 			return nil, err
 		}
-		content, readErr := io.ReadAll(file)
-		_ = file.Close()
-		if readErr != nil {
-			return nil, readErr
-		}
-		if err := installStorePatchFile(dir, name, content); err != nil {
-			return nil, err
+		for _, name := range []string{"frida-inject.exe", "Frida-COPYING.txt"} {
+			file, err := archive.Open(name)
+			if err != nil {
+				return nil, err
+			}
+			content, readErr := io.ReadAll(file)
+			_ = file.Close()
+			if readErr != nil {
+				return nil, readErr
+			}
+			if err := installStorePatchFile(dir, name, content); err != nil {
+				return nil, err
+			}
 		}
 	}
 	readPatch := func(name string) ([]byte, error) {
@@ -140,7 +152,7 @@ func prepareStorePatch(gamePath string, online map[string][]byte) (*storePatch, 
 	}
 	assemblyHash, _ := fileSHA256(filepath.Join(gameDir, "GameAssembly.dll"))
 	return &storePatch{
-		helper: filepath.Join(dir, "frida-inject.exe"), script: filepath.Join(dir, "store_patch.js"),
+		helper: helper, script: filepath.Join(dir, "store_patch.js"),
 		supportedAssembly: assemblyHash == "8a6d9e6c1375d03cbd215881bb2f1e92be3b4a8a34a990eb7c9f4a7379344971",
 		gameData:          filepath.Join(gameDir, "rf4_x64_Data", "Data"),
 	}, nil

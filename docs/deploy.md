@@ -215,6 +215,17 @@ go run ./cmd/rf4patch publish -key $signingKey -previous $previousComponents -ne
 
 组件目录使用最终安装文件，例如 `patch/bounty_fish.js` 和 `rf4_x64_Data/Data/reels_reef`。首次发版可省略 `-previous`。后续将上一版最终资源交给 `-previous`，每次提高发布号，并在新版目录保留所有仍由在线更新维护的组件。工具为每个组件生成完整压缩文件，差分更小时也提供差分。先上传同目录下的 `blobs/`，再发布 `manifest.json`。清单过期后，已安装且完整的组件仍可使用。
 
+#### 轻量启动器与鉴权下载站
+
+使用 `tools/package-rf4login.ps1 -Lightweight -ServerCertificate <网关证书>` 打包。轻量版内置脚本与验签公钥，运行时和装备资源从签名清单下载。首次安装要求 4.0.25034 客户端及独立的下载口令。口令绑定下载站，本机由 Windows DPAPI 加密保存。
+
+下载站可使用 `cmd/rf4download` 和 [systemd 单元](../deploy/rf4download.service)。使用有效 TLS 证书；将签名清单和组件放在 `/srv/rf4-download`，将打包好的 EXE 放在该目录的 `launchers/`。先发布组件，最后原子更新签名清单。使用 `-previous` 传入上一版的已校验基础资源，完整组件始终作为回退。签名私钥留在发版工作站。
+
+- 以服务用户运行 `runuser -u rf4download -- /usr/local/bin/rf4download issue -label <用户标识> -ttl 720h` 签发独立口令。浏览器下载时用户名为 `rf4`，密码为该口令。通过私下渠道交付口令。
+- 使用 `runuser -u rf4download -- /usr/local/bin/rf4download revoke -label <用户标识>` 撤销口令。配额数据库存于 `/var/lib/rf4download`，跨重启生效。
+- 使用 `/etc/rf4download/limits.env` 设置并发、速率和流量上限，按 systemd 单元中的变量名填写，单位为字节。按 UTC 自然日和自然月计算，发送前预留完整响应体大小。中断的下载也计入预算。
+- 证书换发后让 systemd 重新读取 TLS 凭据。签名清单到期前使用新的发布号签发并发布。
+
 ### 生产发布与回滚保留
 
 对使用 systemd 和 `/opt/rf4server` 的生产主机，将 [生产发布入口](../tools/production_rollout.py) 安装为 `/usr/local/sbin/rf4-production-rollout`，属主为 root，权限为 0755。

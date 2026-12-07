@@ -78,6 +78,16 @@ func TestRefreshIndependentOrigin(t *testing.T) {
 		DiscoveryURL:    strings.Replace(gateway.URL, "127.0.0.1", "example.com", 1) + DiscoveryPath,
 		DiscoveryClient: direct, DownloadClient: cdn.Client(), Progress: func(string) {},
 	}
+	incomplete := options
+	incomplete.Required = []string{"missing-runtime"}
+	if _, err := Refresh(ctx, rootDir, incomplete); err == nil {
+		t.Fatal("incomplete bootstrap manifest was installed")
+	}
+	select {
+	case blob := <-blobRequests:
+		t.Fatalf("incomplete manifest fetched %s before validation", blob)
+	default:
+	}
 	current, err := Refresh(ctx, rootDir, options)
 	must(t, err)
 	if current.Revision != 1 || len(current.Components) != 3 {

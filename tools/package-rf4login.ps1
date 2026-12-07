@@ -1,10 +1,11 @@
 param(
     [Parameter(Mandatory)] [string]$ServerCertificate,
     [string]$Output,
-    [Parameter(Mandatory)] [string]$EquipmentAssetDirectory,
+    [string]$EquipmentAssetDirectory,
     [string]$StorePatchRuntimeDirectory,
     [string]$AmethystPatch,
-    [string]$ComponentUpdatePublicKey
+    [string]$ComponentUpdatePublicKey,
+    [switch]$Lightweight
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,21 +47,30 @@ if ($ComponentUpdatePublicKey) {
 $resource = Join-Path $repo 'cmd/rf4login/launcher_windows_amd64.syso'
 $patchArchive = Join-Path $repo 'cmd/rf4login/patchpayload/runtime.zip'
 $amethystArchive = Join-Path $repo 'cmd/rf4login/patchpayload/amethyst.zip'
-$assetDirectory = (Resolve-Path -LiteralPath $EquipmentAssetDirectory).Path
-$assetManifest = Get-Content -LiteralPath (Join-Path $repo 'cmd/rf4login/equipment_pack.json') -Raw | ConvertFrom-Json
-$assetPaths = @{}
-foreach ($asset in $assetManifest) {
-    $inputFile = Join-Path $assetDirectory $asset.path
-    if ((Get-FileHash -LiteralPath $inputFile -Algorithm SHA256).Hash -ne $asset.sha256) {
-        throw "Equipment asset hash does not match: $($asset.path)"
+if ($Lightweight) {
+    if (-not $componentKeyFlag) { throw 'A lightweight launcher requires the release signing public key.' }
+    if ($EquipmentAssetDirectory -or $AmethystPatch -or $StorePatchRuntimeDirectory) {
+        throw 'Publish equipment and the runtime as online components for the lightweight launcher.'
     }
-    $assetPaths[$asset.path] = $inputFile
-}
-if ($assetPaths.Count -eq 0) {
-    throw 'Equipment resource manifest is empty.'
-}
-if ((@($assetManifest | Where-Object { $_.amethyst_sha256 })).Count -and -not $AmethystPatch) {
-    throw 'Supply the Amethyst patch required by the equipment manifest.'
+    $componentKeyFlag += ' -X main.onlineOnly=1'
+} else {
+    if (-not $EquipmentAssetDirectory) { throw 'Supply the equipment resource directory.' }
+    $assetDirectory = (Resolve-Path -LiteralPath $EquipmentAssetDirectory).Path
+    $assetManifest = Get-Content -LiteralPath (Join-Path $repo 'cmd/rf4login/equipment_pack.json') -Raw | ConvertFrom-Json
+    $assetPaths = @{}
+    foreach ($asset in $assetManifest) {
+        $inputFile = Join-Path $assetDirectory $asset.path
+        if ((Get-FileHash -LiteralPath $inputFile -Algorithm SHA256).Hash -ne $asset.sha256) {
+            throw "Equipment asset hash does not match: $($asset.path)"
+        }
+        $assetPaths[$asset.path] = $inputFile
+    }
+    if ($assetPaths.Count -eq 0) {
+        throw 'Equipment resource manifest is empty.'
+    }
+    if ((@($assetManifest | Where-Object { $_.amethyst_sha256 })).Count -and -not $AmethystPatch) {
+        throw 'Supply the Amethyst patch required by the equipment manifest.'
+    }
 }
 [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($outPath))
 $temporaryLauncher = $outPath + '.' + [Guid]::NewGuid().ToString('N') + '.tmp.exe'
@@ -126,27 +136,29 @@ try {
     go build -trimpath -ldflags "-s -w -H windowsgui -X main.embeddedServerCA=$encoded$componentKeyFlag" -o $temporaryLauncher ./cmd/rf4login
     if ($LASTEXITCODE) { throw 'Launcher build failed.' }
 
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $bundle = [IO.Compression.ZipFile]::Open($temporaryEquipment, [IO.Compression.ZipArchiveMode]::Create)
-    try {
-        foreach ($asset in $assetManifest) {
-            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-                $bundle, $assetPaths[$asset.path], $asset.path, [IO.Compression.CompressionLevel]::Optimal)
-        }
-    } finally {
-        $bundle.Dispose()
-    }
-    $exe = [IO.File]::Open($temporaryLauncher, [IO.FileMode]::Append, [IO.FileAccess]::Write)
-    try {
-        $archive = [IO.File]::OpenRead($temporaryEquipment)
+    if (-not $Lightweight) {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $bundle = [IO.Compression.ZipFile]::Open($temporaryEquipment, [IO.Compression.ZipArchiveMode]::Create)
         try {
-            $archive.CopyTo($exe)
-            $exe.Flush($true)
+            foreach ($asset in $assetManifest) {
+                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                    $bundle, $assetPaths[$asset.path], $asset.path, [IO.Compression.CompressionLevel]::Optimal)
+            }
         } finally {
-            $archive.Dispose()
+            $bundle.Dispose()
         }
-    } finally {
-        $exe.Dispose()
+        $exe = [IO.File]::Open($temporaryLauncher, [IO.FileMode]::Append, [IO.FileAccess]::Write)
+        try {
+            $archive = [IO.File]::OpenRead($temporaryEquipment)
+            try {
+                $archive.CopyTo($exe)
+                $exe.Flush($true)
+            } finally {
+                $archive.Dispose()
+            }
+        } finally {
+            $exe.Dispose()
+        }
     }
     [IO.File]::Move($temporaryLauncher, $outPath, $true)
     Get-Item -LiteralPath $outPath

@@ -19,14 +19,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lxn/walk"
+
 	"rf4server/internal/componentupdate"
 )
 
 // Only the release verification key is linked into the launcher.
 var embeddedComponentPublicKey string
+var onlineOnly string
 
-func checkComponentUpdates(ctx context.Context, dir, gamePath string, pool *x509.CertPool, progress func(string)) (map[string][]byte, map[string]bool, error) {
+func checkComponentUpdates(ctx context.Context, dir, stateDir, gamePath string, pool *x509.CertPool, owner *walk.MainWindow, progress func(string)) (map[string][]byte, map[string]bool, error) {
 	if embeddedComponentPublicKey == "" {
+		if onlineOnly == "1" {
+			return nil, nil, errors.New("轻量启动器缺少组件签名公钥")
+		}
 		return nil, nil, nil
 	}
 	key, err := base64.StdEncoding.DecodeString(embeddedComponentPublicKey)
@@ -35,25 +41,44 @@ func checkComponentUpdates(ctx context.Context, dir, gamePath string, pool *x509
 	}
 	assembly, err := fileSHA256(filepath.Join(dir, "GameAssembly.dll"))
 	if err != nil || assembly != supportedEquipmentAssembly {
-		return nil, nil, nil // Embedded compatibility checks still run.
+		if onlineOnly == "1" {
+			return nil, nil, errors.New("在线组件需要完整的 4.0.25034 客户端")
+		}
+		return nil, nil, nil
 	}
 	targets, err := componentTargets()
 	if err != nil {
 		return nil, nil, err
+	}
+	if onlineOnly == "1" {
+		if err := checkGameClosed(gamePath); err != nil {
+			return nil, nil, err
+		}
 	}
 	progress("正在检查启动器组件更新…")
 	direct := &http.Client{Timeout: 6 * time.Second, Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: upstreamServer, MinVersion: tls.VersionTLS12},
 	}}
 	defer direct.CloseIdleConnections()
-	cdn := &http.Client{Timeout: 15 * time.Minute, Transport: &http.Transport{
+	transport := &http.Transport{
 		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
 		Proxy:                 http.ProxyFromEnvironment,
 		ResponseHeaderTimeout: 15 * time.Second,
+	}
+	defer transport.CloseIdleConnections()
+	cdn := &http.Client{Timeout: 15 * time.Minute, Transport: &downloadAuth{
+		base: transport, path: filepath.Join(stateDir, "download-ticket.dat"), owner: owner,
 	}}
-	defer cdn.CloseIdleConnections()
+	var required []string
+	if onlineOnly == "1" {
+		for id := range targets {
+			if !strings.HasPrefix(id, "patch/") {
+				required = append(required, id)
+			}
+		}
+	}
 	manifest, err := componentupdate.Refresh(ctx, dir, componentupdate.Options{
-		Key: ed25519.PublicKey(key), Assembly: assembly, Targets: targets,
+		Key: ed25519.PublicKey(key), Assembly: assembly, Targets: targets, Required: required,
 		DiscoveryURL:    "https://" + upstreamServer + componentupdate.DiscoveryPath,
 		DiscoveryClient: direct, DownloadClient: cdn, Progress: progress,
 		BeforeInstall: func() error { return checkGameClosed(gamePath) },
@@ -69,6 +94,9 @@ func checkComponentUpdates(ctx context.Context, dir, gamePath string, pool *x509
 	if err != nil {
 		if errors.Is(err, componentupdate.ErrRecovery) || ctx.Err() != nil {
 			return nil, nil, err
+		}
+		if onlineOnly == "1" && len(manifest.Components) == 0 {
+			return nil, nil, fmt.Errorf("首次运行需要下载启动组件：%w", err)
 		}
 		progress("本次组件更新未完成，继续使用本地组件：" + err.Error())
 	}
@@ -94,7 +122,10 @@ func checkComponentUpdates(ctx context.Context, dir, gamePath string, pool *x509
 }
 
 func componentTargets() (map[string]string, error) {
-	targets := make(map[string]string)
+	targets := map[string]string{
+		"runtime/frida-inject.exe":  filepath.Join(componentupdate.StateDir, "frida-inject.exe"),
+		"runtime/Frida-COPYING.txt": filepath.Join(componentupdate.StateDir, "Frida-COPYING.txt"),
+	}
 	var equipment []equipmentFile
 	if err := json.Unmarshal(equipmentPackManifest, &equipment); err != nil {
 		return nil, err

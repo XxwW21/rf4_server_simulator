@@ -100,7 +100,7 @@ func runGameLauncher() error {
 					mw.Synchronize(func() { _ = status.SetText(message) })
 				}
 			}
-			err := startNativeGame(lifetime, dir, stateDir, hostsPath, gamePath, report.Printf, update)
+			err := startNativeGame(lifetime, dir, stateDir, hostsPath, gamePath, mw, report.Printf, update)
 			if lifetime.Err() != nil {
 				return
 			}
@@ -120,17 +120,17 @@ func runGameLauncher() error {
 	return nil
 }
 
-func startNativeGame(ctx context.Context, dir, stateDir, hostsPath, gamePath string, logf func(string, ...any), update func(string)) error {
+func startNativeGame(ctx context.Context, dir, stateDir, hostsPath, gamePath string, owner *walk.MainWindow, logf func(string, ...any), update func(string)) error {
 	pool, err := loadReleaseCAPool(dir)
 	if err != nil {
 		return fmt.Errorf("加载服务器证书: %w", err)
 	}
 	update("正在检查游戏商店补丁…")
-	scripts, equipment, err := checkComponentUpdates(ctx, dir, gamePath, pool, update)
+	scripts, equipment, err := checkComponentUpdates(ctx, dir, stateDir, gamePath, pool, owner, update)
 	if err != nil {
 		return err
 	}
-	patch, err := prepareStorePatch(gamePath, scripts)
+	patch, err := prepareStorePatch(gamePath, scripts, equipment)
 	if err != nil {
 		return fmt.Errorf("准备商店补丁: %w", err)
 	}
