@@ -212,6 +212,18 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 
 `.production-rollbacks/current` 记录最近一次已验证的回滚目录名。恢复时，按备份中的相对路径选择要恢复的组件，并核对 `sha256.json`。玩家库是切换前的快照，仅在确认需要回退玩家数据时才恢复。
 
+
+### 重启前的全服维护公告
+
+会重启游戏服务端的发布，在演练通过、生产基线和回滚备份确认后，调用 [维护公告工具](../tools/maintenance_notice.py)。公告写明本次修复和玩家可见的变化。工具将彩色系统消息发送给所有在线水域，等待当前游戏服务端消费后倒计时 60 秒。发布钩子在工具成功退出后再替换程序并重启。
+
+```bash
+python3 maintenance_notice.py --database /opt/rf4server/data/rf4server.db \
+  --changes "修复普通蓝冠鱼被误显示为奖赏鱼"
+```
+
+将工具随本次发布放进私有暂存目录，或从部署机现有的仓库检出调用。当前游戏服务端未及时消费公告时，工具取消仍在队列中的该条消息并报错，发布继续使用当前版本。
+
 ### 边界与限制
 
 - 共用出口 IP 的玩家可分别用各自的账号登录。来源 IP 用于登录限流和连接诊断。
