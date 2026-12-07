@@ -20,8 +20,8 @@ func TestBountyFishReservationAndCrossWeek(t *testing.T) {
 	now := time.Now().Unix()
 	week := now - 100
 	const level = "level_001_lake"
-	target := BountyFish{ID: "bounty", Species: "perch", Grade: 3, WeightG: 1380, LengthM: 0.4, Gold: 180}
-	if err := db.CreateBountyWeek(ctx, week, level, []BountyFish{target}); err != nil {
+	target := BountyFish{ID: "bounty", Species: "perch", Grade: 3, WeightG: 1380, LengthM: 0.4, Gold: 180, EncounterPPM: 100000}
+	if err := db.CreateBountyWeek(ctx, week, level, now, []BountyFish{target}); err != nil {
 		t.Fatal(err)
 	}
 	for _, uid := range []int64{51, 52} {
@@ -131,7 +131,8 @@ func TestBountyMigrationOldSaveAndRollback(t *testing.T) {
 		DROP TRIGGER bounty_fish_pending_update;
 		DROP TRIGGER bounty_fish_pending_delete;
 		DROP TABLE bounty_fish;
-		DELETE FROM schema_migrations WHERE version=106;
+		DROP TABLE bounty_week;
+		DELETE FROM schema_migrations WHERE version IN (106,107);
 		INSERT INTO profile(uid,name,gold) VALUES (51,'old angler',7000);
 		CREATE TRIGGER fail_bounty_migration BEFORE INSERT ON schema_migrations
 			WHEN NEW.version=106 BEGIN SELECT RAISE(ABORT,'test failure'); END;
@@ -153,4 +154,49 @@ func TestBountyMigrationOldSaveAndRollback(t *testing.T) {
 	}
 	assertCount(t, db, `SELECT COUNT(*) FROM schema_migrations WHERE version=106`, 1)
 	assertCount(t, db, `SELECT COUNT(*) FROM sqlite_master WHERE name='bounty_fish'`, 1)
+}
+
+func TestCalibratedBountyCutoverKeepsClaimsAndReservations(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "bounty.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	now := time.Now().Unix()
+	week := now - 10
+	if _, err := db.SQL.Exec(`
+		INSERT INTO bounty_fish(id,week,level,species,grade,weight_g,length_m,gold,caught_uid,reserved_until)
+		VALUES ('claim',?,'map','clam',3,1000,.2,90,54,0),
+		       ('in_fight',?,'map','pike',3,1000,.2,90,0,?),
+		       ('pending',?,'map','cod',3,1000,.2,90,0,0),
+		       ('quiet',?,'quiet','cod',3,1000,.2,90,0,0)`, week, week, now+60, week, week); err != nil {
+		t.Fatal(err)
+	}
+	fish := []BountyFish{
+		{ID: "duplicate", Species: "clam", Grade: 3, WeightG: 1000, LengthM: .2, Gold: 90, EncounterPPM: 50000},
+		{ID: "new", Species: "perch", Grade: 3, WeightG: 1000, LengthM: .2, Gold: 90, EncounterPPM: 50000},
+		{ID: "extra", Species: "salmon", Grade: 3, WeightG: 1000, LengthM: .2, Gold: 90, EncounterPPM: 50000},
+	}
+	for range 2 {
+		if err := db.CreateBountyWeek(ctx, week, "map", now, fish); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.CreateBountyWeek(ctx, week, "quiet", now, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertCount(t, db, `SELECT COUNT(*) FROM bounty_fish WHERE id IN ('claim','in_fight','new')`, 3)
+	assertCount(t, db, `SELECT COUNT(*) FROM bounty_fish`, 3)
+	assertCount(t, db, `SELECT COUNT(*) FROM bounty_week`, 2)
+	if _, err := db.SQL.Exec(`UPDATE bounty_fish SET reserved_until=0 WHERE id='in_fight'`); err != nil {
+		t.Fatal(err)
+	}
+	list, err := db.BountyFishList(ctx, week, "map")
+	if err != nil || len(list) != 2 {
+		t.Fatalf("expired legacy encounter visible: %v, %v", list, err)
+	}
 }

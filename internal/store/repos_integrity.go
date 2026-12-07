@@ -22,7 +22,7 @@ var PlayerTables = []string{
 	"skill", "skill_node", "player_counters", "player_achievements", "player_qualifications", "device",
 	"catch_log", "catch_seen", "competition", "competition_member", "competition_result", "named_fish", "place_access",
 	"competition_ticket", "competition_final", "competition_ack",
-	"fish_leaderboard_top", "fish_leaderboard_closed_week", "bounty_fish",
+	"fish_leaderboard_top", "fish_leaderboard_closed_week", "bounty_fish", "bounty_week",
 	"public_profile_catch", "public_profile_catch_dirty", "public_profile_playtime", "public_profile_record",
 	"fishing_state", "item_damage_log", "membership_order", "game_store_order", "reel_performance", "cafe_order", "cafe_order_completion",
 	"player_condition", "campfire_state", "happy_hour_state",

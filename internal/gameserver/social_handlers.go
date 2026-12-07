@@ -238,8 +238,9 @@ func hSocialNamedFish(ctx *Ctx) ([]byte, bool) {
 	s := ctx.Sess.Srv
 	if patched && s != nil && s.DB != nil && len(level) <= 80 {
 		c := s.dbCtx()
-		week := leaderboardWeekStart(time.Now()).Unix()
-		if err := s.ensureBountyWeek(c, week, level); err != nil {
+		now := time.Now()
+		week := leaderboardWeekStart(now).Unix()
+		if err := s.ensureBountyWeek(c, week, level, now.Unix()); err != nil {
 			ctx.Log.Error("读取奖赏鱼名单失败", "level", level, "err", err)
 			payload.Success = false
 		} else if fish, err := s.DB.BountyFishList(c, week, level); err != nil {

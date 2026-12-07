@@ -55,6 +55,10 @@ func main() {
 		os.Exit(1)
 	}
 	srv.SetDB(db)
+	if err := srv.PrepareBountyFish(ctx, time.Now()); err != nil {
+		log.Error("奖赏鱼名单初始化失败", "err", err)
+		os.Exit(1)
+	}
 	log.Info("SQLite 已连接", "path", cfg.SQLite.Path, "static", cfg.SQLite.StaticPath)
 	if n, err := srv.SyncHookBiteProfiles(ctx); err != nil {
 		log.Warn("鱼钩型号咬口档案初始化失败", "profiles", n, "err", err)

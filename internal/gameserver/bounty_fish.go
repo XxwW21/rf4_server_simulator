@@ -3,10 +3,11 @@ package gameserver
 import (
 	"context"
 	"database/sql"
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/rand/v2"
-	"sort"
 	"strings"
 	"time"
 
@@ -16,10 +17,89 @@ import (
 const bountyPlaceSuffix = "~bounty1"
 const bountyAnnouncement = "【奖赏鱼】"
 
-func (s *Server) ensureBountyWeek(ctx context.Context, week int64, level string) error {
+//go:embed assets/bounty_calibration.json
+var bountyCalibrationJSON []byte
+
+type bountyBand struct {
+	ThroughG int64 `json:"through_g"`
+	PPM      int64 `json:"ppm"`
+}
+
+type bountyCandidate struct {
+	Species string       `json:"species"`
+	Grade   int64        `json:"grade"`
+	FromG   int64        `json:"from_g"`
+	Bands   []bountyBand `json:"bands"`
+}
+
+func readBountyCalibration(data []byte) (map[string][]bountyCandidate, error) {
+	var maps map[string][]bountyCandidate
+	if err := json.Unmarshal(data, &maps); err != nil {
+		return nil, err
+	}
+	for level, candidates := range maps {
+		seen := make(map[string]bool)
+		for _, c := range candidates {
+			if level == "" || c.Species == "" || c.Grade < 3 || c.Grade > 4 || c.FromG < 1 || len(c.Bands) == 0 || seen[c.Species] {
+				return nil, fmt.Errorf("invalid bounty candidate %s/%s", level, c.Species)
+			}
+			seen[c.Species] = true
+			last, ppm := c.FromG-1, int64(0)
+			for _, b := range c.Bands {
+				if b.ThroughG <= last || b.PPM < ppm || b.PPM < 1 || b.PPM > 100000 {
+					return nil, fmt.Errorf("invalid bounty band %s/%s", level, c.Species)
+				}
+				last, ppm = b.ThroughG, b.PPM
+			}
+		}
+	}
+	return maps, nil
+}
+
+// PrepareBountyFish initializes today's slate before serving, including water
+// that has an old slate but no longer has a calibrated candidate.
+func (s *Server) PrepareBountyFish(ctx context.Context, now time.Time) error {
+	calibration, err := readBountyCalibration(bountyCalibrationJSON)
+	if err != nil {
+		return err
+	}
+	s.bountyCalibration = calibration
+	week := leaderboardWeekStart(now).Unix()
+	oldLevels, err := s.DB.BountyWeekLevels(ctx, week)
+	if err != nil {
+		return err
+	}
+	levels := make(map[string]bool)
+	for level := range calibration {
+		levels[level] = true
+	}
+	for _, level := range oldLevels {
+		levels[level] = true
+	}
+	for level := range levels {
+		if err := s.ensureCalibratedBountyWeek(ctx, week, level, now.Unix(), calibration[level]); err != nil {
+			return fmt.Errorf("prepare bounty fish %s: %w", level, err)
+		}
+	}
+	return nil
+}
+
+func (s *Server) ensureBountyWeek(ctx context.Context, week int64, level string, now int64) error {
+	candidates := s.bountyCalibration[level]
+	if len(candidates) == 0 {
+		// Only startup needs to retire an existing slate on an uncalibrated map.
+		return nil
+	}
+	return s.ensureCalibratedBountyWeek(ctx, week, level, now, candidates)
+}
+
+func (s *Server) ensureCalibratedBountyWeek(ctx context.Context, week int64, level string, now int64, candidates []bountyCandidate) error {
 	ready, err := s.DB.HasBountyWeek(ctx, week, level)
 	if err != nil || ready {
 		return err
+	}
+	if len(candidates) == 0 {
+		return s.DB.CreateBountyWeek(ctx, week, level, now, nil)
 	}
 	loc := s.DB.ResolveStatLoc(ctx, level)
 	if loc == "" {
@@ -43,52 +123,58 @@ func (s *Server) ensureBountyWeek(ctx context.Context, week int64, level string)
 			weights[species] = override.Weight
 		}
 	}
-	var keys []string
 	var total float64
-	for species, weight := range weights {
+	for _, weight := range weights {
 		if weight > 0 {
-			keys = append(keys, species)
 			total += weight
 		}
 	}
-	sort.Strings(keys)
-	rand.Shuffle(len(keys), func(i, j int) { keys[i], keys[j] = keys[j], keys[i] })
-
+	candidates = append([]bountyCandidate(nil), candidates...)
+	rand.Shuffle(len(candidates), func(i, j int) { candidates[i], candidates[j] = candidates[j], candidates[i] })
 	var slate []store.BountyFish
-	for _, species := range keys {
+	for _, candidate := range candidates {
+		species := candidate.Species
+		if weights[species] <= 0 {
+			continue
+		}
 		_, trophy, blue := s.DB.GradeLines(ctx, species)
 		if trophy == nil || *trophy < 1 {
 			continue
 		}
-		f := store.BountyFish{ID: newFishGUID(), Species: species, Grade: 3}
 		minimum := *trophy
-		if blue != nil && *blue > minimum && rand.IntN(5) == 0 {
-			f.Grade = 4
+		if candidate.Grade == 4 {
+			if blue == nil || *blue <= *trophy {
+				continue
+			}
 			minimum = *blue
 		}
-		// Keep the listed weight near the lower end of its grade. Normal rolls
-		// must still reach it, which preserves all gear limits.
 		upper := minimum + max(int64(1), minimum/20)
-		if f.Grade == 3 && blue != nil && *blue > minimum {
+		if candidate.Grade == 3 && blue != nil && *blue > minimum {
 			upper = min(upper, *blue-1)
 		}
-		f.WeightG = minimum + rand.Int64N(upper-minimum+1)
+		low := max(minimum, candidate.FromG)
+		high := min(upper, candidate.Bands[len(candidate.Bands)-1].ThroughG)
+		if low > high {
+			continue
+		}
+		grams := low + rand.Int64N(high-low+1)
+		f := store.BountyFish{ID: newFishGUID(), Species: species, Grade: candidate.Grade, WeightG: grams}
+		for _, b := range candidate.Bands {
+			if grams <= b.ThroughG {
+				f.EncounterPPM = b.PPM
+				break
+			}
+		}
 		k, p := s.cachedSpeciesLengthKP(ctx, fishRollContext{}, species)
-		f.LengthM = speciesLengthM(species, k, p, float64(f.WeightG))
+		f.LengthM = speciesLengthM(species, k, p, float64(grams))
 		mixed, err := s.bountyBaitCompetition(ctx, loc, species)
 		if err != nil {
 			return err
 		}
 		f.Gold = bountyReward(weights[species]/total, mixed)
 		slate = append(slate, f)
-		if len(slate) == 3 {
-			break
-		}
 	}
-	if len(slate) == 0 {
-		return nil
-	}
-	return s.DB.CreateBountyWeek(ctx, week, level, slate)
+	return s.DB.CreateBountyWeek(ctx, week, level, now, slate)
 }
 
 func bountyReward(share, mixed float64) int64 {
@@ -124,7 +210,7 @@ func (s *Server) selectBountyLocked(st *FishState, f *RolledFish, now time.Time)
 	}
 	ctx := s.dbCtx()
 	week := leaderboardWeekStart(now).Unix()
-	if err := s.ensureBountyWeek(ctx, week, f.LocLevel); err != nil {
+	if err := s.ensureBountyWeek(ctx, week, f.LocLevel, now.Unix()); err != nil {
 		s.log.Warn("读取奖赏鱼名单失败", "level", f.LocLevel, "err", err)
 		return
 	}
@@ -134,6 +220,13 @@ func (s *Server) selectBountyLocked(st *FishState, f *RolledFish, now time.Time)
 	}
 	if err != nil {
 		s.log.Warn("查找奖赏鱼失败", "level", f.LocLevel, "err", err)
+		return
+	}
+	roll := rand.Float64
+	if s.randFloat != nil {
+		roll = s.randFloat
+	}
+	if roll() >= float64(target.EncounterPPM)/1_000_000 {
 		return
 	}
 	promoted := *f

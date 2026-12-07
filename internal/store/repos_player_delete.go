@@ -59,8 +59,8 @@ var playerDeleteDirectTables = []string{
 }
 
 // playerDeleteRetainedTables 是 PlayerTables 中不属于单个玩家、删除档案时必须保留的表。
-// cafe_order 是共享菜单，bounty_fish 是世界名单和捕获纪录。
-var playerDeleteRetainedTables = []string{"cafe_order", "bounty_fish"}
+// cafe_order 是共享菜单，bounty_fish 和 bounty_week 是世界名单和捕获纪录。
+var playerDeleteRetainedTables = []string{"cafe_order", "bounty_fish", "bounty_week"}
 
 // playerDeleteIndirectTables 没有 uid 列，按父表 GUID 关联删除。
 // query 里的 ? 数量由 args 指定，调用方统一填目标 uid。
