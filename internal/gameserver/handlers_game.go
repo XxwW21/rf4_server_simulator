@@ -1670,7 +1670,8 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 	//   f0=3/5：客户端因钓组状态拒收鱼实体，保留当前鱼并延迟重推；
 	//   f0=6：鱼实体已经进入当前钓组，等待玩家刺鱼；不能重推或清 Hooked，
 	//          否则海钓会每 6 秒重复生成同一尾鱼并锁住右键抬竿。
-	//   f0=1/2/8：当前鱼未中钩离场；钓组仍在水中时重新等待下一尾；
+	//   f0=1：鱼吐饵离场，保留钩饵；
+	//   f0=2/8：鱼离场，已中钩时按脱钩处理；
 	//   其他：保守按本轮没有鱼处理。
 	srv := ctx.Sess.Srv
 	st := srv.fishingStateForRequest(ctx)
@@ -1680,6 +1681,7 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 			f0 = u32Of(o.Field(0).Num)
 		}
 	}
+	spatBait := f0 == 1
 	st.mu.Lock()
 	ctx.Log.Info("14/12 鱼状态", "rod", shortGUID(st.GearGuid), "f0", f0, "hooked", st.Hooked)
 	// 14/12 顶层 args 为 [竿 GUID, 鱼 GUID, 状态对象]（实机 TRACE 与 14/14
@@ -1727,7 +1729,7 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 				removeExtraAt(st, i)
 				rodGUID := st.GearGuid
 				st.mu.Unlock()
-				if hooked {
+				if hooked && !spatBait {
 					if err := srv.consumeHookedBait(ctx.Sess, extra, rodGUID); err != nil {
 						ctx.Log.Warn("额外鱼离场扣饵失败", "fish", shortGUID(extra.FishGUID), "err", err)
 					}
@@ -1835,7 +1837,7 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 		rodGUID := st.GearGuid
 		st.mu.Unlock()
 		if hooked && !alreadyResolved && (pending == nil || pending.BagItemID == "") {
-			if f0 == 1 {
+			if spatBait {
 				// 阶段一吐饵：鱼从未真正挂牢——官方无播报、不计 escapes、
 				// 不触发大鱼脱钩补偿；咬饵拉扯照样磨轮，重排照常。
 				fid := ""
@@ -1852,10 +1854,11 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 		} else {
 			ctx.Log.Info("14/12 鱼未上钩离场，官方静默", "f0", f0, "hooked", hooked)
 		}
+		// 吐饵保留钩饵，以便原钓组继续等鱼。
 		// 扣饵在搏鱼终局（此处客户端已离开搏鱼态）执行：中鱼确认瞬间扣饵会
 		// 打断搏鱼 ctor（specs/changes/bait-consume-fight-end）。幂等键
 		// txn(uid,'bait_bite',FishGUID)，与 14/5/14/6/14/4 先到先扣。
-		if hooked && pending != nil {
+		if hooked && !spatBait && pending != nil {
 			if err := srv.consumeHookedBait(ctx.Sess, pending, rodGUID); err != nil {
 				ctx.Log.Warn("脱钩后鱼饵扣减失败", "fish", pending.FishGUID, "err", err)
 			}

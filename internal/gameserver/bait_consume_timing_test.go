@@ -7,8 +7,10 @@ package gameserver
 // 四个出口共享 txn(uid,'bait_bite',FishGUID) 幂等键。
 
 import (
+	"database/sql"
 	"strings"
 	"testing"
+	"time"
 
 	"rf4server/internal/logging"
 	"rf4server/internal/proto"
@@ -60,6 +62,88 @@ func TestHookConfirmDoesNotConsumeOrPushBait(t *testing.T) {
 	}
 }
 
+func TestSpitOutKeepsBaitAndRebitesOnSameRod(t *testing.T) {
+	s, db := newRigTestServer(t)
+	sess, _ := newTunnelProbe(t, s)
+	s.sessions[sess.ID] = sess
+	t.Cleanup(func() { stopFishingRecoveryTimers(s) })
+	uid := sess.Userid
+	s.setLevel(uid, evLocCopper)
+	setWeatherTestTunable(t, s, "bite_delay_fixed", "60")
+
+	var rods [3]string
+	var fish [3]*RolledFish
+	var states [3]*FishState
+	var firstBait string
+	castAt := time.Now().Add(-2 * time.Minute)
+	for i := range rods {
+		rods[i] = baitTestRod(t, s)
+		hook := mountHookForBaitTest(t, s, rods[i], 0)
+		_, bait := baitTestMount(t, s, rods[i], "dough_honey", 5, 350)
+		if i == 0 {
+			firstBait = bait
+		}
+		fish[i] = &RolledFish{
+			FishGUID: newFishGUID(), GearGUID: rods[i], Species: "c.carp", Grade: 1,
+			WeightG: 500, LengthM: .25, HookGUID: hook, BaitsKnown: true, BaitGUIDs: bait,
+		}
+		st := s.selectFishingRod(uid, rods[i])
+		st.mu.Lock()
+		st.RigType, st.Loc, st.Bait = 12, "loc18_11", "dough_honey"
+		st.CastActive, st.InWater, st.CastTs = true, true, castAt
+		st.Pending, st.PushSent, st.Hooked = fish[i], true, i != 0
+		st.mu.Unlock()
+		states[i] = st
+	}
+
+	hook := rigRequestTree(t, proto.Guid(rods[0]), proto.Guid(fish[0].FishGUID),
+		wiregen.MustMakeObj("ogcmpcbkgep", nil), proto.U32(1))
+	if _, ok := hFishingHooked(miscCtx(sess, 14, 11, hook)); !ok || !fish[0].HookConfirmed {
+		t.Fatal("first rod did not confirm the bite")
+	}
+	left := rigRequestTree(t, proto.Guid(rods[0]), proto.Guid(fish[0].FishGUID),
+		wiregen.MustMakeObj("lhicjpmglbo", map[int]*proto.Value{0: proto.U32(1)}))
+	if _, ok := hFishingLeft(miscCtx(sess, 14, 12, left)); !ok {
+		t.Fatal("spit-out was not handled")
+	}
+
+	first := states[0]
+	first.mu.Lock()
+	waiting := first.CastActive && first.InWater && !first.Hooked && !first.Resolved &&
+		first.Pending == nil && first.biteTimer != nil && first.CastTs.Equal(castAt)
+	ticket := fishingTimerTicket{first.castGeneration, first.biteTicket}
+	first.mu.Unlock()
+	if !waiting {
+		t.Fatal("first rod did not schedule the next bite on the original cast")
+	}
+	s.onRodBiteTimerTicket(uid, first, ticket)
+	first.mu.Lock()
+	next, pushed, resolved := first.Pending, first.PushSent, first.Resolved
+	first.mu.Unlock()
+	if next == nil || next.FishGUID == fish[0].FishGUID || !pushed || resolved {
+		t.Fatalf("first rod failed to dispatch a new bite after spit-out: fish=%v pushed=%v resolved=%v", next, pushed, resolved)
+	}
+	if bait := mustItem(t, db, firstBait); bait.RigGUID != rods[0] || baitQuantity(bait) != 1 {
+		t.Fatalf("first rod did not retain the last unit of mounted bait: %+v", bait)
+	}
+	leftCtx := miscCtx(sess, 14, 12, left)
+	hFishingLeft(leftCtx)
+	first.mu.Lock()
+	sameFish := first.Pending == next
+	first.mu.Unlock()
+	if !sameFish {
+		t.Fatal("replayed spit-out cleared the next fish")
+	}
+	for i, st := range states[1:] {
+		st.mu.Lock()
+		sameFish := st.Pending == fish[i+1] && st.Hooked && st.CastActive
+		st.mu.Unlock()
+		if !sameFish {
+			t.Fatalf("spit-out changed the state of rod %d", i+2)
+		}
+	}
+}
+
 // 14/12 跑鱼终局：扣一次饵、4/21 在终局到达；重复终局不重复扣；rebait:0 保留。
 func TestEscapeConsumesBaitOnceAfterFight(t *testing.T) {
 	s, db := newRigTestServer(t)
@@ -93,7 +177,9 @@ func TestEscapeConsumesBaitOnceAfterFight(t *testing.T) {
 	st.Resolved = false
 	st.mu.Unlock()
 
-	if _, ok := hFishingLeft(&Ctx{Sess: sess, Main: 14, Sub: 12, Log: logging.Discard()}); !ok {
+	left := rigRequestTree(t, proto.Guid(rod.GUID), proto.Guid(fish.FishGUID),
+		wiregen.MustMakeObj("lhicjpmglbo", map[int]*proto.Value{0: proto.U32(2)}))
+	if _, ok := hFishingLeft(miscCtx(sess, 14, 12, left)); !ok {
 		t.Fatal("14/12 fish-left was not handled")
 	}
 	if row, _ := db.GetItemByGUID(t.Context(), source); row == nil || baitQuantity(row) != 4 {
@@ -112,11 +198,18 @@ func TestEscapeConsumesBaitOnceAfterFight(t *testing.T) {
 		}
 	}
 	// 重复 14/12：幂等键挡住，不再扣。
-	if _, ok := hFishingLeft(&Ctx{Sess: sess, Main: 14, Sub: 12, Log: logging.Discard()}); !ok {
+	if _, ok := hFishingLeft(miscCtx(sess, 14, 12, left)); !ok {
 		t.Fatal("replayed 14/12 was not handled")
 	}
 	if row, _ := db.GetItemByGUID(t.Context(), source); row == nil || baitQuantity(row) != 4 {
 		t.Fatalf("replayed fight end consumed another unit: %+v", row)
+	}
+	var debits int
+	if err := db.SQL.QueryRowContext(t.Context(), `SELECT count(*) FROM txn WHERE uid=? AND kind='bait_bite' AND guid=?`, uid, fish.FishGUID).Scan(&debits); err != nil {
+		t.Fatal(err)
+	}
+	if debits != 1 {
+		t.Fatalf("replayed escape recorded %d bait debits, want 1", debits)
 	}
 	// 终局扣饵写 rebait:0（含 hook 归属的 JSON 形态），下一竿自动补同种饵的循环保留。
 	var rebait string
@@ -320,9 +413,17 @@ func TestExtraFishHookConfirmDoesNotConsumeBait(t *testing.T) {
 	}
 }
 
-// 多钩额外鱼若已确认中钩后从 14/12 离场，也应在其终局扣掉对应的挂载饵；
-// 不能因为从未进入 14/4 Batch 就永久复用同一份饵。
-func TestExtraFishEscapeConsumesMountedBait(t *testing.T) {
+func TestExtraFishLeaveBait(t *testing.T) {
+	t.Run("spit-out retains bait", func(t *testing.T) {
+		testExtraFishLeaveBait(t, 1, true)
+	})
+	t.Run("escape consumes bait", func(t *testing.T) {
+		testExtraFishLeaveBait(t, 2, false)
+	})
+}
+
+func testExtraFishLeaveBait(t *testing.T, status uint32, wantBait bool) {
+	t.Helper()
 	s, db := newRigTestServer(t)
 	if err := db.Migrate(); err != nil {
 		t.Fatal(err)
@@ -370,7 +471,7 @@ func TestExtraFishEscapeConsumesMountedBait(t *testing.T) {
 	})
 
 	tree := rigRequestTree(t, proto.Guid(rod.GUID), proto.Guid(extra.FishGUID),
-		wiregen.MustMakeObj("lhicjpmglbo", map[int]*proto.Value{0: proto.U32(2)}))
+		wiregen.MustMakeObj("lhicjpmglbo", map[int]*proto.Value{0: proto.U32(status)}))
 	if _, ok := hFishingLeft(miscCtx(sess, 14, 12, tree)); !ok {
 		t.Fatal("14/12 extra-fish leave was not handled")
 	}
@@ -378,15 +479,23 @@ func TestExtraFishEscapeConsumesMountedBait(t *testing.T) {
 	st.cancelBiteTimerLocked()
 	st.cancelPendingTimerLocked()
 	st.mu.Unlock()
-	if row, _ := db.GetItemByGUID(t.Context(), extraChild); row != nil {
-		t.Fatalf("escaped extra fish left its mounted bait behind: %+v", row)
+	row, err := db.GetItemByGUID(t.Context(), extraChild)
+	if err != nil && err != sql.ErrNoRows {
+		t.Fatal(err)
+	}
+	if haveBait := row != nil; haveBait != wantBait {
+		t.Fatalf("extra fish leave status %d: mounted bait present=%v, want %v", status, haveBait, wantBait)
 	}
 	if row, _ := db.GetItemByGUID(t.Context(), mainChild); row == nil {
 		t.Fatal("extra-fish terminal consumed the main fish bait")
 	}
 	st.mu.Lock()
 	left := len(st.Extra)
+	mainStillHooked := st.Pending == main && st.Hooked
 	st.mu.Unlock()
+	if !mainStillHooked {
+		t.Fatal("extra-fish leave changed the main fish")
+	}
 	if left != 0 {
 		t.Fatalf("escaped extra fish still in queue: %d", left)
 	}
