@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"rf4server/internal/proto"
+	"rf4server/internal/tunnel"
 )
 
 // registerProbeSession 把探针会话登记进 srv.sessions，模拟第二名在线玩家。
@@ -13,6 +14,43 @@ func registerProbeSession(srv *Server, sess *Session, sid uint64) {
 	srv.mu.Lock()
 	srv.sessions[sid] = sess
 	srv.mu.Unlock()
+}
+
+func TestAdminBroadcastUsesOfficialSystemSender(t *testing.T) {
+	srv, _ := newRigTestServer(t)
+	first, firstConn := newTunnelProbe(t, srv)
+	second, secondConn := newTunnelProbe(t, srv)
+	first.Userid, second.Userid = 101, 202
+	registerProbeSession(srv, first, 77)
+	registerProbeSession(srv, second, 78)
+	srv.setLevel(first.Userid, "level_001_lake")
+	srv.setLevel(second.Userid, "level_012_north_sea")
+
+	const notice = "【维护公告】预计 1 分钟后重启。"
+	srv.execAdminCmd(&AdminCommand{Op: "broadcast", Text: notice, NoticeID: "test-notice"})
+
+	for _, conn := range []*tunnel.Conn{firstConn, secondConn} {
+		env := awaitPushEnvelope(t, conn)
+		if env.Main != 24 || env.Sub != 27 {
+			t.Fatalf("notice push = %d/%d, want 24/27", env.Main, env.Sub)
+		}
+		reply, _, err := proto.DecodeValue(env.Body, 0, srv.Table())
+		if err != nil {
+			t.Fatal(err)
+		}
+		message := reply.ArgItem(0)
+		kind, body, sender := message.Field(0), message.Field(1), message.Field(2)
+		if kind.U32() != 100 || body.StrOr() != notice || sender.Num == nil || sender.U32() != 0 {
+			t.Fatalf("notice kind=%d, text=%q, sender=%v", kind.U32(), body.StrOr(), sender.Num)
+		}
+		if place := reply.ArgItem(1); place.Str == nil || *place.Str != "" {
+			t.Fatalf("notice should be accepted on every map, got %v", place)
+		}
+	}
+	confirmed, _, err := srv.DB.KVGet(t.Context(), "system-notice:test-notice")
+	if err != nil || confirmed != "2" {
+		t.Fatalf("notice confirmation = %q, err=%v, want 2 recipients", confirmed, err)
+	}
 }
 
 // fish_tv_broadcast=1 时，奖杯/蓝冠上鱼除本人模板播报外，其他在线玩家

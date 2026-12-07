@@ -883,7 +883,8 @@ type AdminCommand struct {
 	ItemID       string              `json:"item_id,omitempty"`
 	Qty          int64               `json:"qty,omitempty"`
 	Text         string              `json:"text,omitempty"`
-	Loc          string              `json:"loc,omitempty"` // rebuild_fish_active_zones：要重掷的水域
+	NoticeID     string              `json:"notice_id,omitempty"` // broadcast：部署工具用于核对服务端执行结果
+	Loc          string              `json:"loc,omitempty"`       // rebuild_fish_active_zones：要重掷的水域
 	Items        []store.MailItem    `json:"items,omitempty"`
 	GUIDs        []string            `json:"guids,omitempty"`
 	Keepnet      *store.KeepnetEntry `json:"keepnet,omitempty"`
@@ -1132,7 +1133,17 @@ func (s *Server) execAdminCmd(cmd *AdminCommand) {
 		st.mu.Unlock()
 		s.log.Info("管理指令：下一杆指定鱼", "uid", cmd.UID, "species", f.Species, "weight", f.WeightG, "grade", f.Grade)
 	case "broadcast":
-		s.log.Info("管理指令：广播（占位）", "text", cmd.Text)
+		text := strings.TrimSpace(cmd.Text)
+		if text == "" {
+			return
+		}
+		targets := s.broadcastSystemNotice(text)
+		s.log.Info("管理指令：全服系统公告", "targets", targets)
+		if cmd.NoticeID != "" {
+			if err := s.DB.KVSet(ctx, "system-notice:"+cmd.NoticeID, strconv.Itoa(targets)); err != nil {
+				s.log.Warn("全服系统公告确认写入失败", "err", err)
+			}
+		}
 	case "reload_tunables":
 		s.tunMu.Lock()
 		s.tunCache = nil // 强制下次读取刷新

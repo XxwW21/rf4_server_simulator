@@ -590,10 +590,23 @@ func (s *Session) pushChatProbe(channel, kind int, text string, kv *proto.Value)
 	}
 }
 
-// pushFishBroadcast sends an official fish-chat template to this session while
-// preserving the angler as 401.f2. pushChatProbe intentionally uses the target
-// session's uid for local notices; global trophy broadcasts need the sender to
-// be the player who landed the fish.
+// broadcastSystemNotice uses the client's built-in system sender and notification color.
+func (s *Server) broadcastSystemNotice(text string) int {
+	s.mu.Lock()
+	peers := make([]*Session, 0, len(s.sessions))
+	for _, sess := range s.sessions {
+		if sess != nil && !sess.Closed() && sess.Userid > 0 {
+			peers = append(peers, sess)
+		}
+	}
+	s.mu.Unlock()
+	for _, sess := range peers {
+		sess.pushFishBroadcast(100, 0, text, nil)
+	}
+	return len(peers)
+}
+
+// pushFishBroadcast sends a chat template with an explicit 401.f2 sender.
 func (s *Session) pushFishBroadcast(kind int, senderUID uint64, text string, kv *proto.Value) {
 	if s == nil || s.closed.Load() {
 		return

@@ -307,15 +307,5 @@ func (s *Server) broadcastBountyCatch(ctx context.Context, f store.BountyFish) {
 	species := s.speciesZhName(ctx, f.Species)
 	text := fmt.Sprintf("%s %s在%s钓获%s %s，获得%d金币",
 		bountyAnnouncement, bountyDisplayName(f.CaughtName), loc, species, formatWeightG(f.WeightG), f.Gold)
-	s.mu.Lock()
-	peers := make([]*Session, 0, len(s.sessions))
-	for _, sess := range s.sessions {
-		if sess != nil && !sess.Closed() && sess.Userid > 0 {
-			peers = append(peers, sess)
-		}
-	}
-	s.mu.Unlock()
-	for _, sess := range peers {
-		sess.pushFishBroadcast(100, 0, text, nil)
-	}
+	s.broadcastSystemNotice(text)
 }
