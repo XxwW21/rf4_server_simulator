@@ -99,6 +99,40 @@ func TestCatchSettlementAppliesGradeGainMultiplier(t *testing.T) {
 	}
 }
 
+func TestCatchSettlementOmitsLegacyNamedFishCard(t *testing.T) {
+	srv, db := newProgressSrv(t)
+	const uid int64 = 1000001
+	if _, err := db.SQL.ExecContext(t.Context(), "INSERT INTO species_rarity(fish_key, rarity) VALUES('asp', 2)"); err != nil {
+		t.Fatal(err)
+	}
+	fish := &RolledFish{FishGUID: newFishGUID(), Species: "asp", Grade: 4, WeightG: 12000,
+		LengthM: 0.95, LocLevel: "level_001_lake"}
+	st := srv.stateFor(uid)
+	st.mu.Lock()
+	st.Pending, st.Hooked = fish, true
+	st.mu.Unlock()
+
+	body, handled := srv.fishingEndSettle(&Ctx{Sess: newProbeSess(srv), CallID: 1,
+		Main: 14, Sub: 4, ExpectResponse: true, Log: logging.Discard()})
+	if !handled || len(body) == 0 {
+		t.Fatal("missing 14/4 response")
+	}
+	reply, _, err := proto.DecodeValue(body, 0, srv.Table())
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := reply.Field(0).Val.ArgItem(0).Field(9).Val
+	if grade, rarity, state := preview.Fields[3].U32(), preview.Fields[4].U32(), preview.Fields[24].U32(); grade != 4 || rarity != 2 || state != 1 {
+		t.Fatalf("catch preview: grade=%d rarity=%d state=%#x, want blue crown, super rare, rare flag only", grade, rarity, state)
+	}
+	if got := preview.Field(16).Hex; got != fish.FishGUID {
+		t.Fatalf("catch preview GUID = %q, want %q", got, fish.FishGUID)
+	}
+	if got := srv.buildPending25(fish, st, fish.LocLevel).Fields[24].U32(); got != 0x400001 {
+		t.Fatalf("keepnet item state = %#x, want existing rarity and naming bits", got)
+	}
+}
+
 func TestCatchSettlementOnceAcrossCallsAndRestart(t *testing.T) {
 	srv, db := newDetachTestServer(t)
 	ctx := context.Background()

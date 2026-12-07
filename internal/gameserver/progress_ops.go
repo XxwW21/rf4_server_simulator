@@ -339,7 +339,7 @@ func (s *Server) buildSettle813(ctx context.Context, uid int64, f *RolledFish, r
 		5: proto.U32(uint32(max64(0, r.levelsGained))),
 		6: bonuses,
 	})
-	keep25 := s.buildPending25(f, s.fishingStateForFish(uid, f), s.currentLevel(uid))
+	keep25 := s.buildCatchPreview25(f, s.fishingStateForFish(uid, f), s.currentLevel(uid))
 	// ndiejnnioni.f0..f6 必须按 U32 克重编码；写成 F32 位型会导致客户端显示错误。
 	return wiregen.MustMakeObj("ndiejnnioni", map[int]*proto.Value{
 		0: proto.U32(uint32(statics[0])),

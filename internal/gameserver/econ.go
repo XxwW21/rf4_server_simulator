@@ -189,7 +189,7 @@ func (s *Server) build813(ctx context.Context, uid int64, f *RolledFish, prevBes
 		5: proto.U32(0),
 		6: proto.Args(proto.S("31")),
 	})
-	keep25 := s.buildPending25(f, s.stateFor(uid), s.currentLevel(uid))
+	keep25 := s.buildCatchPreview25(f, s.stateFor(uid), s.currentLevel(uid))
 	// ndiejnnioni.f0..f6 是客户端按 U32 克重读取的整数，不能写 proto.F32；
 	// 2000.0f 的位型 1157234688 会在鱼卡尺显示成“1157235 公斤”。
 	return wiregen.MustMakeObj("ndiejnnioni", map[int]*proto.Value{
@@ -222,7 +222,15 @@ func (s *Server) buildSingleSkill312(ctx context.Context, uid, catID int64) *pro
 	return s.skillCategory312(catID, effects)
 }
 
-// buildPending25 由 RolledFish 构造 25 条目（14/5 回包与 813.f9 共用）。
+// buildCatchPreview25 关闭收鱼时的旧明星居民卡片及其放生命名入口。
+func (s *Server) buildCatchPreview25(f *RolledFish, st *FishState, levelKey string) *proto.Value {
+	fish := s.buildPending25(f, st, levelKey)
+	state := fish.Fields[24].U32() &^ keepnetStateNameable
+	fish.Fields[24].Num = ptrU64(uint64(state))
+	return fish
+}
+
+// buildPending25 由 RolledFish 构造鱼护 25 条目。
 func (s *Server) buildPending25(f *RolledFish, st *FishState, levelKey string) *proto.Value {
 	if f.LocLevel != "" {
 		levelKey = f.LocLevel
