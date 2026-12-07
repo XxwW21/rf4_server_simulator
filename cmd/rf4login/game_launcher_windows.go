@@ -126,7 +126,11 @@ func startNativeGame(ctx context.Context, dir, stateDir, hostsPath, gamePath str
 		return fmt.Errorf("加载服务器证书: %w", err)
 	}
 	update("正在检查游戏商店补丁…")
-	patch, err := prepareStorePatch(gamePath)
+	scripts, equipment, err := checkComponentUpdates(ctx, dir, gamePath, pool, update)
+	if err != nil {
+		return err
+	}
+	patch, err := prepareStorePatch(gamePath, scripts)
 	if err != nil {
 		return fmt.Errorf("准备商店补丁: %w", err)
 	}
@@ -145,10 +149,10 @@ func startNativeGame(ctx context.Context, dir, stateDir, hostsPath, gamePath str
 	if err != nil {
 		return err
 	}
-	if err := updateEquipmentPack(ctx, dir, launcher, update); err != nil {
+	if err := updateEquipmentPack(ctx, dir, launcher, update, equipment); err != nil {
 		return err
 	}
-	if err := installAmethystPack(ctx, gamePath, update); err != nil {
+	if err := installAmethystPack(ctx, gamePath, update, equipment); err != nil {
 		return fmt.Errorf("安装紫水晶装备资源: %w", err)
 	}
 	certPath := filepath.Join(stateDir, "proxy.crt")

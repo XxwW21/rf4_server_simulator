@@ -40,7 +40,7 @@ type equipmentUpdate struct {
 	installed   bool
 }
 
-func updateEquipmentPack(ctx context.Context, gameDir, launcher string, update func(string)) error {
+func updateEquipmentPack(ctx context.Context, gameDir, launcher string, update func(string), online ...map[string]bool) error {
 	dir, err := filepath.EvalSymlinks(gameDir)
 	if err != nil {
 		return err
@@ -64,6 +64,9 @@ func updateEquipmentPack(ctx context.Context, gameDir, launcher string, update f
 			return fmt.Errorf("限定装备资源清单含重复路径 %s", entry.Path)
 		}
 		want[entry.Path] = struct{}{}
+		if len(online) > 0 && online[0][entry.Path] {
+			continue
+		}
 		destination, err := equipmentDestination(dir, entry.Path)
 		if err != nil {
 			return err

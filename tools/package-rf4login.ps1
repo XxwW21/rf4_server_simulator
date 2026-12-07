@@ -3,7 +3,8 @@ param(
     [string]$Output,
     [Parameter(Mandatory)] [string]$EquipmentAssetDirectory,
     [string]$StorePatchRuntimeDirectory,
-    [string]$AmethystPatch
+    [string]$AmethystPatch,
+    [string]$ComponentUpdatePublicKey
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,6 +30,19 @@ if ($pem -notmatch '\A\s*-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE
 $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPem($pem)
 $certificate.Dispose()
 $encoded = [Convert]::ToBase64String([IO.File]::ReadAllBytes($certPath))
+if (-not $ComponentUpdatePublicKey) {
+    $defaultKey = Join-Path $repo 'cmd/rf4login/component_update.pub'
+    if (Test-Path -LiteralPath $defaultKey) { $ComponentUpdatePublicKey = $defaultKey }
+}
+$componentKeyFlag = ''
+if ($ComponentUpdatePublicKey) {
+    $publicPath = (Resolve-Path -LiteralPath $ComponentUpdatePublicKey).Path
+    $public = [IO.File]::ReadAllText($publicPath).Trim()
+    if ([Convert]::FromBase64String($public).Length -ne 32) {
+        throw 'Supply an Ed25519 component update public key.'
+    }
+    $componentKeyFlag = " -X main.embeddedComponentPublicKey=$public"
+}
 $resource = Join-Path $repo 'cmd/rf4login/launcher_windows_amd64.syso'
 $patchArchive = Join-Path $repo 'cmd/rf4login/patchpayload/runtime.zip'
 $amethystArchive = Join-Path $repo 'cmd/rf4login/patchpayload/amethyst.zip'
@@ -109,7 +123,7 @@ try {
     $env:GOOS = 'windows'
     $env:GOARCH = 'amd64'
     $env:CGO_ENABLED = '0'
-    go build -trimpath -ldflags "-s -w -H windowsgui -X main.embeddedServerCA=$encoded" -o $temporaryLauncher ./cmd/rf4login
+    go build -trimpath -ldflags "-s -w -H windowsgui -X main.embeddedServerCA=$encoded$componentKeyFlag" -o $temporaryLauncher ./cmd/rf4login
     if ($LASTEXITCODE) { throw 'Launcher build failed.' }
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem

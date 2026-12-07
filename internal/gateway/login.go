@@ -24,6 +24,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"rf4server/internal/componentupdate"
 	"rf4server/internal/config"
 	"rf4server/internal/limitedgear"
 	"rf4server/internal/metrics"
@@ -169,6 +170,14 @@ func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metr
 			s.handleLogin(w, r)
 		})
 	}
+	loginHandler := s.handler
+	s.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == componentupdate.DiscoveryPath {
+			serveLauncherUpdateSource(w, r, cfg.LauncherUpdateManifestURL)
+			return
+		}
+		loginHandler.ServeHTTP(w, r)
+	})
 	if cfg.NativeGameLogin && s.nativeAccount == nil {
 		return nil, errors.New("native_game_login 需要 SQLite 账号库")
 	}

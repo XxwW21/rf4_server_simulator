@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"rf4server/internal/componentupdate"
 )
 
 // PlayerRegion is the single region served by the local game deployment.
@@ -61,6 +63,8 @@ type Gateway struct {
 	MaxConns              int     `yaml:"max_conns"`               // realtime 最大并发连接
 	AckClientFrames       bool    `yaml:"ack_client_frames"`       // 先 ACK 后转发（协议要求，默认开启）
 	TransportKeepaliveSec float64 `yaml:"transport_keepalive_sec"` // 4 字节零帧保活间隔
+
+	LauncherUpdateManifestURL string `yaml:"launcher_update_manifest_url"`
 
 	Tunnel Tunnel `yaml:"tunnel"`
 
@@ -288,6 +292,7 @@ func (c *Config) applyEnvOverrides() {
 	envStr("RF4_SQLITE_PATH", &c.SQLite.Path)
 	envStr("RF4_SQLITE_STATIC_PATH", &c.SQLite.StaticPath)
 	envStr("RF4_GATEWAY_LOGIN_ADDR", &c.Gateway.LoginAddr)
+	envStr("RF4_LAUNCHER_UPDATE_MANIFEST_URL", &c.Gateway.LauncherUpdateManifestURL)
 	envStr("RF4_GATEWAY_LOGIN_COMPAT_ADDR", &c.Gateway.LoginCompatAddr)
 	envStr("RF4_GATEWAY_REALTIME_ADDR", &c.Gateway.RealtimeAddr)
 	envStr("RF4_GATEWAY_ADVERTISE_HOST", &c.Gateway.AdvertiseHost)
@@ -323,6 +328,11 @@ const (
 var ErrMaxConns = errors.New("gateway.max_conns 超出允许范围")
 
 func (c *Config) validate() error {
+	if c.Gateway.LauncherUpdateManifestURL != "" {
+		if _, err := componentupdate.HTTPSURL(c.Gateway.LauncherUpdateManifestURL); err != nil {
+			return fmt.Errorf("gateway.launcher_update_manifest_url: %w", err)
+		}
+	}
 	if c.SQLite.Path == "" {
 		return fmt.Errorf("sqlite.path 未配置")
 	}

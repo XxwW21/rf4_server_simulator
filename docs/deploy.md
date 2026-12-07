@@ -202,6 +202,19 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 4. 朋友将启动器压缩包解压到 `rf4_x64.exe` 所在目录，以管理员身份运行后，直接在游戏登录页输入账号密码。
 5. 启动器准备本地反代、临时写入游戏域名映射，再启动游戏。**游玩期间保持启动器窗口开着**。退出游戏或正常关闭启动器时会撤销映射并停止反代，异常退出留下的受管映射会在下次启动时清理。hosts 映射按域名对本机所有进程生效。同一游戏域名已有其他映射时，启动器会在会话期间覆盖它们，清理时恢复原条目。同一行的其他域名会继续生效。
 
+### 单文件启动器的在线组件更新
+
+启动器在游戏启动前请求网关的 HTTPS `GET /portal/api/launcher-update/source`。网关在 `gateway.launcher_update_manifest_url` 配置签名清单的完整 HTTPS 地址，也可通过 `RF4_LAUNCHER_UPDATE_MANIFEST_URL` 设置。留空时启动器继续使用本地组件。网关只返回地址，清单和组件文件由另一台 HTTPS 主机提供。更换 CDN 时更新网关配置即可。
+
+签名私钥保存在发版工作站的私有目录。首次生成密钥后，将对应的 `.pub` 交给打包脚本的 `-ComponentUpdatePublicKey`，或使用仓库中为本项目配置的公钥。已经分发的启动器使用其内置公钥。
+
+```powershell
+go run ./cmd/rf4patch keygen -key $signingKey
+go run ./cmd/rf4patch publish -key $signingKey -previous $previousComponents -next $newComponents -out $releaseDirectory -assembly 8a6d9e6c1375d03cbd215881bb2f1e92be3b4a8a34a990eb7c9f4a7379344971 -revision 1
+```
+
+组件目录使用最终安装文件，例如 `patch/bounty_fish.js` 和 `rf4_x64_Data/Data/reels_reef`。首次发版可省略 `-previous`。后续将上一版最终资源交给 `-previous`，每次提高发布号，并在新版目录保留所有仍由在线更新维护的组件。工具为每个组件生成完整压缩文件，差分更小时也提供差分。先上传同目录下的 `blobs/`，再发布 `manifest.json`。清单过期后，已安装且完整的组件仍可使用。
+
 ### 生产发布与回滚保留
 
 对使用 systemd 和 `/opt/rf4server` 的生产主机，将 [生产发布入口](../tools/production_rollout.py) 安装为 `/usr/local/sbin/rf4-production-rollout`，属主为 root，权限为 0755。

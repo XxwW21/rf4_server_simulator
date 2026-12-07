@@ -25,7 +25,12 @@ type amethystAsset struct {
 	Pieces [][3]int64 `json:"pieces"` // Source selector, offset, length.
 }
 
-func installAmethystPack(ctx context.Context, gamePath string, status func(string)) error {
+var amethystPaths = []string{
+	"rf4_x64_Data/Data/reels_beluga", "rf4_x64_Data/Data/rods_kingfisher", "rf4_x64_Data/Data/rod_rings",
+	"rf4_x64_Data/Data/hooks", "rf4_x64_Data/resources.assets", "rf4_x64_Data/globalgamemanagers", "package.conf",
+}
+
+func installAmethystPack(ctx context.Context, gamePath string, status func(string), online ...map[string]bool) error {
 	payload, err := storePatchAssets.ReadFile("patchpayload/amethyst.zip")
 	if errors.Is(err, os.ErrNotExist) {
 		return errors.New("启动器缺少装备资源")
@@ -33,10 +38,10 @@ func installAmethystPack(ctx context.Context, gamePath string, status func(strin
 	if err != nil {
 		return err
 	}
-	return applyAmethystPack(ctx, gamePath, payload, status)
+	return applyAmethystPack(ctx, gamePath, payload, status, online...)
 }
 
-func applyAmethystPack(ctx context.Context, gamePath string, payload []byte, status func(string)) error {
+func applyAmethystPack(ctx context.Context, gamePath string, payload []byte, status func(string), online ...map[string]bool) error {
 	archive, err := zip.NewReader(bytes.NewReader(payload), int64(len(payload)))
 	if err != nil {
 		return err
@@ -51,11 +56,7 @@ func applyAmethystPack(ctx context.Context, gamePath string, payload []byte, sta
 	if err != nil {
 		return err
 	}
-	expected := []string{
-		"rf4_x64_Data/Data/reels_beluga", "rf4_x64_Data/Data/rods_kingfisher", "rf4_x64_Data/Data/rod_rings",
-		"rf4_x64_Data/Data/hooks", "rf4_x64_Data/resources.assets", "rf4_x64_Data/globalgamemanagers", "package.conf",
-	}
-	if len(assets) != len(expected) {
+	if len(assets) != len(amethystPaths) {
 		return errors.New("紫水晶装备资源清单不完整")
 	}
 	dir, err := filepath.EvalSymlinks(filepath.Dir(gamePath))
@@ -69,11 +70,14 @@ func applyAmethystPack(ctx context.Context, gamePath string, payload []byte, sta
 	}
 	var changes []update
 	for i, asset := range assets {
-		if asset.Path != expected[i] {
+		if asset.Path != amethystPaths[i] {
 			return fmt.Errorf("紫水晶装备资源清单含未知路径 %q", asset.Path)
 		}
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if len(online) > 0 && online[0][asset.Path] {
+			continue
 		}
 		destination := filepath.Join(dir, filepath.FromSlash(asset.Path))
 		resolved, err := filepath.EvalSymlinks(destination)

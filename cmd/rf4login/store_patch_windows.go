@@ -43,7 +43,7 @@ type storePatch struct {
 	gameData          string
 }
 
-func prepareStorePatch(gamePath string) (*storePatch, error) {
+func prepareStorePatch(gamePath string, online map[string][]byte) (*storePatch, error) {
 	payload, err := storePatchAssets.ReadFile("patchpayload/runtime.zip")
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -85,7 +85,13 @@ func prepareStorePatch(gamePath string) (*storePatch, error) {
 			return nil, err
 		}
 	}
-	script, err := storePatchAssets.ReadFile("store_patch.js")
+	readPatch := func(name string) ([]byte, error) {
+		if data, ok := online[name]; ok {
+			return data, nil
+		}
+		return storePatchAssets.ReadFile(name)
+	}
+	script, err := readPatch("store_patch.js")
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +112,7 @@ func prepareStorePatch(gamePath string) (*storePatch, error) {
 		"player_presence_tools.js", "player_presence_held_rack.js", "player_presence_landing_tools.js",
 		"player_presence_reels.js", "player_presence_bobbers.js", "player_presence_terminal.js",
 	} {
-		source, err := storePatchAssets.ReadFile(name)
+		source, err := readPatch(name)
 		if err != nil {
 			return nil, err
 		}
@@ -120,7 +126,7 @@ func prepareStorePatch(gamePath string) (*storePatch, error) {
 		{"player_presence_terminal_assets.json", "presenceTerminalAssets"},
 		{"player_presence_marine_boat_assets.json", "presenceMarineBoatAssets"},
 	} {
-		catalog, err := storePatchAssets.ReadFile(entry.name)
+		catalog, err := readPatch(entry.name)
 		if err != nil {
 			return nil, err
 		}
