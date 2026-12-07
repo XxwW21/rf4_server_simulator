@@ -48,3 +48,91 @@ test('detailed paths settle exactly on their transmitted geometry', () => {
   assert.ok(attached[1][0] < 3);
   assert.ok(attached[1][1] < 1);
 });
+
+
+function fishingSourceHarness() {
+  const source = fs.readFileSync(path.join(__dirname, 'player_presence_fishing_source.js'), 'utf8');
+  // Leave the scene sampling logic intact. Supply the native readers with small in-memory objects.
+  const start = source.indexOf("  const sceneNS");
+  const end = source.indexOf("  function clearFish");
+  assert.ok(start >= 0 && end > start);
+  const mocked = source.slice(0, start) + `
+    const {
+      heldSet, fishOwner, fishBody, fishState, fishDescription, fishProp,
+      active, goTransform, arrayObjects, findAll, nameOf, getChild, lossyScale,
+      setClass, objectClass, isAssignable, fishType, assetType, fishGUIDOffset,
+      position, rotation, transformed,
+    } = visual;
+    let found, searchAt = 0, previousSet, previousTarget, lastFishPose;
+  ` + source.slice(end);
+
+  const address = fields => ({
+    ...fields, isNull: () => false, equals(other) { return this === other; },
+  });
+  const nil = { isNull: () => true };
+  const buffer = () => ({ add(i) { return { readFloat: () => this.values[i / 4] }; } });
+  const position = buffer(), rotation = buffer(), transformed = buffer();
+  let held = address({}), objects = [];
+  const fisher = {};
+  const origin = { x: 1, y: 2, z: 3 };
+  const visual = {
+    heldSet: () => held, fishOwner: fish => fish.owner, fishBody: fish => fish.body,
+    fishState: fish => fish, fishDescription: fish => fish.description, fishProp: () => nil,
+    active: body => body.active, goTransform: body => body, arrayObjects: items => items,
+    findAll: () => objects, nameOf: body => body.name, getChild: () => address({}),
+    lossyScale(_, buffer) { buffer.values = [1, 1, 1]; },
+    objectClass: object => object, isAssignable: () => true, fishGUIDOffset: 0,
+    position, rotation, transformed,
+  };
+  const unity = {
+    alive: () => true, retain: object => object, release() {},
+    getPosition(body, buffer) { buffer.values = body.position; },
+    getRotation(_, buffer) { buffer.values = [0, 0, 0, 1]; },
+  };
+  const initialize = vm.runInNewContext(code + '\n' + mocked + '\ninitializePresenceFishingSource', {});
+  const sampler = initialize(null, null, null, null, unity, visual);
+  return {
+    addFish(hex) {
+      const bytes = Uint8Array.from({length: 16}, () => parseInt(hex, 16));
+      const body = address({ active: true, position: [1, 2, 3], name: 'perch_m(Clone)' });
+      const description = address({ add: () => ({readByteArray: () => bytes.buffer}) });
+      objects.push(address({ owner: held, body, description }));
+      return { id: hex.repeat(16), body };
+    },
+    unslotRod() { held = nil; },
+    sample(time, fishTarget, activeFight = false) {
+      return sampler.sample(fisher, origin, time, { fishTarget, activeFight, lineVisible: false })?.fish;
+    },
+  };
+}
+
+test('sampler switches to the exact new ordinary fish before the old model leaves', () => {
+  const s = fishingSourceHarness();
+  const old = s.addFish('11');
+  assert.equal(s.sample(1, {id: old.id}).id, old.id);
+  const next = s.addFish('22');
+  assert.equal(s.sample(2, {id: next.id}).id, next.id);
+  assert.equal(s.sample(3, {id: '33'.repeat(16)}), undefined);
+});
+
+test('landed fish remains visible without a held set until the target clears', () => {
+  const s = fishingSourceHarness();
+  const {id, body} = s.addFish('11');
+  assert.equal(s.sample(1, {id}).id, id);
+  s.unslotRod();
+  body.position = [2, 4, 6];
+  const landed = {id, landed: true};
+  const sample = s.sample(2, landed);
+  assert.deepEqual(Array.from(sample.position), [2, 4, 6]);
+  body.active = false;
+  assert.equal(s.sample(3, landed), sample);
+  assert.equal(s.sample(4, null), undefined);
+  assert.equal(s.sample(5, landed), undefined);
+});
+
+test('only servers without a fish target field use the original held-set fallback', () => {
+  const s = fishingSourceHarness();
+  const {id} = s.addFish('11');
+  assert.equal(s.sample(1, undefined, true).id, id);
+  assert.equal(s.sample(2, null, true), undefined);
+});

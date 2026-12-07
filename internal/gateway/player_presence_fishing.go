@@ -185,12 +185,12 @@ func (p *presencePeer) bindFishing(ctx context.Context, db *store.DB, owner *cli
 	hasHeldAnimation := p.Animation != nil && p.Animation.Parameters.Flags&1 != 0
 	hasMountedTerminal := p.Tackle != nil && len(p.Tackle.Terminal) != 0
 	if f.rod == "" || !hasHeldAnimation && !hasMountedTerminal {
-		p.Fishing = nil
-		return
+		f.presenceFishingLines = presenceFishingLines{}
 	}
 	if f.fish != nil {
-		fish := owner.presenceFish.lookup(f.rod, f.fish.ID)
+		fish := owner.presenceFish.entryForVisual(rodGUID, f.fish.ID)
 		if fish.GUID != "" && (fish.Prop == "" || fish.Prop == f.fish.Body) {
+			f.rod = fish.rod
 			f.Fish = &presenceFishVisual{
 				presenceFishTransform: *f.fish, Species: fish.Species, Model: fish.Model, Prop: fish.Prop, Length: fish.Length,
 			}
@@ -285,14 +285,20 @@ func (input *presenceFishingLines) forObserver(observer presencePeer, keepBelowF
 }
 
 func (p presencePeer) visibleFishing(observer presencePeer, owner *clientSession, distanceSquared float64) *presenceFishing {
-	if p.Fishing == nil || !observer.FishingVisuals || distanceSquared > playerPresenceFishingRange*playerPresenceFishingRange ||
-		!owner.presenceRod.stillHolding(p.Fishing.rod) {
+	if p.Fishing == nil || !observer.FishingVisuals || distanceSquared > playerPresenceFishingRange*playerPresenceFishingRange {
 		return nil
 	}
-	lines := p.Fishing.presenceFishingLines.forObserver(observer, observer.GearDetails && observer.TackleDisplay)
+	held := owner.presenceRod.selectedGUID()
+	lines := &presenceFishingLines{}
+	if held != "" && held == p.Fishing.rod {
+		lines = p.Fishing.presenceFishingLines.forObserver(observer, observer.GearDetails && observer.TackleDisplay)
+	}
 	fish := p.Fishing.Fish
-	if fish != nil && owner.presenceFish.lookup(p.Fishing.rod, fish.ID).GUID == "" {
-		fish = nil
+	if fish != nil {
+		entry := owner.presenceFish.entryForVisual(held, fish.ID)
+		if entry.GUID == "" || entry.rod != p.Fishing.rod {
+			fish = nil
+		}
 	}
 	if lines.empty() && fish == nil {
 		return nil

@@ -26,6 +26,7 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 	login.SetPresenceRealtime(realtime, nil)
 	var objects []presenceObject
 	var aboard, activeFight bool
+	var fishTarget *presenceFishTarget
 	var lastSnapshot string
 	call := func(method, scheme, secret, body string, want int, level ...string) (int64, []presencePeer) {
 		t.Helper()
@@ -72,6 +73,8 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 			SceneObjects          bool             `json:"sceneObjects"`
 			Aboard                bool             `json:"aboard"`
 			Objects               []presenceObject `json:"objects"`
+
+			FishTarget *presenceFishTarget `json:"fishTarget"`
 		}
 		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.Peers == nil || result.Objects == nil || !result.FishingAnimation || !result.NativeAnimation || !result.SceneObjects || !result.FishingVisuals || !result.ToolDisplay || !result.HandGearDisplay || !result.GroundbaitBallDisplay || !result.RentalGaff || !result.TackleDisplay || !result.GearDetails || !result.GroundRestDisplay || !result.RackHeightDisplay || !result.PlacedReelDisplay || !result.PlacedLineDisplay || !result.BottomLeaderDisplay || !result.DetailedFishingLines || !result.TerminalDisplay || !result.LureBranchesDisplay || !result.VehicleDisplay {
 			t.Fatalf("invalid presence reply: %s (%v)", response.Body.String(), err)
@@ -81,6 +84,7 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 			t.Fatalf("unexpected lure branch advertisement: %v", result.LureBranchSlots)
 		}
 		objects, aboard, activeFight = result.Objects, result.Aboard, result.ActiveFight
+		fishTarget = result.FishTarget
 		return result.SelfUID, result.Peers
 	}
 	pose := func(scene string, x int, yaw int) string {
@@ -406,7 +410,7 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 			call(http.MethodPost, "https", secondSecret, bad, http.StatusBadRequest)
 		}
 		call(http.MethodPost, "https", secondSecret, visualPose, http.StatusOK)
-		if activeFight {
+		if activeFight || fishTarget != nil {
 			t.Fatal("client pose alone enabled fight")
 		}
 		if sample := observer(0); sample == nil || len(sample.Line) != 3 || sample.Fish != nil {
@@ -415,8 +419,8 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 		presenceFishTestPush(t, &second.presenceFish, rodGUID, presenceTestFish, "perch", "", .375)
 		presenceFishTestReport(t, &second.presenceFish, rodGUID, presenceTestFish, 6)
 		call(http.MethodPost, "https", secondSecret, visualPose, http.StatusOK)
-		if !activeFight {
-			t.Fatal("confirmed fish did not enable owner sampling")
+		if !activeFight || fishTarget == nil || fishTarget.ID != presenceTestFish || fishTarget.Landed {
+			t.Fatalf("confirmed fish did not select the owner sample: %+v", fishTarget)
 		}
 		if sample := observer(0); sample == nil || sample.Fish == nil || sample.Fish.ID != presenceTestFish ||
 			sample.Fish.Species != "perch" || sample.Fish.Length != .375 || sample.Fish.Scale != 1.2 {

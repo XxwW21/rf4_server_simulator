@@ -64,28 +64,59 @@ type presenceFishState struct {
 	calls    map[uint32]presenceFishCall
 }
 
-func (s *presenceFishState) active(rodGUID string) bool {
-	if rodGUID == "" {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, entry := range s.fish {
-		if entry.rod == rodGUID && entry.acknowledged {
-			return true
-		}
-	}
-	return false
+type presenceFishTarget struct {
+	ID     string `json:"id"`
+	Landed bool   `json:"landed,omitempty"`
 }
 
-func (s *presenceFishState) lookup(rodGUID, fishGUID string) presenceFightFish {
+func (e presenceFightEntry) visibleOn(rod string) bool {
+	return e.GUID != "" && e.acknowledged && (e.rod == rod || rod == "" && e.landed)
+}
+
+// Prefer the landed catch, then a hooked fish, then the main fish on the selected rod.
+func (e presenceFightEntry) visualPriority() int {
+	switch {
+	case e.landed:
+		return 4
+	case e.hooked && e.primary:
+		return 3
+	case e.hooked:
+		return 2
+	case e.primary:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func (s *presenceFishState) target(rod string) *presenceFishTarget {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entry := s.fish[fishGUID]
-	if rodGUID != "" && entry.rod == rodGUID && entry.acknowledged {
-		return entry.presenceFightFish
+	var best presenceFightEntry
+	priority := -1
+	for _, entry := range s.fish {
+		if !entry.visibleOn(rod) {
+			continue
+		}
+		rank := entry.visualPriority()
+		if rank > priority || rank == priority && entry.sequence > best.sequence {
+			best, priority = entry, rank
+		}
 	}
-	return presenceFightFish{}
+	if best.GUID == "" {
+		return nil
+	}
+	return &presenceFishTarget{ID: best.GUID, Landed: best.landed}
+}
+
+func (s *presenceFishState) entryForVisual(rod, fish string) presenceFightEntry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.fish[fish]
+	if entry.visibleOn(rod) {
+		return entry
+	}
+	return presenceFightEntry{}
 }
 
 func (s *presenceFishState) request(payload []byte) {
@@ -379,6 +410,7 @@ func (s *presenceFishState) finish(call presenceFishCall, body []byte) {
 		return
 	}
 	var landed string
+	var bagPreview bool
 	switch {
 	case call.main == 14 && call.sub == 4 && typeID == 801:
 		v := decodePresenceFishValue(body)
@@ -386,12 +418,27 @@ func (s *presenceFishState) finish(call presenceFishCall, body []byte) {
 			return
 		}
 		result := v.Field(0)
-		if stats := result.Tree().ArgItem(0); presenceFishObjectID(stats) == 813 {
-			catchField := stats.Field(9)
-			if catch := catchField.Tree(); presenceFishObjectID(catch) == 25 {
+		card := result.Tree().ArgItem(0)
+		switch presenceFishObjectID(card) {
+		case 813:
+			fish := card.Field(9)
+			if catch := fish.Tree(); presenceFishObjectID(catch) == 25 {
 				guid := catch.Field(16)
 				landed = guid.GuidHex()
 			}
+		case 812:
+			// The bag stays visible until 14/5 confirms the preview item.
+			preview := card.Field(0)
+			item := preview.Tree()
+			if presenceFishObjectID(item) != 13011 {
+				return
+			}
+			guid := item.Field(0)
+			landed = nonzeroPresenceFishGUID(guid.GuidHex())
+			if landed == "" {
+				return
+			}
+			bagPreview = true
 		}
 	case call.main == 14 && (call.sub == 2 || call.sub == 5) && typeID == 800,
 		call.main == 14 && call.sub == 6 && typeID == 807:
@@ -419,7 +466,7 @@ func (s *presenceFishState) finish(call presenceFishCall, body []byte) {
 	// the fish on a later cast of the same rod.
 	if landed != "" {
 		entry := s.fish[landed]
-		if entry.rod != call.rod || entry.sequence > call.sequence {
+		if entry.rod != call.rod || entry.sequence > call.sequence || bagPreview && entry.Prop == "" {
 			return
 		}
 	}

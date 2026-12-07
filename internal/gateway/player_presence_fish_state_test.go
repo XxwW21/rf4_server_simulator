@@ -47,13 +47,15 @@ func presenceFishTestReport(t *testing.T, fish *presenceFishState, rod, guid str
 
 func TestPlayerPresenceFishWirePushAndMetadata(t *testing.T) {
 	var fish presenceFishState
-	pose := func() presenceFightFish { return fish.lookup(presenceTestRod, presenceTestFish) }
+	pose := func() presenceFightFish {
+		return fish.entryForVisual(presenceTestRod, presenceTestFish).presenceFightFish
+	}
 	presenceFishTestReport(t, &fish, presenceTestRod, presenceTestFish, 6)
 	if pose().GUID != "" {
 		t.Fatal("client report introduced a fish")
 	}
 	presenceFishTestPush(t, &fish, presenceTestRod, presenceTestFish, "a.sleeper", "a_sleeper_2", 0.75)
-	if pose().GUID != "" || fish.active(presenceTestRod) {
+	if pose().GUID != "" || fish.target(presenceTestRod) != nil {
 		t.Fatal("unacknowledged push returned a current fish")
 	}
 	presenceFishTestReport(t, &fish, presenceTestOtherRod, presenceTestFish, 6)
@@ -67,13 +69,13 @@ func TestPlayerPresenceFishWirePushAndMetadata(t *testing.T) {
 	}
 	presenceFishTestPush(t, &fish, presenceTestRod, presenceTestOtherFish, "c.roach", "c_roach_player_name", 0.5)
 	presenceFishTestReport(t, &fish, presenceTestRod, presenceTestOtherFish, 6)
-	if pose().GUID != presenceTestFish || fish.lookup(presenceTestRod, presenceTestOtherFish).GUID != presenceTestOtherFish {
+	if pose().GUID != presenceTestFish || fish.entryForVisual(presenceTestRod, presenceTestOtherFish).GUID != presenceTestOtherFish {
 		t.Fatal("separate fish on the same rod could not be found by GUID")
 	}
-	if !fish.active(presenceTestRod) || fish.active(presenceTestOtherRod) {
+	if fish.target(presenceTestRod) == nil || fish.target(presenceTestOtherRod) != nil {
 		t.Fatal("acknowledged fish did not activate sampling for their own rod")
 	}
-	if got := fish.lookup(presenceTestRod, presenceTestOtherFish); got.GUID != presenceTestOtherFish || got.Model != "" {
+	if got := fish.entryForVisual(presenceTestRod, presenceTestOtherFish); got.GUID != presenceTestOtherFish || got.Model != "" {
 		t.Fatalf("named fish = %+v", got)
 	}
 	fish.response(presenceFishTestRequest(t, 3, 14, 15, 1, proto.Guid(presenceTestRod), proto.Guid(presenceTestOtherFish)))
@@ -126,7 +128,7 @@ func TestPlayerPresenceGiftBagUsesAuthoritativeProp(t *testing.T) {
 		t.Fatal("sender substituted a different bag model")
 	}
 	push(presenceTestOtherFish, "gift_bag_999")
-	if got := owner.presenceFish.lookup(presenceTestRod, presenceTestOtherFish); got.Prop != "" {
+	if got := owner.presenceFish.entryForVisual(presenceTestRod, presenceTestOtherFish); got.Prop != "" {
 		t.Fatalf("unknown prop was relayed: %+v", got)
 	}
 }
@@ -144,19 +146,19 @@ func TestPlayerPresenceFishSettlement(t *testing.T) {
 	end := presenceFishTestRequest(t, 1, 14, 4, 0, rod)
 	fish.request(end)
 	fish.response(proto.BuildResponseEnvelope(1, presenceFishTestBody(t, landed)))
-	if got := fish.lookup(presenceTestRod, presenceTestFish); got.GUID != presenceTestFish || fish.lookup(presenceTestRod, presenceTestOtherFish).GUID != "" {
+	if got := fish.entryForVisual(presenceTestRod, presenceTestFish); got.GUID != presenceTestFish || fish.entryForVisual(presenceTestRod, presenceTestOtherFish).GUID != "" {
 		t.Fatalf("settlement did not keep only the main fish: %+v", got)
 	}
 	presenceFishTestReport(t, &fish, presenceTestRod, presenceTestFish, 2)
 	fish.request(presenceFishTestRequest(t, 2, 14, 5, 0, rod, proto.Guid(presenceTestFish)))
 	fish.response(proto.BuildFailureEnvelope(2, "System.InvalidOperationException", "Keepnet full"))
-	if got := fish.lookup(presenceTestRod, presenceTestFish); got.GUID != presenceTestFish {
+	if got := fish.entryForVisual(presenceTestRod, presenceTestFish); got.GUID != presenceTestFish {
 		t.Fatalf("late leave or failed keep dropped settled catch: %+v", got)
 	}
 	fish.request(presenceFishTestRequest(t, 3, 14, 6, 0, rod, proto.Guid(presenceTestFish), proto.Null()))
 	release := wiregen.MustMakeObj("gnilpafigmn", nil)
 	fish.response(proto.BuildResponseEnvelope(3, presenceFishTestBody(t, release)))
-	if fish.active(presenceTestRod) {
+	if fish.target(presenceTestRod) != nil {
 		t.Fatal("release retained settled catch")
 	}
 	// A new server push after the request must survive an older reply.
@@ -165,17 +167,17 @@ func TestPlayerPresenceFishSettlement(t *testing.T) {
 	presenceFishTestReport(t, &fish, presenceTestRod, presenceTestOtherFish, 6)
 	empty := wiregen.MustMakeObj("caagocpofin", nil)
 	fish.response(proto.BuildResponseEnvelope(4, presenceFishTestBody(t, empty)))
-	if got := fish.lookup(presenceTestRod, presenceTestOtherFish); got.GUID != presenceTestOtherFish {
+	if got := fish.entryForVisual(presenceTestRod, presenceTestOtherFish); got.GUID != presenceTestOtherFish {
 		t.Fatalf("late response dropped a newer fish: %+v", got)
 	}
 	fish.request(presenceFishTestRequest(t, 6, 14, 4, 0, rod))
 	fish.response(proto.BuildResponseEnvelope(6, presenceFishTestBody(t, landed)))
-	if got := fish.lookup(presenceTestRod, presenceTestOtherFish); got.GUID != presenceTestOtherFish {
+	if got := fish.entryForVisual(presenceTestRod, presenceTestOtherFish); got.GUID != presenceTestOtherFish {
 		t.Fatalf("replayed result closed a different fish: %+v", got)
 	}
 	fish.request(presenceFishTestRequest(t, 5, 14, 4, 0, rod))
 	fish.response(proto.BuildResponseEnvelope(5, presenceFishTestBody(t, empty)))
-	if fish.active(presenceTestRod) {
+	if fish.target(presenceTestRod) != nil {
 		t.Fatal("empty settlement retained fish")
 	}
 }
@@ -192,44 +194,129 @@ func TestPlayerPresenceFishGearAndMapTransitions(t *testing.T) {
 	fish.request(presenceFishTestRequest(t, 1, 17, 9, 0, rod, unequipped))
 	reelDamage := wiregen.MustMakeObj("ikmdmfoojfg", map[int]*proto.Value{0: proto.U32(0), 1: unequipped})
 	fish.response(proto.BuildResponseEnvelope(1, presenceFishTestBody(t, reelDamage)))
-	if fish.lookup(presenceTestRod, presenceTestFish).GUID != presenceTestFish {
+	if fish.entryForVisual(presenceTestRod, presenceTestFish).GUID != presenceTestFish {
 		t.Fatal("reel-only damage ended the fight")
 	}
 	fish.request(presenceFishTestRequest(t, 2, 17, 9, 0, rod, unequipped))
 	lineBreak := wiregen.MustMakeObj("ikmdmfoojfg", map[int]*proto.Value{0: proto.U32(1), 1: unequipped})
 	fish.response(proto.BuildResponseEnvelope(2, presenceFishTestBody(t, lineBreak)))
-	if fish.active(presenceTestRod) {
+	if fish.target(presenceTestRod) != nil {
 		t.Fatal("confirmed line break retained fish")
 	}
 	newFish()
 	fish.request(presenceFishTestRequest(t, 3, 17, 10, 0, rod, proto.U32(1)))
 	full := wiregen.MustMakeObj("dlbahppbdad", map[int]*proto.Value{0: proto.Args(proto.S("61"))})
 	fish.response(proto.BuildResponseEnvelope(3, presenceFishTestBody(t, full)))
-	if fish.lookup(presenceTestRod, presenceTestFish).GUID != presenceTestFish {
+	if fish.entryForVisual(presenceTestRod, presenceTestFish).GUID != presenceTestFish {
 		t.Fatal("cut rejection cleared fish despite returning the full snapshot")
 	}
 	fish.request(presenceFishTestRequest(t, 4, 17, 10, 0, rod, proto.U32(1)))
 	delta := wiregen.MustMakeObj("dlbahppbdad", nil)
 	fish.response(proto.BuildResponseEnvelope(4, presenceFishTestBody(t, delta)))
-	if fish.active(presenceTestRod) {
+	if fish.target(presenceTestRod) != nil {
 		t.Fatal("confirmed cut retained fish")
 	}
 	newFish()
 	fish.request(presenceFishTestRequest(t, 7, 14, 2, 0, rod))
 	fish.response(proto.BuildResponseEnvelope(7, presenceFishTestBody(t, full)))
-	if fish.active(presenceTestRod) {
+	if fish.target(presenceTestRod) != nil {
 		t.Fatal("accepted recast retained a fish from the previous cast")
 	}
 	newFish()
 	fish.request(presenceFishTestRequest(t, 5, 1, 14, 0, proto.StrVal("maps")))
 	fish.response(proto.BuildFailureEnvelope(5, "RF4.API.APIError", "1"))
-	if fish.lookup(presenceTestRod, presenceTestFish).GUID != presenceTestFish {
+	if fish.entryForVisual(presenceTestRod, presenceTestFish).GUID != presenceTestFish {
 		t.Fatal("failed travel cleared fish")
 	}
 	fish.request(presenceFishTestRequest(t, 6, 1, 14, 0, proto.StrVal("maps")))
 	travel := &proto.Value{Kind: proto.KindValList, Items: []*proto.Value{wiregen.MustMakeObj("dobfogbcggd", nil)}}
 	fish.response(proto.BuildResponseEnvelope(6, presenceFishTestBody(t, travel)))
-	if fish.active(presenceTestRod) {
+	if fish.target(presenceTestRod) != nil {
 		t.Fatal("successful travel retained fish")
+	}
+}
+
+func TestPlayerPresenceTracksOrdinaryFishAndBagThroughLanding(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		prop string
+	}{
+		{name: "fish"},
+		{name: "gift bag", prop: "gift_bag_1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			owner := &clientSession{}
+			owner.presenceRod.guid = presenceTestRod
+			state := &owner.presenceFish
+			rod, guid := proto.Guid(presenceTestRod), proto.Guid(presenceTestFish)
+			fields := map[int]*proto.Value{0: guid, 1: proto.StrVal("perch"), 3: proto.F32(.3)}
+			body := "perch_m"
+			if tc.prop != "" {
+				fields[24] = wiregen.MustMakeObj("llfjgdbbgph", map[int]*proto.Value{0: proto.StrVal(tc.prop)})
+				body = tc.prop
+			}
+			value := wiregen.MustMakeObj("fgogccpglhb", fields)
+			state.response(presenceFishTestRequest(t, 1, 14, 14, 1, rod, value))
+			presenceFishTestReport(t, state, presenceTestRod, presenceTestFish, 6)
+			presenceFishTestPush(t, state, presenceTestRod, presenceTestOtherFish, "perch", "", .25)
+			presenceFishTestReport(t, state, presenceTestRod, presenceTestOtherFish, 6)
+			if got := state.target(presenceTestRod); got == nil || got.ID != presenceTestFish || got.Landed {
+				t.Fatalf("expected the main fish to be the current target, got %+v", got)
+			}
+			observer := presencePeer{FishingVisuals: true}
+			bind := func(held string) presencePeer {
+				t.Helper()
+				peer := presencePeer{Fishing: &presenceFishing{
+					presenceFishingLines: presenceFishingLines{Line: [][]float64{{0, 0, 0}, {0, 0, 1}}},
+					fish:                 &presenceFishTransform{ID: presenceTestFish, Body: body, Scale: 1},
+				}}
+				peer.bindFishing(t.Context(), nil, owner, held, time.Now())
+				return peer
+			}
+			peer := bind(presenceTestRod)
+			if got := peer.visibleFishing(observer, owner, 1); got == nil || got.Fish == nil || !got.empty() {
+				t.Fatalf("an acknowledged fish should be visible even without held animation or terminal parts: %+v", got)
+			}
+			if state.target("") != nil || bind("").Fishing != nil {
+				t.Fatal("a fighting fish was published without its selected rod")
+			}
+
+			state.request(presenceFishTestRequest(t, 3, 14, 4, 0, rod))
+			var card *proto.Value
+			if tc.prop == "" {
+				fish := wiregen.MustMakeObj("ecknbkpeeji", map[int]*proto.Value{16: guid})
+				card = wiregen.MustMakeObj("ndiejnnioni", map[int]*proto.Value{9: fish})
+			} else {
+				bag := wiregen.MustMakeObj("cdmnfgijenb", map[int]*proto.Value{0: guid})
+				card = wiregen.MustMakeObj("jelikepbdbp", map[int]*proto.Value{0: bag})
+			}
+			result := wiregen.MustMakeObj("caagocpofin", map[int]*proto.Value{0: proto.Args(proto.S("174"), card)})
+			state.response(proto.BuildResponseEnvelope(3, presenceFishTestBody(t, result)))
+			owner.presenceRod.guid = ""
+			presenceFishTestReport(t, state, presenceTestRod, presenceTestFish, 2)
+			if got := state.target(""); got == nil || got.ID != presenceTestFish || !got.Landed ||
+				state.target(presenceTestOtherRod) != nil {
+				t.Fatalf("expected only the landed target after the display rod was released, got %+v", got)
+			}
+			peer = bind("")
+			if got := peer.visibleFishing(observer, owner, 1); got == nil || got.Fish == nil || got.Fish.Prop != tc.prop {
+				t.Fatalf("landed model disappeared before confirmation: %+v", got)
+			}
+			if got := peer.visibleFishing(observer, owner, 61*61); got != nil {
+				t.Fatal("landed model was visible outside the fishing range")
+			}
+
+			state.request(presenceFishTestRequest(t, 4, 14, 5, 0, rod, guid))
+			state.response(proto.BuildFailureEnvelope(4, "System.InvalidOperationException", "confirmation failed"))
+			if peer.visibleFishing(observer, owner, 1) == nil {
+				t.Fatal("failed confirmation cleared the model")
+			}
+			state.request(presenceFishTestRequest(t, 5, 14, 5, 0, rod, guid))
+			done := presenceFishTestBody(t, wiregen.MustMakeObj("dlbahppbdad", nil))
+			state.response(proto.BuildResponseEnvelope(5, done))
+			if state.target("") != nil || peer.visibleFishing(observer, owner, 1) != nil {
+				t.Fatal("successful confirmation left a stale model in the observer snapshot")
+			}
+		})
 	}
 }

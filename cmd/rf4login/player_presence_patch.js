@@ -53,6 +53,7 @@ function installPlayerPresence(settings, report) {
   let mapMarkers = emptyMapMarkers;
   let objectsAllowed = false, objectsInitialized = false, objectSamplingFailed = false, objectRenderingFailed = false;
   let fishingAllowed = false, bottomLeaderAllowed = false, fishingInitialized = false, fishingSamplingFailed = false, activeFight = false;
+  let fishTarget;
   let aboard = false, detailedFishingLines = false;
   let nextSampleAt = 0, nextRenderAt = 0, lastSent, neighbors = false, remoteScene, sceneGeneration = 0;
   let nextTimingLog = 0;
@@ -425,6 +426,7 @@ function installPlayerPresence(settings, report) {
     syncRetry.after = syncRetry.failures = lastFetch = 0;
     remoteScene = heldModel = undefined;
     aboard = neighbors = activeFight = false;
+    fishTarget = undefined;
     animationAllowed = nativeAnimationAllowed = rodAllowed = toolsAllowed = handGearAllowed = objectsAllowed = fishingAllowed = false;
     bottomLeaderAllowed = detailedFishingLines = false;
     landingGripAllowed = rentalGaffAllowed = groundbaitBallAllowed = lureBranchesAllowed = false;
@@ -636,11 +638,13 @@ function installPlayerPresence(settings, report) {
           }
         }
         let fishing;
-        if (fishingAllowed && neighbors && unity.fishing && !fishingSamplingFailed &&
-            ((animation?.parameters?.flags & 1) || tackle.terminal)) {
+        const lineVisible = Boolean((animation?.parameters?.flags & 1) || tackle.terminal);
+        if (fishingAllowed && neighbors && unity.fishing && !fishingSamplingFailed && (lineVisible || fishTarget)) {
           try {
-            const endParts = tackle.bobber ? [...(tackle.terminal ?? []), tackle.bobber] : tackle.terminal;
-            fishing = unity.fishing.sample(this.fisher, { x, y, z }, now, activeFight, gearDetails, endParts, bottomLeaderAllowed);
+            const terminal = tackle.bobber ? [...(tackle.terminal ?? []), tackle.bobber] : tackle.terminal;
+            fishing = unity.fishing.sample(this.fisher, { x, y, z }, now, {
+              activeFight, fishTarget, gearDetails, terminal, bottomLeaderAllowed, lineVisible,
+            });
           } catch (error) {
             fishingSamplingFailed = true;
             unity.fishing.clearSource();
@@ -927,6 +931,9 @@ function installPlayerPresence(settings, report) {
       bottomLeaderAllowed = fishingAllowed && snapshot.bottomLeaderDisplay === true;
       placedLineAllowed = gearDetails && fishingAllowed && snapshot.placedLineDisplay === true;
       activeFight = snapshot.activeFight === true;
+      const target = snapshot.fishTarget;
+      fishTarget = target === undefined ? undefined :
+        typeof target?.id === 'string' && /^[0-9a-f]{32}$/.test(target.id) ? { id: target.id, landed: target.landed === true } : null;
       aboard = snapshot.aboard === true;
       heldModel = typeof snapshot.heldRod === 'string' ? snapshot.heldRod : undefined;
       pending = {

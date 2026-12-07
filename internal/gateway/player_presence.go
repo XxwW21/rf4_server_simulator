@@ -625,12 +625,12 @@ func (p *playerPresence) serve(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusInternalServerError, "手持工具同步暂时不可用")
 		return
 	}
-	var activeFight bool
+	var fishTarget *presenceFishTarget
 	rodGUID := session.presenceRod.heldGUID(selfRod)
 	pose.bindTackle(r.Context(), p.db, session, rodGUID, now)
 	if pose.FishingVisuals {
 		pose.bindFishing(r.Context(), p.db, session, rodGUID, now)
-		activeFight = session.presenceFish.active(rodGUID)
+		fishTarget = session.presenceFish.target(rodGUID)
 	}
 	if err := ownedPresenceObjects(r.Context(), p.db, session, &pose, level, rented); err != nil {
 		fail(http.StatusInternalServerError, "场景物品同步暂时不可用")
@@ -687,10 +687,12 @@ func (p *playerPresence) serve(w http.ResponseWriter, r *http.Request) {
 		Aboard                bool             `json:"aboard,omitempty"`
 		Scene                 string           `json:"scene"`
 
+		FishTarget *presenceFishTarget `json:"fishTarget"`
+
 		MapMarkers bool                 `json:"mapMarkers"`
 		Markers    *[]presenceMapMarker `json:"markers,omitempty"`
 	}{SelfUID: pose.UID, Peers: peers, FishingAnimation: true, FishingVisuals: true, NativeAnimation: true, HeldRod: selfRod, RodDisplay: true, ToolDisplay: true, HandGearDisplay: true, TackleDisplay: true, GearDetails: true, VehicleDisplay: true,
-		ActiveFight: activeFight, DetailedFishingLines: true, MapMarkers: true, Markers: markerSnapshot, GroundRestDisplay: true, RackHeightDisplay: true,
+		ActiveFight: fishTarget != nil, FishTarget: fishTarget, DetailedFishingLines: true, MapMarkers: true, Markers: markerSnapshot, GroundRestDisplay: true, RackHeightDisplay: true,
 		PlacedReelDisplay: true, PlacedLineDisplay: true,
 		TerminalDisplay: true, LureBranchesDisplay: true, LureBranchSlots: presenceLureBranchSlots,
 		BottomLeaderDisplay: true, LandingGrip: true, RentalGaff: true, GroundbaitBallDisplay: true,

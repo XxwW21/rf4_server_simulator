@@ -5,7 +5,8 @@ param(
     [string]$StorePatchRuntimeDirectory,
     [string]$AmethystPatch,
     [string]$ComponentUpdatePublicKey,
-    [switch]$Lightweight
+    [switch]$Lightweight,
+    [switch]$BundledOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,7 +32,10 @@ if ($pem -notmatch '\A\s*-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE
 $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPem($pem)
 $certificate.Dispose()
 $encoded = [Convert]::ToBase64String([IO.File]::ReadAllBytes($certPath))
-if (-not $ComponentUpdatePublicKey) {
+if ($BundledOnly -and ($Lightweight -or $ComponentUpdatePublicKey)) {
+    throw 'Bundled-only launchers require the full payload and cannot use an online component key.'
+}
+if (-not $BundledOnly -and -not $ComponentUpdatePublicKey) {
     $defaultKey = Join-Path $repo 'cmd/rf4login/component_update.pub'
     if (Test-Path -LiteralPath $defaultKey) { $ComponentUpdatePublicKey = $defaultKey }
 }

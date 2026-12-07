@@ -74,12 +74,17 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
   const fishProp = field(descriptionClass, 'aebkednfafb', 128);
   const propKey = field(klass(assembly, '', 'nmdlghkombp'), 'nhjofmmmngl', 16);
   const position = Memory.alloc(12), rotation = Memory.alloc(16), transformed = Memory.alloc(12);
-  let found, searchAt = 0, previousSet;
+  let found, searchAt = 0, previousSet, previousTarget, lastFishPose;
+
+  function clearFish() {
+    if (found) unity.release(found.handle);
+    found = lastFishPose = null;
+    searchAt = 0;
+  }
 
   function clear() {
-    if (found) unity.release(found.handle);
-    found = previousSet = null;
-    searchAt = 0;
+    clearFish();
+    previousSet = previousTarget = undefined;
   }
 
   const read = (buffer, size) => Array.from({ length: size }, (_, i) => Math.round(buffer.add(i * 4).readFloat() * 10000) / 10000);
@@ -278,14 +283,19 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
     return startOnPolyline(points, anchors, .4) || (line && startOnPolyline(points, [line.at(-1)], .35));
   }
 
-  function catchOf(fish, set) {
-    if (!unity.alive(fish) || !fishOwner(fish).equals(set)) return null;
+  function catchOf(fish, set, target) {
+    if (!unity.alive(fish) || (!target && !fishOwner(fish).equals(set))) return null;
     const body = fishBody(fish);
     if (body.isNull() || !unity.alive(body) || !active(body)) return null;
     const state = fishState(fish);
     if (state.isNull()) return null;
     const description = fishDescription(state);
     if (description.isNull()) return null;
+    const bytes = new Uint8Array(description.add(fishGUIDOffset).readByteArray(16));
+    if (!bytes.some(byte => byte !== 0)) return null;
+    // The native System.Guid layout matches the game's wire GUID.
+    const id = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+    if (target && id !== target) return null;
     const prop = fishProp(description);
     let bag;
     if (!prop.isNull()) {
@@ -299,24 +309,34 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
       }
     }
     if (!bag && getChild(body, assetType).isNull()) return null;
-    return { body, description, bag };
+    return { body, id, bag };
   }
 
-  function sampleFish(set, origin, now) {
-    let hooked = found && catchOf(found.object, set);
+  function sampleFish(set, origin, now, target) {
+    let hooked = found && catchOf(found.object, set, target);
     if (!hooked && now >= searchAt) {
       if (found) unity.release(found.handle);
       found = null;
       searchAt = now + 500;
-      const candidates = arrayObjects(findAll(fishType), 512).filter(fish => catchOf(fish, set));
-      if (candidates.length === 1) {
-        const object = candidates[0];
-        found = { object, handle: unity.retain(object) };
-        hooked = catchOf(object, set);
+      let selected;
+      for (const object of arrayObjects(findAll(fishType), 512)) {
+        const candidate = catchOf(object, set, target);
+        if (!candidate) continue;
+        if (selected) {
+          // On older gateways the selected set must have a single candidate.
+          selected = null;
+          break;
+        }
+        selected = { object, candidate };
+        if (target) break;
+      }
+      if (selected) {
+        found = { object: selected.object, handle: unity.retain(selected.object) };
+        hooked = selected.candidate;
       }
     }
     if (!hooked) return;
-    const { body, description, bag } = hooked;
+    const { body, id, bag } = hooked;
     const transform = goTransform(body);
     if (transform.isNull()) return;
     unity.getPosition(transform, position);
@@ -327,10 +347,6 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
     if (!xyz.every(v => Number.isFinite(v) && Math.abs(v) <= 100000) || distance(xyz, origin) > 500 ||
         !quaternion.every(Number.isFinite) || !scale.every(v => Number.isFinite(v) && v >= .02 && v <= 24) ||
         !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(model)) return;
-    const bytes = new Uint8Array(description.add(fishGUIDOffset).readByteArray(16));
-    if (!bytes.some(byte => byte !== 0)) return;
-    // The game's wire GUID is the same 16 bytes written by System.Guid.
-    const id = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
     return { id, position: xyz, rotation: quaternion, scale: scale[0], body: model };
   }
 
@@ -344,21 +360,22 @@ function initializePresenceFishingSource(bind, klass, assembly, core, unity, vis
   }
 
   return {
-    sample(fisher, origin, now, activeFight, gearDetails, terminal, bottomLeaderAllowed = false) {
-      const set = heldSet(fisher);
-      if (set.isNull() || !isAssignable(setClass, objectClass(set))) {
-        clear();
-        return;
-      }
-      if (!previousSet?.equals(set)) clear();
+    sample(fisher, origin, now, { activeFight, fishTarget, gearDetails, terminal, bottomLeaderAllowed, lineVisible }) {
+      const held = heldSet(fisher);
+      const set = !held.isNull() && isAssignable(setClass, objectClass(held)) ? held : null;
+      const target = fishTarget?.id;
+      const searchFish = fishTarget === undefined ? activeFight && set : Boolean(target);
+      if (!searchFish || previousTarget !== target || (!target && set && !previousSet?.equals(set))) clearFish();
       previousSet = set;
-      const lines = sampleLines(set, origin, unity.rods?.sourceTip(), gearDetails, terminal, bottomLeaderAllowed);
-      if (!activeFight && found) {
-        unity.release(found.handle);
-        found = null;
-        searchAt = 0;
+      previousTarget = target;
+      const lines = set && lineVisible ?
+        sampleLines(set, origin, unity.rods?.sourceTip(), gearDetails, terminal, bottomLeaderAllowed) : undefined;
+      let fish = searchFish ? sampleFish(set, origin, now, target) : undefined;
+      if (fish) lastFishPose = fish;
+      if (!fish && fishTarget?.landed && lastFishPose?.id === target && distance(lastFishPose.position, origin) <= 500) {
+        // A caught model can be briefly absent while the native catch card takes over.
+        fish = lastFishPose;
       }
-      const fish = activeFight ? sampleFish(set, origin, now) : undefined;
       if (lines || fish) return { ...lines, fish };
     },
     samplePlaced(set, position, tip, terminal, bottomLeaderAllowed = false) {
