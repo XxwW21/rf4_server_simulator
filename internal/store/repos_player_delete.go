@@ -59,8 +59,8 @@ var playerDeleteDirectTables = []string{
 }
 
 // playerDeleteRetainedTables 是 PlayerTables 中不属于单个玩家、删除档案时必须保留的表。
-// cafe_order 是当前批次的咖啡馆订单菜单，按 completion 表由各玩家分别领取。
-var playerDeleteRetainedTables = []string{"cafe_order"}
+// cafe_order 是共享菜单，bounty_fish 是世界名单和捕获纪录。
+var playerDeleteRetainedTables = []string{"cafe_order", "bounty_fish"}
 
 // playerDeleteIndirectTables 没有 uid 列，按父表 GUID 关联删除。
 // query 里的 ? 数量由 args 指定，调用方统一填目标 uid。
@@ -179,6 +179,9 @@ func (d *DB) DeletePlayerProfile(ctx context.Context, uid int64) (int64, error) 
 				return 0, err
 			}
 		}
+	}
+	if err := exec("bounty_fish", `UPDATE bounty_fish SET caught_name='' WHERE caught_uid=?`, uid); err != nil {
+		return 0, err
 	}
 
 	for _, spec := range playerDeleteIndirectTables {

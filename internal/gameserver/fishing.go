@@ -470,18 +470,20 @@ type RolledFish struct {
 	BagRewards              string
 	BagAwaitingConfirmation bool
 
-	FishGUID string
-	Species  string
-	Grade    int64
-	WeightG  int64
-	LengthM  float64
-	XP       int64
-	Silver   int64
-	LocLevel string
-	Stamina  float64 // obj27#05 搏鱼体力池；0=按体重和已验证兜底比例计算
-	Force    float64 // obj27#08 拉力；0=按体重和已验证比例计算
-	NamedID  string  // 被命名鱼
-	Name     string
+	FishGUID   string
+	BountyID   string
+	bountyHook gearPhysicsSpec
+	Species    string
+	Grade      int64
+	WeightG    int64
+	LengthM    float64
+	XP         int64
+	Silver     int64
+	LocLevel   string
+	Stamina    float64 // obj27#05 搏鱼体力池；0=按体重和已验证兜底比例计算
+	Force      float64 // obj27#08 拉力；0=按体重和已验证比例计算
+	NamedID    string  // 被命名鱼
+	Name       string
 	// DepthCM/OnBoat 是咬钩瞬间的钓深与船只状态，只供资格判定读取；随
 	// pending_json 持久化，重启恢复后仍按咬钩时条件判定。
 	DepthCM int64
@@ -1482,6 +1484,7 @@ func (s *Server) rollFishForRig(ctx context.Context, uid int64, gearGUID, loc, b
 			f.HookGUID = group.hookGUID
 			f.BaitGUIDs, f.BaitsKnown = strings.Join(group.baitGUIDs, " "), true
 			f.BaitItem = baits[0]
+			f.bountyHook = selected
 			return f
 		}
 	}
@@ -3769,6 +3772,7 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 	f.BiteUnix = now.Unix()
 	f.QualBait = s.qualificationMountedBait(s.dbCtx(), f.BaitGUIDs)
 	f.LeaderboardTackle = s.captureLeaderboardTackle(s.dbCtx(), uid, st.GearGuid)
+	s.selectBountyLocked(st, f, now)
 	// 多钩钓组：主鱼定下来后，其余已挂饵的钩位各自掷骰。
 	// 闸门在 rollExtraFishForRig 内部完成，返回的鱼已经绑定各自钩位。
 	cfg := s.multiHookConfig()

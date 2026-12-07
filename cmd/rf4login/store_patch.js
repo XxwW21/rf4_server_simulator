@@ -216,6 +216,11 @@ rpc.exports = {
     if (settings.luckyBagConfirm) {
       installLuckyBagConfirm();
       installLuckyBagResult();
+      try {
+        installBountyFish();
+      } catch (error) {
+        console.error('奖赏鱼补丁: ' + error);
+      }
     }
     installStorePatch(settings);
     if (settings.profileNickname) installProfileNickname();

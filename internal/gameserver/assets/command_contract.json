@@ -2360,6 +2360,10 @@
    "method": "hkgfakiafie, opgapbbmlpn",
    "resp": {"kind": "bytes", "classes": ["byte[]"], "type_ids": []}
   },
+  "24/24": {
+   "names": ["social/named_fish"],
+   "resp": {"kind": "bytes", "classes": ["byte[]"], "type_ids": []}
+  },
   "24/25": {
    "names": ["social/fish_leaderboard_archive"],
    "method": "adlhmmgcibm",

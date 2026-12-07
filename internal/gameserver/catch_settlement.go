@@ -286,6 +286,19 @@ func (s *Server) settleCatchOnceWithQualification(ctx context.Context, uid int64
 		return nil, err
 	}
 	// 渔获奖励随结算原子入账：同一事务、同一回执，重放不会二次执行。
+	var bounty store.BountyFish
+	if f.BountyID != "" {
+		bounty, err = store.ClaimBountyFishTx(ctx, tx, uid, int64(now), f.BountyID, f.FishGUID,
+			locLevel, f.Species, f.Grade, f.WeightG, bait)
+		if err != nil {
+			return nil, err
+		}
+		if bounty.Gold > 0 {
+			if err := applyWalletTx(ctx, tx, uid, 0, bounty.Gold*100, "reward", "", bounty.ID, "奖赏鱼 "+bounty.Species); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if reward != nil {
 		note := fmt.Sprintf("%s奖励：%s %.2fkg", reward.tier, rewardFishName, float64(f.WeightG)/1000)
 		if err := applyWalletTx(ctx, tx, uid, reward.silver, reward.gold, "reward", "", "", note); err != nil {
@@ -341,6 +354,9 @@ func (s *Server) settleCatchOnceWithQualification(ctx context.Context, uid int64
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
+	}
+	if bounty.Gold > 0 {
+		s.broadcastBountyCatch(ctx, bounty)
 	}
 	// 官方升级礼物：真实升级（非重放）后逐级直发背包，内部按等级幂等；
 	// 钓法大类取本尾鱼（11 级分套依据）。礼物行随结果返回，由 14/4 处理器

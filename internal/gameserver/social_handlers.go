@@ -7,6 +7,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
@@ -32,6 +33,7 @@ func registerSocialHandlers(d *Dispatch) {
 	}
 	d.Register(24, 22, hSocialRecordFish)
 	d.Register(24, 24, hSocialNamedFish)
+	d.RegisterResponseContract(24, 24, ResponseContractRule{Kind: proto.KindBytes})
 }
 
 func encodeSocialTree(ctx *Ctx, v *proto.Value) ([]byte, bool) {
@@ -226,12 +228,31 @@ func hSocialRecordFish(ctx *Ctx) ([]byte, bool) {
 
 func hSocialNamedFish(ctx *Ctx) ([]byte, bool) {
 	key := argFirstStr(ctx.Tree)
+	level, patched := strings.CutSuffix(key, bountyPlaceSuffix)
 	payload := struct {
-		Success   bool              `json:"success"`
-		Modified  int64             `json:"modified"`
-		PlaceID   string            `json:"placeid"`
-		NamedFish []json.RawMessage `json:"namedfish"`
-	}{Success: true, PlaceID: key, NamedFish: []json.RawMessage{}}
+		Success   bool             `json:"success"`
+		Modified  int64            `json:"modified"`
+		PlaceID   string           `json:"placeid"`
+		NamedFish []bountyPageFish `json:"namedfish"`
+	}{Success: true, PlaceID: key, NamedFish: []bountyPageFish{}}
+	s := ctx.Sess.Srv
+	if patched && s != nil && s.DB != nil && len(level) <= 80 {
+		c := s.dbCtx()
+		week := leaderboardWeekStart(time.Now()).Unix()
+		if err := s.ensureBountyWeek(c, week, level); err != nil {
+			ctx.Log.Error("读取奖赏鱼名单失败", "level", level, "err", err)
+			payload.Success = false
+		} else if fish, err := s.DB.BountyFishList(c, week, level); err != nil {
+			ctx.Log.Error("读取奖赏鱼历史失败", "level", level, "err", err)
+			payload.Success = false
+		} else {
+			payload.NamedFish = bountyPageRows(fish, week, ctx.Sess.Userid)
+			payload.Modified = week
+			for _, f := range fish {
+				payload.Modified = max(payload.Modified, f.CaughtAt)
+			}
+		}
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		ctx.Log.Error("24/24 JSON 编码失败", "err", err)

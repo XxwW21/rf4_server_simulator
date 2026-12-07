@@ -28,6 +28,7 @@ type FishingFish struct {
 	HuntStage               int     `json:"hunt_stage,omitempty"`
 	HuntStageKnown          bool    `json:"hunt_stage_known,omitempty"`
 	FishGUID                string  `json:"fish_guid"`
+	BountyID                string  `json:"bounty_id,omitempty"`
 	BagItemID               string  `json:"bag_item_id,omitempty"`
 	BagProp                 string  `json:"bag_prop,omitempty"`
 	BagRewards              string  `json:"bag_rewards,omitempty"`
@@ -186,6 +187,12 @@ func scanFishingState(row interface{ Scan(...any) error }) (*FishingState, error
 
 // SaveFishingState 原子覆盖该玩家该竿的快照。
 func (d *DB) SaveFishingState(ctx context.Context, st *FishingState) error {
+	return saveFishingState(ctx, d.SQL, st)
+}
+
+func saveFishingState(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, st *FishingState) error {
 	if st == nil || st.UID == 0 {
 		return fmt.Errorf("fishing_state: uid 不能为空")
 	}
@@ -201,7 +208,7 @@ func (d *DB) SaveFishingState(ctx context.Context, st *FishingState) error {
 	if rodGUID == "" {
 		rodGUID = st.GearGUID
 	}
-	_, err = d.SQL.ExecContext(ctx, `
+	_, err = db.ExecContext(ctx, `
 		INSERT INTO fishing_state(
 			uid, gear_guid, rig_type, loc, spot, depth_cm, cast_m, cast_active,
 			pva_ready, cast_ts_ns, fall_ts_ns, fall_seen, rig_settled, tick_seen,

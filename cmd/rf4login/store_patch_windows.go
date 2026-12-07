@@ -32,7 +32,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-//go:embed store_patch.js gift_pond.js fish_display_hud.js lucky_bag_*.js profile_nickname.js player_presence_*.js player_presence_*_assets.json patchpayload
+//go:embed store_patch.js gift_pond.js bounty_fish.js fish_display_hud.js lucky_bag_*.js profile_nickname.js player_presence_*.js player_presence_*_assets.json patchpayload
 var storePatchAssets embed.FS
 
 const storePatchFolder = "RF4补丁包"
@@ -93,6 +93,7 @@ func prepareStorePatch(gamePath string) (*storePatch, error) {
 		"lucky_bag_confirm.js",
 		"lucky_bag_result.js",
 		"gift_pond.js",
+		"bounty_fish.js",
 		"fish_display_hud.js",
 		"profile_nickname.js",
 		"player_presence_patch.js", "player_presence_motion.js", "player_presence_animation.js",
