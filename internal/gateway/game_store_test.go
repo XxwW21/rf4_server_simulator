@@ -70,8 +70,18 @@ func TestNativeLoginAuthorizesGameStore(t *testing.T) {
 	order := `{"sku":"rf4.gold.5","quantityHundredths":100,"priceMinor":75000,"requestId":"native-test-order"}`
 	call(http.MethodPost, "/game-store/purchase", order, secret, http.StatusOK)
 	call(http.MethodPost, "/game-store/purchase", order, secret, http.StatusOK)
+	const premiumSKU = "rf4.premium.3d"
+	if err := db.SetGameStorePrice(ctx, premiumSKU, 300, "test-admin"); err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now().Unix()
+	call(http.MethodPost, "/game-store/quote", `{"sku":"rf4.premium.3d","quantityHundredths":100}`, secret, http.StatusOK)
+	premium := `{"sku":"rf4.premium.3d","quantityHundredths":100,"priceMinor":300,"requestId":"native-test-membership"}`
+	call(http.MethodPost, "/game-store/purchase", premium, secret, http.StatusOK)
+	call(http.MethodPost, "/game-store/purchase", premium, secret, http.StatusOK)
 	p, err := db.GetProfile(ctx, account.Userid)
-	if err != nil || p.Gold != 500 || p.Silver != 25000 {
+	if err != nil || p.Gold != 200 || p.Silver != 25000 || p.Membership != 1 ||
+		p.MembershipExp < before+3*86400 || p.MembershipExp > time.Now().Unix()+3*86400 {
 		t.Fatalf("store purchase balance: %+v %v", p, err)
 	}
 }

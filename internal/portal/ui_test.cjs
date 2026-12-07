@@ -4,9 +4,8 @@ const fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const {chromium}=require('playwright');
 const root=path.resolve(__dirname,'../..');
 test('portal and membership editor fit supported widths, DPI and long names',async()=>{
- let name='测试角色',buys=0,expired=false,saved;
+ let name='测试角色',expired=false,saved;
  const profile=()=>({uid:42,name,level:20,xp:1000000,gold:2000,silver:12345,bank:0,membership:expired?1:2,membership_exp:expired?1700000000:0,membership_expires_at:expired?1700000000:0,membership_active:!expired,stars:0,item_count:0,keepnet_count:0,mail_count:0,items:[],keepnet:[],skills:[],mails:[]});
- const member=()=>({membership:{active:false,permanent:false,expiresAt:0},balance:{gold:2000,silver:12345},plans:[{id:'premium_1d',name:'高级会员 1 天',priceGold:100}]});
  const server=http.createServer((req,res)=>{
   const url=new URL(req.url,'http://fixture');
   const apiPath=url.pathname.startsWith('/admin/api/')?url.pathname.slice('/admin'.length):url.pathname;
@@ -14,9 +13,8 @@ test('portal and membership editor fit supported widths, DPI and long names',asy
   if(url.pathname.startsWith('/portal/api/')){
    const key=url.pathname.slice('/portal/api/'.length);
    if(key==='session')return json({token:'fixture'});
-   if(key==='profile')return json({nickname:name,username:name,userId:42,level:20,region:'中国',goldMinor:2000,silverMinor:12345});
-   if(key==='membership/purchase'){buys++;return json({...member(),purchase:{replayed:false}});}
-   return json(member());
+   if(key==='profile')return json({nickname:name,username:name,userId:42,level:20,region:'中国',goldMinor:2000,silverMinor:12345,premium:true});
+   res.statusCode=404;return json({error:'接口不存在'});
   }
   if(apiPath.startsWith('/api/')){
    if(apiPath==='/api/players/update'){let body='';req.on('data',chunk=>body+=chunk);req.on('end',()=>{saved=JSON.parse(body);json({ok:true});});return;}
@@ -26,7 +24,8 @@ test('portal and membership editor fit supported widths, DPI and long names',asy
    return json({});
   }
   let file;
-  if(url.pathname==='/admin/')file=path.join(root,'internal/admin/web/index.html');
+  // The membership editor fixture exercises the legacy panel handlers.
+  if(url.pathname==='/admin/')file=path.join(root,'internal/admin/web/legacy.html');
   else file=path.join(__dirname,'web',url.pathname.slice('/portal/'.length)||'index.html');
   if(!fs.existsSync(file)){res.statusCode=404;return res.end();}
   res.setHeader('Content-Type',file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':'image/png');res.end(fs.readFileSync(file));
@@ -47,9 +46,8 @@ test('portal and membership editor fit supported widths, DPI and long names',asy
      if(view==='portal'){
       await page.locator('#login_button').click();await page.locator('#local-login button[type=submit]').click();
       await page.waitForFunction(text=>document.getElementById('account_name').textContent===text,text);
-      await page.locator('.local-plan button').first().waitFor();
-      const before=buys;await page.locator('.local-plan button').first().click();
-      await page.waitForFunction(()=>document.getElementById('local-member-message').textContent.includes('购买成功'));assert.equal(buys,before+1);
+      assert.equal(await page.locator('#account-premium').textContent(),'已开通');
+      assert.equal(await page.locator('#local-member').count(),0);
      }else{
       await page.evaluate(()=>go('players'));await page.waitForFunction(()=>document.querySelector('.player-row'));
       await page.evaluate(()=>selectPlayer(42));await page.locator('#pf_membership,#pf_member_kind').waitFor();assert.equal(await page.locator('#pf_membership,#pf_member_kind').inputValue(),'2');

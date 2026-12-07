@@ -89,7 +89,6 @@ a { color: inherit; }
 .panel-header-action button { margin-left: auto; }
 .panel-icon { width: 35px; height: 35px; border-radius: 9px; }
 .panel-icon .icon { width: 19px; height: 19px; }
-.panel-copy { color: var(--muted); line-height: 1.55; margin: -1px 0 13px; font-size: .94rem; }
 .info-row { border-top: 1px solid var(--border); }
 .info-row summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; list-style: none; cursor: pointer; min-height: 43px; padding: 10px 2px; font-size: .92rem; font-weight: 650; }
 .info-row summary::-webkit-details-marker { display: none; }

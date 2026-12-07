@@ -35,7 +35,6 @@
         <span class="nav-caption">玩家服务</span>
         <a href="#main" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>总览</span></a>
         <a href="#profile"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>个人中心</span></a>
-        <a href="#local-member"><svg class="icon" aria-hidden="true"><use href="#i-gem"/></svg><span>会员服务</span></a>
         <a href="#launcher" id="launcher-nav" hidden><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span>启动器下载</span></a>
         <span class="nav-caption nav-caption-secondary">资讯与帮助</span>
         <a href="#notices"><svg class="icon" aria-hidden="true"><use href="#i-news"/></svg><span>公告</span></a>
@@ -75,13 +74,12 @@
           <section class="panel" id="notices" aria-labelledby="notices-title">
             <div class="panel-header"><span class="panel-icon mint"><svg class="icon" aria-hidden="true"><use href="#i-news"/></svg></span><h2 id="notices-title">站点公告</h2></div>
             <details class="info-row" open><summary>玩家门户使用须知</summary><p>使用游戏账号进入个人中心，即可查看角色等级、金币、银币和会员状态。</p></details>
-            <details class="info-row"><summary>高级会员与经验加成</summary><p>高级会员使用游戏内金币开通。会员有效期间，鱼获经验额外增加 100%。</p></details>
+            <details class="info-row"><summary>高级会员与经验加成</summary><p>在游戏内商店使用金币购买或续期高级会员。会员有效期间，鱼获经验额外增加 100%。</p></details>
           </section>
           <section class="panel" id="help" aria-labelledby="help-title">
             <div class="panel-header"><span class="panel-icon clay"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></span><h2 id="help-title">使用帮助</h2></div>
             <details class="info-row"><summary>账号无法登录</summary><p>检查你输入的游戏账号和密码。如果多次失败，请稍后再试。</p></details>
             <details class="info-row"><summary>账户余额或会员状态未更新</summary><p>个人中心打开时会定期刷新数据。也可以在下方角色资料里手动刷新。</p></details>
-            <details class="info-row"><summary>购买后未收到确认</summary><p>重新进入会员服务，使用“确认原单回执”查询同一笔订单。</p></details>
           </section>
         </div>
 
@@ -105,13 +103,6 @@
           <button class="button button-outline" id="launcher-download" type="button">下载启动器</button>
           <div class="local-plans" id="launcher-devices"></div>
           <p class="status" id="launcher-message" role="status"></p>
-        </section>
-        <section class="panel full-panel" id="local-member" aria-labelledby="membership-title">
-          <div class="panel-header"><span class="panel-icon lavender"><svg class="icon" aria-hidden="true"><use href="#i-gem"/></svg></span><h2 id="membership-title">高级会员</h2></div>
-          <p class="panel-copy">使用游戏金币开通会员，享受鱼获经验 +100%。</p>
-          <button class="button button-primary button-small" id="local-member-login" type="button">登录查看套餐</button>
-          <div id="local-plans" class="local-plans"></div>
-          <p class="status" id="local-member-message" role="status"></p>
         </section>
         <footer class="site-footer">RF4 钓友港 · 玩家门户</footer>
       </main>

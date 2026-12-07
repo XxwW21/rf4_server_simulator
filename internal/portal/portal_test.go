@@ -15,7 +15,7 @@ import (
 	"rf4server/internal/store"
 )
 
-func TestPortalIdentityPurchaseReplayAndLogout(t *testing.T) {
+func TestPortalProfileLogoutAndRetiredMembershipRoutes(t *testing.T) {
 	db, err := store.Open(filepath.Join(t.TempDir(), "portal.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -29,7 +29,8 @@ func TestPortalIdentityPurchaseReplayAndLogout(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.SQL.Exec(`UPDATE profile SET gold=500, xp=1874200`); err != nil {
+	expires := time.Now().Add(time.Hour).Unix()
+	if _, err := db.SQL.Exec(`UPDATE profile SET gold=500, xp=1874200, membership=1, membership_exp=? WHERE uid=42`, expires); err != nil {
 		t.Fatal(err)
 	}
 	s := New(db, func(remote string) int64 {
@@ -70,21 +71,23 @@ func TestPortalIdentityPurchaseReplayAndLogout(t *testing.T) {
 		t.Fatal("session accepted from another device")
 	}
 	if w := call("GET", "/portal/api/profile", token, "", "192.0.2.1:2000", ""); w.Code != 200 ||
-		!strings.Contains(w.Body.String(), `"userId":42`) || !strings.Contains(w.Body.String(), `"experience":1874200`) {
+		!strings.Contains(w.Body.String(), `"userId":42`) || !strings.Contains(w.Body.String(), `"experience":1874200`) ||
+		!strings.Contains(w.Body.String(), `"premium":true`) {
 		t.Fatal(w.Body.String())
 	}
-	if w := call("POST", "/portal/api/membership/purchase", token, `{"uid":43,"planID":"premium_1d","requestID":"purchase-0001"}`, own, ""); w.Code != 400 {
-		t.Fatal("accepted caller-selected uid")
+	if w := call("GET", "/portal/api/membership", token, "", own, ""); w.Code != 404 {
+		t.Fatalf("retired membership catalog returned %d", w.Code)
 	}
-	for range 2 {
-		if w := call("POST", "/portal/api/membership/purchase", token, `{"planID":"premium_1d","requestID":"purchase-0001"}`, own, ""); w.Code != 200 {
-			t.Fatal(w.Body.String())
-		}
+	if w := call("POST", "/portal/api/membership/purchase", token, `{"planID":"premium_1d","requestID":"purchase-0001"}`, own, ""); w.Code != 404 {
+		t.Fatalf("retired membership purchase returned %d", w.Code)
 	}
-	p, err := db.GetProfile(context.Background(), 42)
-	other, _ := db.GetProfile(context.Background(), 43)
-	if err != nil || p.Gold != 400 || p.MembershipExp <= time.Now().Unix() || other.Gold != 500 {
-		t.Fatalf("purchase identity/replay failed: %+v %+v %v", p, other, err)
+	p, err := db.GetProfile(t.Context(), 42)
+	if err != nil || p.Gold != 500 || p.MembershipExp != expires {
+		t.Fatalf("retired purchase changed membership: %+v / %v", p, err)
+	}
+	var orders int
+	if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM membership_order`).Scan(&orders); err != nil || orders != 0 {
+		t.Fatalf("retired purchase created an order: %d / %v", orders, err)
 	}
 	if w := call("DELETE", "/portal/api/session", token, "", own, ""); w.Code != 200 {
 		t.Fatal(w.Code)

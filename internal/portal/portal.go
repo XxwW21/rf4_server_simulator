@@ -88,8 +88,6 @@ func New(db *store.DB, resolve func(string) int64) *Server {
 	s.mux.HandleFunc("DELETE /portal/api/session", s.logout)
 	s.mux.HandleFunc("POST /portal/api/account/session", s.accountLogin)
 	s.mux.HandleFunc("GET /portal/api/profile", s.profile)
-	s.mux.HandleFunc("GET /portal/api/membership", s.membership)
-	s.mux.HandleFunc("POST /portal/api/membership/purchase", s.purchase)
 	s.mux.HandleFunc("/portal/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "接口不存在") })
 	files, _ := fs.Sub(assets, "web")
 	s.mux.Handle("/portal/", http.StripPrefix("/portal/", http.FileServer(http.FS(files))))
@@ -415,50 +413,4 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 		"experience": p.XP, "stars": p.Stars, "region": p.Region,
 		"premium": m.Active, "premiumUntil": until, "goldMinor": p.Gold, "silverMinor": p.Silver,
 	})
-}
-
-func (s *Server) membership(w http.ResponseWriter, r *http.Request) {
-	uid, ok := s.identity(w, r)
-	if !ok {
-		return
-	}
-	state, err := s.db.GetMembershipStatus(r.Context(), uid, time.Now().Unix())
-	if err != nil {
-		fail(w, 500, "会员状态未能读取，请重试")
-		return
-	}
-	write(w, state)
-}
-
-func (s *Server) purchase(w http.ResponseWriter, r *http.Request) {
-	uid, ok := s.identity(w, r)
-	if !ok {
-		return
-	}
-	var req struct {
-		PlanID    string `json:"planID"`
-		RequestID string `json:"requestID"`
-	}
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&req); err != nil {
-		fail(w, 400, "购买参数无效")
-		return
-	}
-	purchase, err := s.db.PurchaseMembership(r.Context(), uid, req.PlanID, req.RequestID, time.Now().Unix())
-	if err != nil {
-		var business *store.MembershipError
-		if errors.As(err, &business) {
-			fail(w, 400, business.Message)
-		} else {
-			fail(w, 500, "购买未能确认，请重试本次订单")
-		}
-		return
-	}
-	state, err := s.db.GetMembershipStatus(r.Context(), uid, time.Now().Unix())
-	if err != nil {
-		fail(w, 500, "购买已保存，请重试本次订单查询结果")
-		return
-	}
-	write(w, map[string]any{"membership": state.Membership, "balance": state.Balance, "plans": state.Plans, "purchase": purchase})
 }

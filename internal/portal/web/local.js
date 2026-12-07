@@ -10,14 +10,12 @@
   const passwordToggle = byId('password-toggle');
   const messages = {
     account: byId('local-message'),
-    member: byId('local-member-message'),
     login: byId('local-auth-message'),
   };
   const formatMoney = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const formatInteger = new Intl.NumberFormat('zh-CN');
   const formatTime = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
   const regions = { CN: '中国', RU: '俄罗斯', EU: '欧洲', US: '美国' };
-  const orders = new Map();
   const missing = '—';
   const money = value => Number.isSafeInteger(value) ? formatMoney.format(value / 100) : missing;
   const integer = value => Number.isSafeInteger(value) ? formatInteger.format(value) : missing;
@@ -41,40 +39,17 @@
   }
   if (!pairDetails) pair = null;
   let profile = null;
-  let busy = false;
   let epoch = 0;
   let dialogRevision = 0;
   let refreshRequest = null;
-
-  // An unconfirmed order belongs to the character, so a new session can recover its receipt.
-  function pendingOrder() {
-    const uid = profile?.userId;
-    if (!uid) return null;
-    if (!orders.has(uid)) {
-      try { orders.set(uid, JSON.parse(sessionStorage.getItem('portal.order.' + uid))); } catch {}
-    }
-    return orders.get(uid);
-  }
-
-  function setOrder(order) {
-    const uid = profile.userId;
-    const key = 'portal.order.' + uid;
-    orders.set(uid, order);
-    try {
-      if (order) sessionStorage.setItem(key, JSON.stringify(order));
-      else sessionStorage.removeItem(key);
-    } catch {}
-  }
 
   function clearSession(message) {
     token = '';
     cookieSession = false;
     epoch++;
-    busy = false;
     refreshRequest = null;
     renderProfile(null);
     messages.account.textContent = message;
-    messages.member.textContent = '';
   }
 
   async function api(path, method = 'GET', data) {
@@ -98,7 +73,6 @@
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
       const error = Error(body.error || '请求失败，请稍后重试。');
-      error.status = response.status;
       throw error;
     }
     return response.json();
@@ -111,12 +85,11 @@
     byId('hero-description').textContent = signedIn ? '你的角色资料和游戏内资产。' : '查看游戏角色、货币余额与会员状态。';
     byId('hero-login').hidden = signedIn;
     byId('hero-profile').hidden = !signedIn;
-    byId('local-member-login').hidden = signedIn;
     byId('login_button').textContent = signedIn ? '退出' : '进入个人中心';
     byId('session-status').textContent = signedIn ? '账户已连接' : '未登录';
     byId('session-status').dataset.active = String(signedIn);
     byId('overview-updated').textContent = signedIn ? '已更新 ' + formatTime.format(new Date()) : '登录后同步游戏资料';
-    byId('local-refresh').disabled = !signedIn || busy;
+    byId('local-refresh').disabled = !signedIn;
     byId('account-level').textContent = signedIn ? 'Lv.' + integer(player.level) : missing;
     byId('account_gold_score').textContent = money(player?.goldMinor);
     byId('account_silver_score').textContent = money(player?.silverMinor);
@@ -129,40 +102,9 @@
       ? (player.premium ? (player.premiumUntil ? new Date(player.premiumUntil).toLocaleString('zh-CN', { hour12: false }) : '长期会员') : '未开通')
       : missing;
     if (!signedIn) {
-      byId('local-plans').replaceChildren();
       byId('launcher-devices').replaceChildren();
     }
     renderLauncherPanel();
-
-  }
-
-  function renderPlans(state) {
-    const pending = pendingOrder();
-    const list = byId('local-plans');
-    const focusedPlan = list.contains(document.activeElement) ? document.activeElement.dataset.plan : undefined;
-    const cards = document.createDocumentFragment();
-    let nextFocus;
-    for (const plan of state.plans) {
-      const card = document.createElement('article');
-      card.className = 'local-plan';
-      const title = document.createElement('h3');
-      title.textContent = plan.name;
-      const price = document.createElement('p');
-      price.textContent = money(plan.priceGold) + ' 金币';
-      const button = document.createElement('button');
-      button.className = 'button button-small button-primary';
-      button.dataset.plan = plan.id;
-      const retry = pending?.planID === plan.id;
-      const short = state.balance.gold < plan.priceGold;
-      button.textContent = retry ? '确认原单回执' : state.membership.permanent ? '已有永久会员' : short ? '金币不足' : state.membership.active ? '购买并续期' : '购买会员';
-      button.disabled = busy || (!retry && (Boolean(pending) || state.membership.permanent || short));
-      if (focusedPlan === plan.id && !button.disabled) nextFocus = button;
-      button.addEventListener('click', () => buy(plan.id, state));
-      card.append(title, price, button);
-      cards.append(card);
-    }
-    list.replaceChildren(cards);
-    nextFocus?.focus({ preventScroll: true });
   }
 
   async function refresh() {
@@ -170,60 +112,12 @@
     if (refreshRequest) return refreshRequest.promise;
     const request = { epoch };
     refreshRequest = request;
-    request.promise = Promise.all([api('profile'), api('membership')]).then(([player, member]) => {
-      if (request.epoch !== epoch || request !== refreshRequest) return;
-      renderProfile(player);
-      renderPlans(member);
-      return member;
+    request.promise = api('profile').then(player => {
+      if (request.epoch === epoch && request === refreshRequest) renderProfile(player);
     }).finally(() => {
       if (refreshRequest === request) refreshRequest = null;
     });
     return request.promise;
-  }
-
-  async function buy(planID, state) {
-    if (!signedIn()) { requestLogin(); return; }
-    if (busy) return;
-    const own = epoch;
-    const order = pendingOrder() || { planID, requestID: crypto.randomUUID() };
-    if (order.planID !== planID) return;
-    setOrder(order);
-    busy = true;
-    refreshRequest = null;
-    byId('local-refresh').disabled = true;
-    renderPlans(state);
-    messages.member.textContent = '正在确认购买…';
-    try {
-      const result = await api('membership/purchase', 'POST', order);
-      if (own !== epoch) return;
-      setOrder(null);
-      state = result;
-      renderProfile({
-        ...profile,
-        premium: result.membership.active,
-        premiumUntil: result.membership.expiresAt ? result.membership.expiresAt * 1000 : null,
-        goldMinor: result.balance.gold,
-        silverMinor: result.balance.silver,
-      });
-      try {
-        state = await refresh() || result;
-        if (own === epoch) messages.member.textContent = result.purchase?.replayed
-          ? '购买已处理，未重复扣款。' : '购买成功，游戏内会员状态将自动刷新。';
-      } catch {
-        if (own === epoch) messages.member.textContent = '购买已保存，账户刷新暂不可用。';
-      }
-    } catch (error) {
-      if (own !== epoch) return;
-      if (error.status === 400) setOrder(null);
-      messages.member.textContent = error.message + (pendingOrder() ? ' 请确认原单回执。' : '');
-      try { state = await api('membership'); } catch {}
-    } finally {
-      if (own === epoch) {
-        busy = false;
-        byId('local-refresh').disabled = false;
-        renderPlans(state);
-      }
-    }
   }
 
   async function requestLogin() {
@@ -263,7 +157,6 @@
         auth.close();
         messages.account.textContent = '已进入个人中心。';
         if (launchersEnabled) refreshLauncherDevices().catch(showLauncherError);
-        messages.member.textContent = pendingOrder() ? '上一次购买尚未确认，请查询原单回执。' : '';
       }
     } catch (error) {
       messages.login.textContent = error.message;
@@ -286,7 +179,6 @@
     }
   });
   byId('hero-login').addEventListener('click', requestLogin);
-  byId('local-member-login').addEventListener('click', requestLogin);
   byId('local-auth-close').addEventListener('click', () => auth.close());
   byId('local-refresh').addEventListener('click', () => refresh().catch(error => { messages.account.textContent = error.message; }));
 
@@ -438,7 +330,7 @@
   }
   window.addEventListener('hashchange', updateNavigation);
   window.setInterval(() => {
-    if (profile && !busy && !document.hidden) refresh().catch(() => {});
+    if (profile && !document.hidden) refresh().catch(() => {});
   }, 30_000);
   renderProfile(null);
   updateNavigation();
