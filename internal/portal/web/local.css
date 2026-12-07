@@ -154,3 +154,7 @@ fieldset > input { margin-bottom: 5px; }
 }
 @media (max-width: 350px) { .connection { display: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+
+#launcher-pair { margin-bottom: 12px; overflow-wrap: anywhere; }
+#launcher-devices { margin-top: 12px; }
+#launcher-devices h3 { overflow-wrap: anywhere; }

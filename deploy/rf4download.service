@@ -16,8 +16,10 @@ Environment=RF4_DOWNLOAD_SITE_DAY=21474836480
 Environment=RF4_DOWNLOAD_SITE_MONTH=214748364800
 Environment=RF4_DOWNLOAD_RATE=2097152
 Environment=RF4_DOWNLOAD_CONCURRENCY=6
+Environment=RF4_DOWNLOAD_TICKET_KEY=
+Environment=RF4_DOWNLOAD_ORIGIN=
 EnvironmentFile=-/etc/rf4download/limits.env
-ExecStart=/usr/local/bin/rf4download serve -listen ${RF4_DOWNLOAD_LISTEN} -root /srv/rf4-download -cert %d/tls.crt -key %d/tls.key -ticket-day ${RF4_DOWNLOAD_TICKET_DAY} -site-day ${RF4_DOWNLOAD_SITE_DAY} -site-month ${RF4_DOWNLOAD_SITE_MONTH} -rate ${RF4_DOWNLOAD_RATE} -concurrency ${RF4_DOWNLOAD_CONCURRENCY}
+ExecStart=/usr/local/bin/rf4download serve -listen ${RF4_DOWNLOAD_LISTEN} -root /srv/rf4-download -cert %d/tls.crt -key %d/tls.key -ticket-day ${RF4_DOWNLOAD_TICKET_DAY} -site-day ${RF4_DOWNLOAD_SITE_DAY} -site-month ${RF4_DOWNLOAD_SITE_MONTH} -rate ${RF4_DOWNLOAD_RATE} -concurrency ${RF4_DOWNLOAD_CONCURRENCY} -ticket-key ${RF4_DOWNLOAD_TICKET_KEY} -origin ${RF4_DOWNLOAD_ORIGIN}
 Restart=on-failure
 RestartSec=3s
 NoNewPrivileges=yes

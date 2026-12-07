@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -26,6 +27,7 @@ import (
 	"time"
 
 	"rf4server/internal/componentupdate"
+	"rf4server/internal/launcherauth"
 
 	_ "modernc.org/sqlite"
 )
@@ -41,13 +43,15 @@ type budgets struct {
 }
 
 type downloadServer struct {
-	files   *os.Root
-	db      *sql.DB
-	limits  budgets
-	rate    int64
-	slots   chan struct{}
-	mu      sync.Mutex
-	clients map[string]int
+	files     *os.Root
+	db        *sql.DB
+	limits    budgets
+	rate      int64
+	verifyKey ed25519.PublicKey
+	origin    string
+	slots     chan struct{}
+	mu        sync.Mutex
+	clients   map[string]int
 }
 
 func main() {
@@ -70,6 +74,8 @@ func run(args []string) error {
 		root := flags.String("root", "/srv/rf4-download", "read-only release directory")
 		cert := flags.String("cert", "", "TLS certificate and chain")
 		key := flags.String("key", "", "TLS private key")
+		issuer := flags.String("ticket-key", "", "gateway Ed25519 public key")
+		origin := flags.String("origin", "", "canonical HTTPS download origin for signed tickets")
 		ticketDay := flags.Int64("ticket-day", 3*gib, "download bytes per ticket per UTC day")
 		siteDay := flags.Int64("site-day", 20*gib, "site download bytes per UTC day")
 		siteMonth := flags.Int64("site-month", 200*gib, "site download bytes per UTC month")
@@ -82,6 +88,19 @@ func run(args []string) error {
 			*siteMonth <= 0 || *speed <= 0 || *concurrency <= 0 {
 			return usage
 		}
+		var verifyKey ed25519.PublicKey
+		var audience string
+		if *issuer != "" || *origin != "" {
+			u, err := componentupdate.HTTPSURL(*origin)
+			if err != nil || (u.Path != "" && u.Path != "/") || *issuer == "" {
+				return errors.New("ticket-key and the canonical HTTPS origin must be configured together")
+			}
+			keyData, err := launcherauth.ReadKey(*issuer)
+			if err != nil {
+				return err
+			}
+			verifyKey, audience = ed25519.PublicKey(keyData), strings.ToLower(u.Host)
+		}
 		db, err := openDB(*database)
 		if err != nil {
 			return err
@@ -93,7 +112,7 @@ func run(args []string) error {
 		}
 		defer files.Close()
 		handler := &downloadServer{files: files, db: db, limits: budgets{*ticketDay, *siteDay, *siteMonth},
-			rate: *speed, slots: make(chan struct{}, *concurrency), clients: make(map[string]int)}
+			rate: *speed, verifyKey: verifyKey, origin: audience, slots: make(chan struct{}, *concurrency), clients: make(map[string]int)}
 		server := &http.Server{Addr: *addr, Handler: handler, ReadHeaderTimeout: 6 * time.Second,
 			IdleTimeout: 25 * time.Second, WriteTimeout: 15 * time.Minute, MaxHeaderBytes: 4096,
 			TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
@@ -141,7 +160,8 @@ func openDB(name string) (*sql.DB, error) {
 	if _, err := db.Exec(`PRAGMA busy_timeout=8000;
 		CREATE TABLE IF NOT EXISTS ticket(label TEXT PRIMARY KEY, digest TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL);
 		CREATE TABLE IF NOT EXISTS usage(scope TEXT NOT NULL, period TEXT NOT NULL, bytes INTEGER NOT NULL,
-			PRIMARY KEY(scope,period));`); err != nil {
+			PRIMARY KEY(scope,period));
+		CREATE TABLE IF NOT EXISTS used_launcher_ticket (id TEXT PRIMARY KEY, expires INTEGER NOT NULL);`); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -170,31 +190,20 @@ func (s *downloadServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+	browser := r.Method == http.MethodPost && launcherauth.LauncherPath.MatchString(r.URL.EscapedPath())
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && !browser {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	now := time.Now().UTC()
-	user, code, ok := r.BasicAuth()
-	var digest string
-	if ok && user == "rf4" && len(code) == 43 {
-		if raw, err := base64.RawURLEncoding.Strict().DecodeString(code); err == nil && len(raw) == 32 {
-			digest = ticketDigest(raw)
-		}
-	}
-	if digest == "" {
-		rejectTicket(w)
-		return
-	}
-	var expires int64
-	err := s.db.QueryRowContext(r.Context(), "SELECT expires FROM ticket WHERE digest=?", digest).Scan(&expires)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && expires <= now.Unix()) {
-		rejectTicket(w)
-		return
-	}
+	scope, once, err := s.authorize(w, r, now, browser)
 	if err != nil {
 		http.Error(w, "download temporarily unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if scope == "" {
+		s.rejectTicket(w)
 		return
 	}
 	name := strings.TrimPrefix(r.URL.Path, "/")
@@ -219,15 +228,19 @@ func (s *downloadServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ranges are disabled", http.StatusRequestedRangeNotSatisfiable)
 		return
 	}
-	if r.Method == http.MethodGet {
+	if r.Method != http.MethodHead {
 		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-		if !s.acquire(digest, ip) {
+		if !s.acquire(scope, ip) {
 			w.Header().Set("Retry-After", "20")
 			http.Error(w, "download concurrency limit reached", http.StatusTooManyRequests)
 			return
 		}
-		defer s.release(digest, ip)
-		ok, err := s.charge(r.Context(), now, digest, info.Size())
+		defer s.release(scope, ip)
+		ok, err := s.charge(r.Context(), now, scope, info.Size(), once)
+		if errors.Is(err, errTicketUsed) {
+			s.rejectTicket(w)
+			return
+		}
 		if err != nil {
 			http.Error(w, "download temporarily unavailable", http.StatusServiceUnavailable)
 			return
@@ -245,13 +258,63 @@ func (s *downloadServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepath.Base(name)))
 	}
 	w.WriteHeader(http.StatusOK)
-	if r.Method == http.MethodGet {
+	if r.Method != http.MethodHead {
 		_ = s.copy(r.Context(), w, file, info.Size())
 	}
 }
 
-func rejectTicket(w http.ResponseWriter) {
-	w.Header().Set("WWW-Authenticate", componentupdate.DownloadChallenge)
+type oneUse struct {
+	id      string
+	expires int64
+}
+
+var errTicketUsed = errors.New("launcher download ticket already consumed")
+
+func (s *downloadServer) authorize(w http.ResponseWriter, r *http.Request, now time.Time, browser bool) (string, oneUse, error) {
+	if token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); browser || bearer {
+		kind, lifetime := launcherauth.Files, launcherauth.FileLife
+		if browser {
+			kind, lifetime = launcherauth.Web, launcherauth.WebLife
+			r.Body = http.MaxBytesReader(w, r.Body, 4096)
+			if err := r.ParseForm(); err != nil {
+				return "", oneUse{}, nil
+			}
+			token = r.PostForm.Get("ticket")
+		} else if launcherauth.LauncherPath.MatchString(r.URL.EscapedPath()) {
+			return "", oneUse{}, nil
+		}
+		c, err := launcherauth.Open(s.verifyKey, token, kind, s.origin, now)
+		if err != nil || c.AccountID <= 0 || c.Until > now.Add(lifetime+10*time.Second).Unix() {
+			return "", oneUse{}, nil
+		}
+		var once oneUse
+		if browser {
+			if c.Path != r.URL.Path || !launcherauth.ValidID(c.ID) {
+				return "", oneUse{}, nil
+			}
+			once = oneUse{c.ID, c.Until}
+		}
+		return "account:" + strconv.FormatInt(c.AccountID, 10), once, nil
+	}
+	user, code, ok := r.BasicAuth()
+	if !ok || user != "rf4" || !launcherauth.ValidID(code) {
+		return "", oneUse{}, nil
+	}
+	raw, _ := base64.RawURLEncoding.DecodeString(code)
+	digest := ticketDigest(raw)
+	var expires int64
+	err := s.db.QueryRowContext(r.Context(), "SELECT expires FROM ticket WHERE digest=?", digest).Scan(&expires)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && expires <= now.Unix()) {
+		return "", oneUse{}, nil
+	}
+	return digest, oneUse{}, err
+}
+
+func (s *downloadServer) rejectTicket(w http.ResponseWriter) {
+	w.Header().Add("WWW-Authenticate", componentupdate.DownloadChallenge)
+	if len(s.verifyKey) != 0 {
+		w.Header().Add("WWW-Authenticate", launcherauth.Challenge)
+	}
 	http.Error(w, "valid download ticket required", http.StatusUnauthorized)
 }
 
@@ -285,12 +348,28 @@ func (s *downloadServer) release(token, ip string) {
 
 // Reserve the entire response before sending headers. An interrupted transfer
 // keeps its reservation so retries cannot bypass the provider's byte budget.
-func (s *downloadServer) charge(ctx context.Context, now time.Time, token string, size int64) (bool, error) {
+func (s *downloadServer) charge(ctx context.Context, now time.Time, token string, size int64, once oneUse) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
+	if once.id != "" {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM used_launcher_ticket WHERE expires<=?", now.Unix()); err != nil {
+			return false, err
+		}
+		result, err := tx.ExecContext(ctx, "INSERT INTO used_launcher_ticket(id,expires) VALUES(?,?) ON CONFLICT DO NOTHING", once.id, once.expires)
+		if err != nil {
+			return false, err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return false, err
+		}
+		if n == 0 {
+			return false, errTicketUsed
+		}
+	}
 	day, month := now.Format("2006-01-02"), now.Format("2006-01")
 	for _, cap := range []struct {
 		scope, period string

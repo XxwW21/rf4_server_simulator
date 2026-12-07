@@ -36,6 +36,7 @@
         <a href="#main" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>总览</span></a>
         <a href="#profile"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>个人中心</span></a>
         <a href="#local-member"><svg class="icon" aria-hidden="true"><use href="#i-gem"/></svg><span>会员服务</span></a>
+        <a href="#launcher" id="launcher-nav" hidden><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span>启动器下载</span></a>
         <span class="nav-caption nav-caption-secondary">资讯与帮助</span>
         <a href="#notices"><svg class="icon" aria-hidden="true"><use href="#i-news"/></svg><span>公告</span></a>
         <a href="#help"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg><span>使用帮助</span></a>
@@ -95,6 +96,16 @@
           </dl>
         </section>
 
+        <section class="panel full-panel" id="launcher" aria-labelledby="launcher-heading" hidden>
+          <div class="panel-header"><h2 id="launcher-heading">启动器和设备授权</h2></div>
+          <div id="launcher-pair" hidden>
+            <p id="launcher-pair-description"></p>
+            <button class="button button-primary" id="launcher-confirm" type="button">确认授权</button>
+          </div>
+          <button class="button button-outline" id="launcher-download" type="button">下载启动器</button>
+          <div class="local-plans" id="launcher-devices"></div>
+          <p class="status" id="launcher-message" role="status"></p>
+        </section>
         <section class="panel full-panel" id="local-member" aria-labelledby="membership-title">
           <div class="panel-header"><span class="panel-icon lavender"><svg class="icon" aria-hidden="true"><use href="#i-gem"/></svg></span><h2 id="membership-title">高级会员</h2></div>
           <p class="panel-copy">使用游戏金币开通会员，享受鱼获经验 +100%。</p>

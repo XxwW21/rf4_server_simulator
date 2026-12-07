@@ -12,11 +12,13 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lxn/walk"
 	ui "github.com/lxn/walk/declarative"
 
 	"rf4server/internal/componentupdate"
+	"rf4server/internal/launcherauth"
 )
 
 type downloadTicket struct {
@@ -27,12 +29,15 @@ type downloadTicket struct {
 // The downloader passes only origin-scoped Basic credentials to its HTTPS
 // transport. Request URLs and normal launcher logs never contain the ticket.
 type downloadAuth struct {
-	base  http.RoundTripper
-	path  string
-	owner *walk.MainWindow
+	base     http.RoundTripper
+	path     string
+	owner    *walk.MainWindow
+	portal   *http.Client
+	progress func(string)
 
 	mu     sync.Mutex
 	ticket *downloadTicket
+	grant  launcherauth.Grant
 }
 
 func (a *downloadAuth) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -43,27 +48,42 @@ func (a *downloadAuth) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	host := strings.ToLower(origin.Host)
-	if a.ticket == nil {
-		a.ticket = &downloadTicket{}
-		if encrypted, err := os.ReadFile(a.path); err == nil && len(encrypted) <= 4096 {
-			if plain, err := (dpapiProtector{}).Unprotect(encrypted); err == nil {
-				_ = json.Unmarshal(plain, a.ticket)
-			}
-		}
-	}
-	do := func(token string) (*http.Response, error) {
+	send := func(basic, bearer string) (*http.Response, error) {
 		request := req.Clone(req.Context())
 		request.Header.Del("Authorization")
-		if token != "" {
-			request.SetBasicAuth("rf4", token)
+		if bearer != "" {
+			request.Header.Set("Authorization", "Bearer "+bearer)
+		} else if basic != "" {
+			request.SetBasicAuth("rf4", basic)
 		}
 		return a.base.RoundTrip(request)
 	}
-	token := ""
-	if a.ticket.Origin == host && validDownloadTicket(a.ticket.Token) {
-		token = a.ticket.Token
+	if a.grant.Origin == host && a.grant.Expires > time.Now().Add(15*time.Second).Unix() {
+		return send("", a.grant.Ticket)
 	}
-	resp, err := do(token)
+	resp, err := send("", "")
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		return resp, err
+	}
+	for _, value := range resp.Header.Values("WWW-Authenticate") {
+		if value == launcherauth.Challenge && a.portal != nil {
+			_ = resp.Body.Close()
+			grant, err := a.accountTicket(req.Context(), host)
+			if err != nil {
+				return nil, err
+			}
+			a.grant = grant
+			return send("", grant.Ticket)
+		}
+	}
+	if a.ticket == nil {
+		a.ticket = &downloadTicket{}
+		loadDownloadCredential(a.path, a.ticket)
+	}
+	if a.ticket.Origin == host && validDownloadTicket(a.ticket.Token) {
+		_ = resp.Body.Close()
+		resp, err = send(a.ticket.Token, "")
+	}
 	if err != nil || resp.StatusCode != http.StatusUnauthorized ||
 		resp.Header.Get("WWW-Authenticate") != componentupdate.DownloadChallenge {
 		return resp, err
@@ -73,10 +93,10 @@ func (a *downloadAuth) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err = do(newToken)
+	resp, err = send(newToken, "")
 	if err == nil && resp.StatusCode == http.StatusOK {
 		a.ticket = &downloadTicket{Origin: host, Token: newToken}
-		a.saveTicket()
+		saveDownloadCredential(a.path, a.ticket)
 	}
 	return resp, err
 }
@@ -89,8 +109,16 @@ func validDownloadTicket(raw string) bool {
 	return err == nil && len(token) == 32
 }
 
-func (a *downloadAuth) saveTicket() {
-	data, err := json.Marshal(a.ticket)
+func loadDownloadCredential(path string, out any) {
+	if encrypted, err := os.ReadFile(path); err == nil && len(encrypted) <= 4096 {
+		if plain, err := (dpapiProtector{}).Unprotect(encrypted); err == nil {
+			_ = json.Unmarshal(plain, out)
+		}
+	}
+}
+
+func saveDownloadCredential(path string, value any) {
+	data, err := json.Marshal(value)
 	if err != nil {
 		return
 	}
@@ -98,14 +126,14 @@ func (a *downloadAuth) saveTicket() {
 	if err != nil {
 		return
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(a.path), ".download-ticket-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".download-ticket-*")
 	if err != nil {
 		return
 	}
 	defer os.Remove(tmp.Name())
 	_, writeErr := tmp.Write(encrypted)
 	if errors.Join(writeErr, tmp.Close()) == nil {
-		_ = os.Rename(tmp.Name(), a.path)
+		_ = os.Rename(tmp.Name(), path)
 	}
 }
 

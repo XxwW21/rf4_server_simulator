@@ -45,7 +45,7 @@ var RuntimeTables = []string{
 	"fish_zone", "fish_zone_fish",
 	// 游戏账号与 IP 绑定：管理后台开号、Portal 认证写入、网关登录闸门读取，
 	// 属运行时授权状态（同 admin_user 先例），不进玩家存档。
-	"account", "account_binding", "registration_code",
+	"account", "account_binding", "registration_code", "launcher_device",
 	// 生态编辑器：手涂鱼群/水域/热点、活跃度快照、权重刻度与热点倍率真源。
 	"fish_paint", "brush_weight_preset", "fish_active_zone", "fish_water_mask",
 	"fish_global_zone_points", "fish_active_boost",

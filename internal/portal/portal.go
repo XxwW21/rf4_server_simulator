@@ -40,6 +40,7 @@ type Server struct {
 	sprays        map[string]ipSprayWindow
 	mux           *http.ServeMux
 	registrations chan struct{}
+	launchers     *launcherAccess
 }
 
 // ipSprayWindow 来源 IP 级失败总量窗口（与用户名无关）。
@@ -99,6 +100,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "same-origin")
+	w.Header().Set("X-Frame-Options", "DENY")
 	if s.resolve == nil && r.TLS == nil {
 		fail(w, http.StatusForbidden, "请使用 HTTPS 访问个人中心")
 		return
@@ -130,8 +132,13 @@ func fail(w http.ResponseWriter, code int, message string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 }
 
-func (s *Server) sessionMode(w http.ResponseWriter, _ *http.Request) {
-	write(w, map[string]bool{"accountRequired": s.resolve == nil})
+func (s *Server) sessionMode(w http.ResponseWriter, r *http.Request) {
+	mode := map[string]bool{"accountRequired": s.resolve == nil}
+	if s.launchers != nil {
+		mode["launcherDownloads"] = true
+		_, mode["browserSession"] = s.sessionFor(s.sessionToken(r), remoteHost(r))
+	}
+	write(w, mode)
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -237,6 +244,9 @@ func (s *Server) accountLogin(w http.ResponseWriter, r *http.Request) {
 		fail(w, serr.code, serr.Error())
 		return
 	}
+	if s.launchers != nil && r.TLS != nil {
+		s.setBrowserSession(w, token, 3600)
+	}
 	write(w, map[string]any{"token": token, "uid": acc.Userid})
 }
 
@@ -324,16 +334,46 @@ func (s *Server) verifyAccount(r *http.Request, username, password string, gameL
 	return acc, nil
 }
 
-func (s *Server) identity(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+const browserSessionCookie = "__Host-rf4-portal"
+
+func (s *Server) setBrowserSession(w http.ResponseWriter, token string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{Name: browserSessionCookie, Value: token, Path: "/", Secure: true,
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: maxAge})
+}
+
+func (s *Server) sessionToken(r *http.Request) string {
+	if value := r.Header.Get("Authorization"); value != "" {
+		token, _ := strings.CutPrefix(value, "Bearer ")
+		return token
+	}
+	if s.launchers != nil && r.TLS != nil {
+		if c, err := r.Cookie(browserSessionCookie); err == nil {
+			return c.Value
+		}
+	}
+	return ""
+}
+
+func (s *Server) sessionFor(token, host string) (session, bool) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	value, ok := s.sessions[token]
 	if ok && !time.Now().Before(value.expires) {
 		delete(s.sessions, token)
 		ok = false
 	}
-	s.mu.Unlock()
-	if !ok || (value.host != "" && value.host != remoteHost(r)) {
+	return value, ok && (value.host == "" || value.host == host)
+}
+
+func (s *Server) identity(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	if s.launchers != nil && r.Header.Get("Authorization") == "" && r.Method != "GET" && r.Method != "HEAD" {
+		if r.Header.Get("Origin") != "https://"+r.Host {
+			fail(w, 403, "请求来源无效")
+			return 0, false
+		}
+	}
+	value, ok := s.sessionFor(s.sessionToken(r), remoteHost(r))
+	if !ok {
 		fail(w, 401, "请重新登录个人中心")
 		return 0, false
 	}
@@ -345,9 +385,14 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	delete(s.sessions, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	delete(s.sessions, s.sessionToken(r))
+	if s.launchers != nil {
+		if c, err := r.Cookie(browserSessionCookie); err == nil && c.Value == s.sessionToken(r) {
+			s.setBrowserSession(w, "", -1)
+		}
+	}
 	s.mu.Unlock()
-	write(w, map[string]bool{"ok": true})
+	write(w, map[string]any{"ok": true})
 }
 
 func (s *Server) profile(w http.ResponseWriter, r *http.Request) {

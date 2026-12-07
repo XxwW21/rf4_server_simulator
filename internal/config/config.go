@@ -65,6 +65,9 @@ type Gateway struct {
 	TransportKeepaliveSec float64 `yaml:"transport_keepalive_sec"` // 4 字节零帧保活间隔
 
 	LauncherUpdateManifestURL string `yaml:"launcher_update_manifest_url"`
+	LauncherTicketKeyFile     string `yaml:"launcher_ticket_key_file"`
+	LauncherDownloadFile      string `yaml:"launcher_download_file"`
+	LauncherPortalURL         string `yaml:"launcher_portal_url"`
 
 	Tunnel Tunnel `yaml:"tunnel"`
 

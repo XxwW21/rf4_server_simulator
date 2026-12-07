@@ -226,6 +226,15 @@ go run ./cmd/rf4patch publish -key $signingKey -previous $previousComponents -ne
 - 使用 `/etc/rf4download/limits.env` 设置并发、速率和流量上限，按 systemd 单元中的变量名填写，单位为字节。按 UTC 自然日和自然月计算，发送前预留完整响应体大小。中断的下载也计入预算。
 - 证书换发后让 systemd 重新读取 TLS 凭据。签名清单到期前使用新的发布号签发并发布。
 
+#### 个人中心授权下载
+
+生成单独的 Ed25519 授权密钥。使用 `rf4patch keygen -key <路径>`，把私钥放在正式网关可读的私有目录，只给下载站公钥。清单签名密钥继续保存在发版工作站。
+
+- 配置网关的 `launcher_ticket_key_file`、`launcher_download_file` 和 `launcher_portal_url`。个人中心地址使用玩家浏览器已访问的 HTTPS 入口，路径为 `/portal/`。先在下载站安装同名 EXE，再启用入口。
+- 在下载站服务的 `limits.env` 加入 `RF4_DOWNLOAD_TICKET_KEY` 和 `RF4_DOWNLOAD_ORIGIN`，分别填写公钥路径和 HTTPS 站点（含非默认端口）。重启下载站后，现有口令与账号票据均可使用。
+- 玩家可在个人中心查看和撤销设备。撤销立即阻止该设备续签，已签发的组件票据最多剩余十分钟。管理员可以将玩家库对应 `launcher_device` 记录的 `revoked` 置为 `1`，按 `account_id` 和设备标识限制范围。
+- 一次性浏览器票据随表单发送，组件票据随授权请求头发送。每个账号的 EXE 和组件下载共享同一份账号日配额。
+
 ### 生产发布与回滚保留
 
 对使用 systemd 和 `/opt/rf4server` 的生产主机，将 [生产发布入口](../tools/production_rollout.py) 安装为 `/usr/local/sbin/rf4-production-rollout`，属主为 root，权限为 0755。

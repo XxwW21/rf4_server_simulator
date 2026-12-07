@@ -67,7 +67,7 @@ func checkComponentUpdates(ctx context.Context, dir, stateDir, gamePath string, 
 	}
 	defer transport.CloseIdleConnections()
 	cdn := &http.Client{Timeout: 15 * time.Minute, Transport: &downloadAuth{
-		base: transport, path: filepath.Join(stateDir, "download-ticket.dat"), owner: owner,
+		base: transport, path: filepath.Join(stateDir, "download-ticket.dat"), owner: owner, portal: direct, progress: progress,
 	}}
 	var required []string
 	if onlineOnly == "1" {

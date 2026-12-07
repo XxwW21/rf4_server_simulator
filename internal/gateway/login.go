@@ -143,6 +143,12 @@ func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metr
 	s.handler = http.HandlerFunc(s.handleLogin)
 	if storage, ok := store.(*SQLiteStore); ok {
 		accountPortal := portal.New(storage.DB, deviceIdentity)
+		if cfg.LauncherTicketKeyFile != "" {
+			if err := accountPortal.ConfigureLauncher(cfg.LauncherTicketKeyFile, cfg.LauncherUpdateManifestURL,
+				cfg.LauncherDownloadFile, cfg.LauncherPortalURL); err != nil {
+				return nil, fmt.Errorf("配置启动器账号授权: %w", err)
+			}
+		}
 		if cfg.NativeGameLogin {
 			s.nativeAccount = accountPortal
 		}
