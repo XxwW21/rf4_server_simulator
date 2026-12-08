@@ -586,6 +586,7 @@ func (s *Server) consumeBaitEvent(ctx context.Context, uid int64, rod, event str
 	if cast {
 		kind = "bait_cast"
 	}
+	wearMultiplier := s.equipmentWearMultiplier()
 	tx, err := beginEconomyTx(ctx, s.DB)
 	if err != nil {
 		return out, err
@@ -653,6 +654,7 @@ func (s *Server) consumeBaitEvent(ctx context.Context, uid int64, rod, event str
 			return out, fmt.Errorf("挂载饵料已用尽")
 		}
 		if !consumed {
+			wear *= wearMultiplier
 			if wear == 0 {
 				continue
 			}

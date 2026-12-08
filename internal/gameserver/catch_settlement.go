@@ -48,6 +48,10 @@ func (s *Server) prepareCatchWear(ctx context.Context, uid int64, rigGUID string
 	if rigGUID == "" {
 		return nil, nil
 	}
+	multiplier := s.equipmentWearMultiplier()
+	if multiplier == 0 {
+		return nil, nil
+	}
 	var out []catchWear
 	seen := map[string]bool{}
 	add := func(guid, key string, slot, ordinal int64) error {
@@ -65,7 +69,7 @@ func (s *Server) prepareCatchWear(ctx context.Context, uid int64, rigGUID string
 		if row != nil && row.UID != uid {
 			return fmt.Errorf("钓组物品不属于当前玩家")
 		}
-		amount := wearPerCatch[key]
+		amount := wearPerCatch[key] * multiplier
 		if row == nil || amount <= 0 || row.Durability <= 0 {
 			return nil
 		}

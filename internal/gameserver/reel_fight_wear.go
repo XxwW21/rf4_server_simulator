@@ -257,6 +257,14 @@ func (s *Server) leaderStressWearPerSec() float64 {
 	return v
 }
 
+func (s *Server) equipmentWearMultiplier() float64 {
+	pct := s.tunableF("equipment_wear_pct", 100)
+	if math.IsNaN(pct) || pct < 0 || pct > 100 {
+		return 1
+	}
+	return pct / 100
+}
+
 // fightWearStreamIntervalSeconds 是搏鱼中受力账中途落库/下发的节流间隔秒数，
 // 对齐官服搏鱼 4/22 帧节奏（~2s/帧）。
 const fightWearStreamIntervalSeconds = 2.0
@@ -398,8 +406,7 @@ func (s *Server) recordFightReelLoad(ctx *Ctx) {
 	if hasPrevious {
 		s.applyFightReelWear(s.dbCtx(), uid, previous, "14/8", true)
 	}
-	if doFlush {
-		s.applyFightReelWear(s.dbCtx(), uid, flush, "14/8", false)
+	if doFlush && s.applyFightReelWear(s.dbCtx(), uid, flush, "14/8", false) {
 		s.pushFightWearComponents(uid, flush)
 	}
 }
@@ -433,11 +440,13 @@ func (s *Server) applyFightReelWear(ctx context.Context, uid int64, w fightReelW
 	if s == nil || s.DB == nil {
 		return false
 	}
-	if !s.resolveFightReelGUID(ctx, &w) {
+	multiplier := s.equipmentWearMultiplier()
+	if multiplier == 0 || !s.resolveFightReelGUID(ctx, &w) {
 		return false
 	}
-	slipWear := clampUnit(w.SlipWear)
+	slipWear := clampUnit(w.SlipWear * multiplier)
 	counts := w.partCounts()
+	counts.StressSecs *= multiplier // 日志仍使用 w 中的真实受力秒数。
 	if slipWear <= 0 && counts.StressSecs <= 0 {
 		return false
 	}

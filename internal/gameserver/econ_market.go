@@ -1996,6 +1996,10 @@ func (s *Server) wearRigForCatch(ctx context.Context, rigGUID string) {
 	if rigGUID == "" || s.DB == nil {
 		return
 	}
+	multiplier := s.equipmentWearMultiplier()
+	if multiplier == 0 {
+		return
+	}
 	comps, err := s.DB.ListRigComponents(ctx, rigGUID)
 	if err != nil {
 		return
@@ -2008,7 +2012,7 @@ func (s *Server) wearRigForCatch(ctx context.Context, rigGUID string) {
 		if !ok {
 			key = "default"
 		}
-		amount := wearPerCatch[key]
+		amount := wearPerCatch[key] * multiplier
 		if amount <= 0 {
 			continue
 		}
