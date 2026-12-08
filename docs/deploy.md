@@ -219,7 +219,7 @@ go run ./cmd/rf4patch publish -key $signingKey -previous $previousComponents -ne
 
 #### 轻量启动器与鉴权下载站
 
-使用 `tools/package-rf4login.ps1 -Lightweight -ServerCertificate <网关证书>` 打包。轻量版内置脚本与验签公钥，运行时和装备资源从签名清单下载。首次安装要求 4.0.25034 客户端及独立的下载口令。口令绑定下载站，本机由 Windows DPAPI 加密保存。
+使用 `tools/package-rf4login.ps1 -Lightweight -ServerCertificate <网关证书>` 打包。轻量版内置启动程序、网关证书和验签公钥。脚本、运行时、装备和场景补丁均从签名清单获取。首次运行需要 4.0.25034 客户端，并由个人中心授权设备下载。已安装的组件通过校验后可直接复用。
 
 下载站可使用 `cmd/rf4download` 和 [systemd 单元](../deploy/rf4download.service)。使用有效 TLS 证书；将签名清单和组件放在 `/srv/rf4-download`，将打包好的 EXE 放在该目录的 `launchers/`。先发布组件，最后原子更新签名清单。使用 `-previous` 传入上一版的已校验基础资源，完整组件始终作为回退。签名私钥留在发版工作站。
 

@@ -207,9 +207,15 @@ func TestRefreshSignedOptionalComponent(t *testing.T) {
 	must(t, json.Unmarshal(envelope.Payload, &manifest))
 	manifest.OptionalComponents = manifest.Components[1:]
 	manifest.Components = manifest.Components[:1]
+	legacy := manifest
+	legacy.OptionalComponents = nil
+	oldRelease, err := Sign(legacy, key)
+	must(t, err)
+	manifest.Revision = 2
 	raw, err = Sign(manifest, key)
 	must(t, err)
-	must(t, os.WriteFile(filepath.Join(release, "manifest.json"), raw, 0o600))
+	manifestPath := filepath.Join(release, "manifest.json")
+	must(t, os.WriteFile(manifestPath, oldRelease, 0o600))
 
 	var sceneRequests atomic.Int32
 	sceneBlob := "/blobs/" + manifest.OptionalComponents[0].Full.SHA256 + ".gz"
@@ -242,7 +248,19 @@ func TestRefreshSignedOptionalComponent(t *testing.T) {
 		t.Fatal("a launcher without scene support must skip the optional scene")
 	}
 	sceneTarget := filepath.Join(StateDir, "patch", "lucky_junction.zip")
-	options.Targets[sceneID] = sceneTarget
+	light := options
+	light.Targets = map[string]string{baseID: baseID, sceneID: sceneTarget}
+	light.Required = []string{baseID, sceneID}
+	if cached, err := Refresh(t.Context(), dir, light); err == nil || len(cached.Components) != 0 {
+		t.Fatal("an incomplete old cache cannot start the lightweight launcher")
+	}
+	must(t, os.WriteFile(manifestPath, raw, 0o600))
+	legacyInstalled, err := Refresh(t.Context(), t.TempDir(), options)
+	must(t, err)
+	if len(legacyInstalled.Components) != 1 || sceneRequests.Load() != 0 {
+		t.Fatal("a legacy launcher must ignore the optional scene in the new manifest")
+	}
+	options = light
 	installed, err = Refresh(t.Context(), dir, options)
 	must(t, err)
 	got, err := os.ReadFile(filepath.Join(dir, sceneTarget))

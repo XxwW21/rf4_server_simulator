@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,11 +27,10 @@ import (
 
 // Only the release verification key is linked into the launcher.
 var embeddedComponentPublicKey string
-var onlineOnly string
 
 func checkComponentUpdates(ctx context.Context, dir, stateDir, gamePath string, pool *x509.CertPool, owner *walk.MainWindow, progress func(string)) (map[string][]byte, map[string]bool, []byte, error) {
 	if embeddedComponentPublicKey == "" {
-		if onlineOnly == "1" {
+		if onlineOnly {
 			return nil, nil, nil, errors.New("轻量启动器缺少组件签名公钥")
 		}
 		return nil, nil, nil, nil
@@ -41,7 +41,7 @@ func checkComponentUpdates(ctx context.Context, dir, stateDir, gamePath string, 
 	}
 	assembly, err := fileSHA256(filepath.Join(dir, "GameAssembly.dll"))
 	if err != nil || assembly != supportedEquipmentAssembly {
-		if onlineOnly == "1" {
+		if onlineOnly {
 			return nil, nil, nil, errors.New("在线组件需要完整的 4.0.25034 客户端")
 		}
 		return nil, nil, nil, nil
@@ -50,7 +50,7 @@ func checkComponentUpdates(ctx context.Context, dir, stateDir, gamePath string, 
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if onlineOnly == "1" {
+	if onlineOnly {
 		if err := checkGameClosed(gamePath); err != nil {
 			return nil, nil, nil, err
 		}
@@ -70,12 +70,11 @@ func checkComponentUpdates(ctx context.Context, dir, stateDir, gamePath string, 
 		base: transport, path: filepath.Join(stateDir, "download-ticket.dat"), owner: owner, portal: direct, progress: progress,
 	}}
 	var required []string
-	if onlineOnly == "1" {
+	if onlineOnly {
 		for id := range targets {
-			if !strings.HasPrefix(id, "patch/") {
-				required = append(required, id)
-			}
+			required = append(required, id)
 		}
+		slices.Sort(required)
 	}
 	manifest, err := componentupdate.Refresh(ctx, dir, componentupdate.Options{
 		Key: ed25519.PublicKey(key), Assembly: assembly, Targets: targets, Required: required,
@@ -98,7 +97,7 @@ func checkComponentUpdates(ctx context.Context, dir, stateDir, gamePath string, 
 		if errors.Is(err, componentupdate.ErrRecovery) || ctx.Err() != nil {
 			return nil, nil, nil, err
 		}
-		if onlineOnly == "1" && len(manifest.Components) == 0 {
+		if onlineOnly && len(manifest.Components) == 0 {
 			return nil, nil, nil, fmt.Errorf("首次运行需要下载启动组件：%w", err)
 		}
 		progress("本次组件更新未完成，继续使用本地组件：" + err.Error())
@@ -145,15 +144,15 @@ func componentTargets() (map[string]string, error) {
 	for _, name := range amethystPaths {
 		targets[name] = filepath.FromSlash(name)
 	}
-	entries, err := storePatchAssets.ReadDir(".")
-	if err != nil {
-		return nil, err
+	addPatchTarget := func(name string) {
+		targets["patch/"+name] = filepath.Join(componentupdate.StateDir, "patch", name)
 	}
-	for _, item := range entries {
-		name := item.Name()
-		if !item.IsDir() && (strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".json")) {
-			targets["patch/"+name] = filepath.Join(componentupdate.StateDir, "patch", name)
-		}
+	addPatchTarget(storePatchEntry)
+	for _, name := range storePatchScripts {
+		addPatchTarget(name)
+	}
+	for _, catalog := range storePatchCatalogs {
+		addPatchTarget(catalog.name)
 	}
 	return targets, nil
 }

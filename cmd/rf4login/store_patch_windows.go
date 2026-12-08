@@ -12,7 +12,6 @@ import (
 	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
-	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -34,10 +33,35 @@ import (
 	"rf4server/internal/componentupdate"
 )
 
-//go:embed store_patch.js gift_pond.js bounty_fish.js fish_display_hud.js lucky_bag_*.js profile_nickname.js player_presence_*.js player_presence_*_assets.json patchpayload
-var storePatchAssets embed.FS
-
 const storePatchFolder = "RF4补丁包"
+const storePatchEntry = "store_patch.js"
+
+var storePatchScripts = []string{
+	"lucky_bag_confirm.js",
+	"lucky_bag_result.js",
+	"gift_pond.js",
+	"bounty_fish.js",
+	"fish_display_hud.js",
+	"profile_nickname.js",
+	"player_presence_patch.js", "player_presence_motion.js", "player_presence_animation.js",
+	"player_presence_visuals.js", "player_presence_rods.js", "player_presence_objects.js",
+	"player_presence_nameplates.js",
+	"player_presence_map_markers.js", "player_presence_minimap.js", "player_presence_paper_map.js",
+	"player_presence_marine_boats.js", "player_presence_land_vehicles.js",
+	"player_presence_placed_rods.js", "player_presence_ground_stakes.js",
+	"player_presence_fishing.js", "player_presence_fishing_source.js",
+	"player_presence_tools.js", "player_presence_held_rack.js", "player_presence_landing_tools.js",
+	"player_presence_reels.js", "player_presence_bobbers.js", "player_presence_terminal.js",
+}
+
+var storePatchCatalogs = []struct{ name, variable string }{
+	{"player_presence_rod_assets.json", "presenceRodAssets"},
+	{"player_presence_rod_guide_assets.json", "presenceRodGuideAssets"},
+	{"player_presence_fish_assets.json", "presenceFishAssets"},
+	{"player_presence_reel_assets.json", "presenceReelAssets"},
+	{"player_presence_terminal_assets.json", "presenceTerminalAssets"},
+	{"player_presence_marine_boat_assets.json", "presenceMarineBoatAssets"},
+}
 
 type storePatch struct {
 	helper, script    string
@@ -103,41 +127,18 @@ func prepareStorePatch(gamePath string, online map[string][]byte, installed map[
 		}
 		return storePatchAssets.ReadFile(name)
 	}
-	script, err := readPatch("store_patch.js")
+	script, err := readPatch(storePatchEntry)
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range []string{
-		"lucky_bag_confirm.js",
-		"lucky_bag_result.js",
-		"gift_pond.js",
-		"bounty_fish.js",
-		"fish_display_hud.js",
-		"profile_nickname.js",
-		"player_presence_patch.js", "player_presence_motion.js", "player_presence_animation.js",
-		"player_presence_visuals.js", "player_presence_rods.js", "player_presence_objects.js",
-		"player_presence_nameplates.js",
-		"player_presence_map_markers.js", "player_presence_minimap.js", "player_presence_paper_map.js",
-		"player_presence_marine_boats.js", "player_presence_land_vehicles.js",
-		"player_presence_placed_rods.js", "player_presence_ground_stakes.js",
-		"player_presence_fishing.js", "player_presence_fishing_source.js",
-		"player_presence_tools.js", "player_presence_held_rack.js", "player_presence_landing_tools.js",
-		"player_presence_reels.js", "player_presence_bobbers.js", "player_presence_terminal.js",
-	} {
+	for _, name := range storePatchScripts {
 		source, err := readPatch(name)
 		if err != nil {
 			return nil, err
 		}
 		script = bytes.Join([][]byte{script, source}, []byte{'\n'})
 	}
-	for _, entry := range []struct{ name, variable string }{
-		{"player_presence_rod_assets.json", "presenceRodAssets"},
-		{"player_presence_rod_guide_assets.json", "presenceRodGuideAssets"},
-		{"player_presence_fish_assets.json", "presenceFishAssets"},
-		{"player_presence_reel_assets.json", "presenceReelAssets"},
-		{"player_presence_terminal_assets.json", "presenceTerminalAssets"},
-		{"player_presence_marine_boat_assets.json", "presenceMarineBoatAssets"},
-	} {
+	for _, entry := range storePatchCatalogs {
 		catalog, err := readPatch(entry.name)
 		if err != nil {
 			return nil, err

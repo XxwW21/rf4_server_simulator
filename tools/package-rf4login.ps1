@@ -40,6 +40,7 @@ if (-not $BundledOnly -and -not $ComponentUpdatePublicKey) {
     if (Test-Path -LiteralPath $defaultKey) { $ComponentUpdatePublicKey = $defaultKey }
 }
 $componentKeyFlag = ''
+$buildTags = @()
 if ($ComponentUpdatePublicKey) {
     $publicPath = (Resolve-Path -LiteralPath $ComponentUpdatePublicKey).Path
     $public = [IO.File]::ReadAllText($publicPath).Trim()
@@ -56,7 +57,7 @@ if ($Lightweight) {
     if ($EquipmentAssetDirectory -or $AmethystPatch -or $StorePatchRuntimeDirectory) {
         throw 'Publish equipment and the runtime as online components for the lightweight launcher.'
     }
-    $componentKeyFlag += ' -X main.onlineOnly=1'
+    $buildTags = @('-tags', 'rf4loginlightweight')
 } else {
     if (-not $EquipmentAssetDirectory) { throw 'Supply the equipment resource directory.' }
     $assetDirectory = (Resolve-Path -LiteralPath $EquipmentAssetDirectory).Path
@@ -137,7 +138,7 @@ try {
     $env:GOOS = 'windows'
     $env:GOARCH = 'amd64'
     $env:CGO_ENABLED = '0'
-    go build -trimpath -ldflags "-s -w -H windowsgui -X main.embeddedServerCA=$encoded$componentKeyFlag" -o $temporaryLauncher ./cmd/rf4login
+    go build -trimpath @buildTags -ldflags "-s -w -H windowsgui -X main.embeddedServerCA=$encoded$componentKeyFlag" -o $temporaryLauncher ./cmd/rf4login
     if ($LASTEXITCODE) { throw 'Launcher build failed.' }
 
     if (-not $Lightweight) {

@@ -61,7 +61,7 @@ func Refresh(ctx context.Context, dir string, options Options) (Manifest, error)
 	}
 	var installed Manifest
 	if current != nil {
-		installed, err = verifyRelease(current, options)
+		installed, err = verify(current, options.Key, options.Assembly, options.Targets)
 		if err != nil {
 			return empty, err
 		}
@@ -78,6 +78,9 @@ func Refresh(ctx context.Context, dir string, options Options) (Manifest, error)
 	}
 	if errors.Is(err, ErrRecovery) || ctx.Err() != nil {
 		return empty, err
+	}
+	if missing := requireComponents(installed, options.Required); missing != nil {
+		return empty, errors.Join(err, missing)
 	}
 	for _, c := range installed.Components {
 		path := options.Targets[c.ID]
@@ -124,19 +127,26 @@ func fetchManifest(ctx context.Context, options Options) (*url.URL, []byte, Mani
 
 func verifyRelease(raw []byte, options Options) (Manifest, error) {
 	m, err := verify(raw, options.Key, options.Assembly, options.Targets)
-	if err != nil || len(options.Required) == 0 {
+	if err != nil {
 		return m, err
+	}
+	return m, requireComponents(m, options.Required)
+}
+
+func requireComponents(m Manifest, required []string) error {
+	if len(required) == 0 {
+		return nil
 	}
 	seen := make(map[string]bool, len(m.Components))
 	for _, c := range m.Components {
 		seen[c.ID] = true
 	}
-	for _, id := range options.Required {
+	for _, id := range required {
 		if !seen[id] {
-			return Manifest{}, fmt.Errorf("更新清单缺少必需组件 %s", id)
+			return fmt.Errorf("更新清单缺少必需组件 %s", id)
 		}
 	}
-	return m, nil
+	return nil
 }
 
 func checkRevision(next, current Manifest, raw, previous []byte) error {
