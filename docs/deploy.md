@@ -215,6 +215,8 @@ go run ./cmd/rf4patch publish -key $signingKey -previous $previousComponents -ne
 
 组件目录使用最终安装文件，例如 `patch/bounty_fish.js` 和 `rf4_x64_Data/Data/reels_reef`。首次发版可省略 `-previous`。后续将上一版最终资源交给 `-previous`，每次提高发布号，并在新版目录保留所有仍由在线更新维护的组件。工具为每个组件生成完整压缩文件，差分更小时也提供差分。先上传同目录下的 `blobs/`，再发布 `manifest.json`。清单过期后，已安装且完整的组件仍可使用。
 
+场景补丁 `patch/lucky_junction.zip` 位于签名清单的 `optional_components`。旧启动器跳过该字段，`v1.3.15` 按组件哈希选择本地已有文件、内置副本或在线下载。续签时保留可选组件列表。回滚时使用更高的发布号和同一组件 ID，并换成反向场景补丁。
+
 #### 轻量启动器与鉴权下载站
 
 使用 `tools/package-rf4login.ps1 -Lightweight -ServerCertificate <网关证书>` 打包。轻量版内置脚本与验签公钥，运行时和装备资源从签名清单下载。首次安装要求 4.0.25034 客户端及独立的下载口令。口令绑定下载站，本机由 Windows DPAPI 加密保存。
