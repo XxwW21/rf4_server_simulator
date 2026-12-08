@@ -50,6 +50,20 @@ test('detailed paths settle exactly on their transmitted geometry', () => {
 });
 
 
+test('a valid held line renders from its sampled tip when the remote rod has no tip', () => {
+  const start = code.indexOf('  function lineFrame(');
+  const end = code.indexOf('  function frameLines(', start);
+  assert.ok(start >= 0 && end > start);
+  const create = vm.runInNewContext(code + '\n(unity, lines) => {\n' +
+    code.slice(start, end) + '\nreturn lineFrame; }', {});
+  const transmitted = [[1, 2, 3], [3, 1, 2], [6, 0, 1]];
+  const drawn = [];
+  const frame = create({}, { create: () => ({}), widths() {}, render: (_, path) => drawn.push(path) });
+  const actor = { remoteLine: receive(null, transmitted, 0) };
+  frame(actor, 0, { state: 'remoteLine', display: 'fishingLine' }, null, null, false);
+  assert.deepEqual(drawn, [transmitted]);
+});
+
 function fishingSourceHarness() {
   const source = fs.readFileSync(path.join(__dirname, 'player_presence_fishing_source.js'), 'utf8');
   // Leave the scene sampling logic intact. Supply the native readers with small in-memory objects.

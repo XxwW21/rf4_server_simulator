@@ -67,6 +67,7 @@ type presenceFishState struct {
 type presenceFishTarget struct {
 	ID     string `json:"id"`
 	Landed bool   `json:"landed,omitempty"`
+	hooked bool
 }
 
 func (e presenceFightEntry) visibleOn(rod string) bool {
@@ -106,7 +107,7 @@ func (s *presenceFishState) target(rod string) *presenceFishTarget {
 	if best.GUID == "" {
 		return nil
 	}
-	return &presenceFishTarget{ID: best.GUID, Landed: best.landed}
+	return &presenceFishTarget{ID: best.GUID, Landed: best.landed, hooked: best.hooked}
 }
 
 func (s *presenceFishState) entryForVisual(rod, fish string) presenceFightEntry {

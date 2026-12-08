@@ -402,15 +402,11 @@ function initializePresenceFishing(bind, klass, assembly, core, animation, unity
         }
       }
       tip = guides.at(-1) ?? (localTip ? toCanonical(localTip) : null);
-      if (placed && (!presenceVector(tip, 3) || presenceLineDistance(tip, state.source[0]) > 6)) {
+      if (!presenceVector(tip, 3) || placed && presenceLineDistance(tip, state.source[0]) > 6) {
+        // The line sample already starts at the fishing set, even if the remote rod is between poses.
         guides = [];
-        tip = state.source[0];
+        tip = placed ? state.source[0] : current[0];
         guideOnly = false;
-      }
-      if (!presenceVector(tip, 3)) {
-        if (actor[section.display]) lines.dispose(actor[section.display]);
-        actor[section.display] = state.tip = state.shown = state.guides = null;
-        return;
       }
     }
     let display = actor[section.display];

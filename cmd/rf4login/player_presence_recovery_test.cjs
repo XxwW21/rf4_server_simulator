@@ -189,6 +189,36 @@ test('the client reports its held fishing rod only to a gateway that advertises 
   assert.equal(h.requests[3].presence.fishingRod, '');
 });
 
+test('a live fish target keeps the held line sampling through the animation gap', async () => {
+  const h = createHarness();
+  const target = { id: 'a'.repeat(32) };
+  const layout = { peers: [{ uid: 2 }], fishingVisuals: true, detailedFishingLines: true };
+  const samples = [];
+  h.unity.fishing = {
+    clearSource() {},
+    sample(_, _origin, _now, options) {
+      samples.push(options.lineVisible);
+      return options.lineVisible ? { line: [[1, 2, 3], [3, 2, 1]] } : undefined;
+    },
+  };
+  h.seed();
+  h.responses.push({ ...layout, fishTarget: target });
+  await h.poll();
+
+  h.advance(500);
+  h.sample();
+  h.responses.push({ ...layout, fishTarget: { ...target, landed: true } });
+  await h.poll();
+  assert.deepEqual(samples, [true]);
+  assert.deepEqual(h.requests[1].presence.fishing.line, [[1, 2, 3], [3, 2, 1]]);
+
+  h.advance(500);
+  h.sample();
+  await h.poll();
+  assert.deepEqual(samples, [true, false]);
+  assert.equal(h.requests[2].presence.fishing, undefined);
+});
+
 test('a disabled gateway route is checked again after a longer delay', async () => {
   const h = createHarness();
   h.seed();

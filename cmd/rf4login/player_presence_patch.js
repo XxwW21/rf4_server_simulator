@@ -639,7 +639,8 @@ function installPlayerPresence(settings, report) {
           }
         }
         let fishing;
-        const lineVisible = Boolean((animation?.parameters?.flags & 1) || tackle.terminal);
+        const fighting = fishTarget === undefined ? activeFight : fishTarget?.id && !fishTarget.landed;
+        const lineVisible = Boolean((animation?.parameters?.flags & 1) || tackle.terminal || fighting);
         if (fishingAllowed && neighbors && unity.fishing && !fishingSamplingFailed && (lineVisible || fishTarget)) {
           try {
             const terminal = tackle.bobber ? [...(tackle.terminal ?? []), tackle.bobber] : tackle.terminal;

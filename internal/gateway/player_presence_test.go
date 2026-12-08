@@ -426,6 +426,16 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 			sample.Fish.Species != "perch" || sample.Fish.Length != .375 || sample.Fish.Scale != 1.2 {
 			t.Fatalf("missing fish visual authorized by the game server: %+v", sample)
 		}
+		strike := wiregen.MustMakeObj("ogcmpcbkgep", nil)
+		second.presenceFish.request(presenceFishTestRequest(t, 2, 14, 11, 1,
+			proto.Guid(rodGUID), proto.Guid(presenceTestFish), strike))
+		noHeldAnimation := strings.Replace(held, `"flags":3`, `"flags":2`, 1)
+		fightLineOnly := withFishing(noHeldAnimation, `,"fishing":{`+line+"}")
+		call(http.MethodPost, "https", secondSecret, fightLineOnly, http.StatusOK)
+		if sample := observer(0); sample == nil || len(sample.Line) != 3 {
+			t.Fatalf("a confirmed fight lost its line during an animation and fish-pose gap: %+v", sample)
+		}
+		call(http.MethodPost, "https", secondSecret, visualPose, http.StatusOK)
 		if sample := observer(72); sample != nil {
 			t.Fatalf("distant observer received a fishing visual: %+v", sample)
 		}
@@ -438,7 +448,6 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 		}
 		// Retaking a placed rod can start reeling before a new cast-preparation reply.
 		presenceFishTestPush(t, &second.presenceFish, presenceTestOtherRod, presenceTestOtherFish, "perch", "", .375)
-		strike := wiregen.MustMakeObj("ogcmpcbkgep", nil)
 		second.presenceFish.request(presenceFishTestRequest(t, 4, 14, 11, 1,
 			proto.Guid(presenceTestOtherRod), proto.Guid(presenceTestOtherFish), strike))
 		otherFish := strings.Replace(visualPose, presenceTestFish, presenceTestOtherFish, 1)
@@ -456,9 +465,16 @@ func TestPlayerPresenceAuthenticatedLifecycle(t *testing.T) {
 		if fishTarget == nil || fishTarget.ID != presenceTestOtherFish || !strings.Contains(lastSnapshot, `"fishingRodInput":true`) {
 			t.Fatalf("native held rod did not select its fish: %s", lastSnapshot)
 		}
-		if sample := observer(0); sample == nil || sample.Fish == nil || sample.Fish.ID != presenceTestOtherFish || len(sample.Line) != 0 {
-			t.Fatalf("observer should see the reclaimed rod's fish without a line bound to the old rod: %+v", sample)
+		if sample := observer(0); sample == nil || sample.Fish == nil || sample.Fish.ID != presenceTestOtherFish || len(sample.Line) != 3 {
+			t.Fatalf("observer lost the reclaimed rod's confirmed fight line: %+v", sample)
 		}
+		second.presenceFish.response(presenceFishTestRequest(t, 5, 14, 15, 1, proto.Guid(presenceTestOtherRod), proto.Guid(presenceTestOtherFish)))
+		if sample := observer(0); sample != nil {
+			t.Fatalf("a fight-bound line survived fish removal without a new pose: %+v", sample)
+		}
+		presenceFishTestPush(t, &second.presenceFish, presenceTestOtherRod, presenceTestOtherFish, "perch", "", .375)
+		second.presenceFish.request(presenceFishTestRequest(t, 6, 14, 11, 1,
+			proto.Guid(presenceTestOtherRod), proto.Guid(presenceTestOtherFish), strike))
 		presenceFishTestPush(t, &second.presenceFish, rodGUID, presenceTestFish, "perch", "", .375)
 		presenceFishTestReport(t, &second.presenceFish, rodGUID, presenceTestFish, 6)
 		call(http.MethodPost, "https", secondSecret, withNativeRod(visualPose, presenceTestOtherRod), http.StatusOK)

@@ -42,10 +42,11 @@ type presenceFishingInput struct {
 
 type presenceFishing struct {
 	presenceFishingLines
-	Fish    *presenceFishVisual `json:"fish,omitempty"`
-	rod     string
-	fishRod string
-	fish    *presenceFishTransform
+	Fish     *presenceFishVisual `json:"fish,omitempty"`
+	rod      string
+	fishRod  string
+	lineFish string
+	fish     *presenceFishTransform
 }
 
 type presenceFishVisual struct {
@@ -193,8 +194,13 @@ func (p *presencePeer) bindFishing(ctx context.Context, db *store.DB, owner *cli
 	fishRod := p.fishVisualRod(rodGUID)
 	hasHeldAnimation := p.Animation != nil && p.Animation.Parameters.Flags&1 != 0
 	hasMountedTerminal := p.Tackle != nil && len(p.Tackle.Terminal) != 0
-	if f.rod == "" || fishRod != rodGUID || !hasHeldAnimation && !hasMountedTerminal {
-		f.presenceFishingLines = presenceFishingLines{}
+	if rodGUID == "" || fishRod != rodGUID || !hasHeldAnimation && !hasMountedTerminal {
+		// A hooked fish on the native held set can outlive the animation flag or a stale equip reply.
+		if target := owner.presenceFish.target(fishRod); target != nil && target.hooked && !target.Landed {
+			f.lineFish = target.ID
+		} else {
+			f.presenceFishingLines = presenceFishingLines{}
+		}
 	}
 	if f.fish != nil {
 		fish := owner.presenceFish.entryForVisual(fishRod, f.fish.ID)
@@ -206,11 +212,15 @@ func (p *presencePeer) bindFishing(ctx context.Context, db *store.DB, owner *cli
 		}
 		f.fish = nil
 	}
+	tackle := p.Tackle
+	if tackle != nil && tackle.rodGUID != fishRod {
+		tackle = nil
+	}
 	if len(f.BelowFloat) != 0 {
-		if p.Tackle == nil || p.Tackle.Bobber == nil {
+		if tackle == nil || tackle.Bobber == nil {
 			f.BelowFloat = nil
 		} else {
-			position := p.Tackle.Bobber.Position
+			position := tackle.Bobber.Position
 			origin := presencePeer{X: position[0], Y: position[1], Z: position[2]}
 			for _, point := range f.BelowFloat {
 				if !validFishingPoint(point, origin, 50) {
@@ -221,10 +231,10 @@ func (p *presencePeer) bindFishing(ctx context.Context, db *store.DB, owner *cli
 		}
 	}
 	if len(f.BottomLeader) != 0 {
-		models := owner.presenceRod.rigModels(ctx, db, p.UID, rodGUID, now, true)
+		models := owner.presenceRod.rigModels(ctx, db, p.UID, fishRod, now, true)
 		var terminal []presenceTerminalPart
-		if p.Tackle != nil {
-			terminal = p.Tackle.Terminal
+		if tackle != nil {
+			terminal = tackle.Terminal
 		}
 		f.bindBottomLeader(models.terminal, terminal)
 	}
@@ -299,7 +309,13 @@ func (p presencePeer) visibleFishing(observer presencePeer, owner *clientSession
 	}
 	held := owner.presenceRod.selectedGUID()
 	lines := &presenceFishingLines{}
-	if held != "" && held == p.Fishing.rod {
+	showLine := held != "" && held == p.Fishing.rod
+	if id := p.Fishing.lineFish; id != "" {
+		rod := p.fishVisualRod(held)
+		fight := owner.presenceFish.entryForVisual(rod, id)
+		showLine = (held == p.Fishing.rod || held == rod) && fight.hooked && !fight.landed
+	}
+	if showLine {
 		lines = p.Fishing.presenceFishingLines.forObserver(observer, observer.GearDetails && observer.TackleDisplay)
 	}
 	fish := p.Fishing.Fish
