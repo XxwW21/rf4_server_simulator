@@ -126,7 +126,7 @@ func startNativeGame(ctx context.Context, dir, stateDir, hostsPath, gamePath str
 		return fmt.Errorf("加载服务器证书: %w", err)
 	}
 	update("正在检查游戏商店补丁…")
-	scripts, equipment, err := checkComponentUpdates(ctx, dir, stateDir, gamePath, pool, owner, update)
+	scripts, equipment, scenePatch, err := checkComponentUpdates(ctx, dir, stateDir, gamePath, pool, owner, update)
 	if err != nil {
 		return err
 	}
@@ -154,6 +154,12 @@ func startNativeGame(ctx context.Context, dir, stateDir, hostsPath, gamePath str
 	}
 	if err := installAmethystPack(ctx, gamePath, update, equipment); err != nil {
 		return fmt.Errorf("安装紫水晶装备资源: %w", err)
+	}
+	if err := installLuckyJunction(ctx, gamePath, scenePatch, update); err != nil {
+		if !errors.Is(err, errResourceBaseMismatch) {
+			return fmt.Errorf("安装挪威海老虎机: %w", err)
+		}
+		logf("保留现有挪威海场景：%v", err)
 	}
 	certPath := filepath.Join(stateDir, "proxy.crt")
 	cert, err := ensureProxyCert(certPath, filepath.Join(stateDir, "proxy.key"))

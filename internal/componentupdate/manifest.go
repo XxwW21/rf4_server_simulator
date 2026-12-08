@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -24,11 +25,12 @@ type Source struct {
 }
 
 type Manifest struct {
-	Schema     int         `json:"schema"`
-	Revision   uint64      `json:"revision"`
-	Assembly   string      `json:"assembly"`
-	Expires    time.Time   `json:"expires"`
-	Components []Component `json:"components"`
+	Schema             int         `json:"schema"`
+	Revision           uint64      `json:"revision"`
+	Assembly           string      `json:"assembly"`
+	Expires            time.Time   `json:"expires"`
+	Components         []Component `json:"components"`
+	OptionalComponents []Component `json:"optional_components,omitempty"`
 }
 
 type Component struct {
@@ -88,6 +90,12 @@ func verify(raw []byte, key ed25519.PublicKey, assembly string, targets map[stri
 	if manifest.Assembly != assembly {
 		return manifest, errors.New("组件清单与当前游戏版本不匹配")
 	}
+	for _, component := range manifest.OptionalComponents {
+		if targets[component.ID] != "" {
+			manifest.Components = append(manifest.Components, component)
+		}
+	}
+	manifest.OptionalComponents = nil
 	for _, component := range manifest.Components {
 		if targets[component.ID] == "" || (strings.HasPrefix(component.ID, "patch/") && component.Size > 4<<20) {
 			return manifest, fmt.Errorf("未知组件 %q", component.ID)
@@ -97,11 +105,11 @@ func verify(raw []byte, key ed25519.PublicKey, assembly string, targets map[stri
 }
 
 func (m Manifest) validate() error {
-	if m.Schema != 1 || m.Revision == 0 || m.Expires.IsZero() || !digestOK(m.Assembly) || len(m.Components) == 0 || len(m.Components) > 128 {
+	if m.Schema != 1 || m.Revision == 0 || m.Expires.IsZero() || !digestOK(m.Assembly) || len(m.Components) == 0 || len(m.Components)+len(m.OptionalComponents) > 128 {
 		return errors.New("组件清单格式无效")
 	}
 	seen := make(map[string]bool)
-	for _, c := range m.Components {
+	for _, c := range slices.Concat(m.Components, m.OptionalComponents) {
 		if c.ID == "" || seen[c.ID] || c.Size <= 0 || c.Size > MaxAsset || !digestOK(c.SHA256) || !c.Full.valid() {
 			return fmt.Errorf("组件 %q 元数据无效", c.ID)
 		}

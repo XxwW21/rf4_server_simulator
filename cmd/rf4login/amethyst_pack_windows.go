@@ -51,6 +51,16 @@ func installAmethystPack(ctx context.Context, gamePath string, status func(strin
 }
 
 func applyAmethystPack(ctx context.Context, gamePath string, payload []byte, status func(string), online ...map[string]bool) error {
+	var installed map[string]bool
+	if len(online) > 0 {
+		installed = online[0]
+	}
+	return applyGameResourcePatch(ctx, gamePath, payload, status, amethystPaths, "紫水晶装备", installed)
+}
+
+var errResourceBaseMismatch = errors.New("补丁与本机资源版本不匹配")
+
+func applyGameResourcePatch(ctx context.Context, gamePath string, payload []byte, status func(string), paths []string, name string, installed map[string]bool) error {
 	archive, err := zip.NewReader(bytes.NewReader(payload), int64(len(payload)))
 	if err != nil {
 		return err
@@ -65,8 +75,8 @@ func applyAmethystPack(ctx context.Context, gamePath string, payload []byte, sta
 	if err != nil {
 		return err
 	}
-	if len(assets) != len(amethystPaths) {
-		return errors.New("紫水晶装备资源清单不完整")
+	if len(assets) != len(paths) {
+		return fmt.Errorf("%s资源清单不完整", name)
 	}
 	dir, err := filepath.EvalSymlinks(filepath.Dir(gamePath))
 	if err != nil {
@@ -79,23 +89,23 @@ func applyAmethystPack(ctx context.Context, gamePath string, payload []byte, sta
 	}
 	var changes []update
 	for i, asset := range assets {
-		if asset.Path != amethystPaths[i] {
-			return fmt.Errorf("紫水晶装备资源清单含未知路径 %q", asset.Path)
+		if asset.Path != paths[i] {
+			return fmt.Errorf("%s资源清单含未知路径 %q", name, asset.Path)
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if len(online) > 0 && online[0][asset.Path] {
+		if installed[asset.Path] {
 			continue
 		}
 		destination := filepath.Join(dir, filepath.FromSlash(asset.Path))
 		resolved, err := filepath.EvalSymlinks(destination)
 		if err != nil || !strings.EqualFold(resolved, destination) {
-			return fmt.Errorf("紫水晶装备资源必须是游戏目录内的普通文件 %s", asset.Path)
+			return fmt.Errorf("%s资源必须是游戏目录内的普通文件 %s", name, asset.Path)
 		}
 		info, err := os.Lstat(destination)
 		if err != nil || !info.Mode().IsRegular() {
-			return fmt.Errorf("读取紫水晶装备基础资源失败 %s", asset.Path)
+			return fmt.Errorf("读取%s基础资源失败 %s", name, asset.Path)
 		}
 		digest, err := fileSHA256(destination)
 		if err != nil {
@@ -106,7 +116,7 @@ func applyAmethystPack(ctx context.Context, gamePath string, payload []byte, sta
 		case asset.Before:
 			changes = append(changes, update{asset: asset, destination: destination})
 		default:
-			return fmt.Errorf("紫水晶装备补丁与本机资源版本不匹配 %s", asset.Path)
+			return fmt.Errorf("%s%w %s", name, errResourceBaseMismatch, asset.Path)
 		}
 	}
 	if len(changes) == 0 {
@@ -115,7 +125,7 @@ func applyAmethystPack(ctx context.Context, gamePath string, payload []byte, sta
 	if err := checkGameClosed(gamePath); err != nil {
 		return err
 	}
-	work, err := os.MkdirTemp(dir, ".rf4-amethyst-")
+	work, err := os.MkdirTemp(dir, ".rf4-resource-")
 	if err != nil {
 		return err
 	}
@@ -127,7 +137,7 @@ func applyAmethystPack(ctx context.Context, gamePath string, payload []byte, sta
 	}()
 	for i := range changes {
 		change := &changes[i]
-		status(fmt.Sprintf("正在安装紫水晶装备资源（%d/%d）", i+1, len(changes)))
+		status(fmt.Sprintf("正在安装%s资源（%d/%d）", name, i+1, len(changes)))
 		change.staged = filepath.Join(work, fmt.Sprintf("new-%d", i))
 		change.backup = filepath.Join(work, fmt.Sprintf("old-%d", i))
 		if err := stageAmethystAsset(ctx, archive, change.asset, change.destination, change.staged); err != nil {
@@ -206,7 +216,7 @@ func stageAmethystAsset(ctx context.Context, archive *zip.Reader, asset amethyst
 			input, bound = bytes.NewReader(literals), int64(len(literals))
 		}
 		if selector < 0 || selector > 1 || offset < 0 || size <= 0 || offset > bound || size > bound-offset {
-			return errors.New("紫水晶装备补丁数据范围无效")
+			return errors.New("资源补丁数据范围无效")
 		}
 		reader := equipmentCopyReader{ctx, io.NewSectionReader(input, offset, size)}
 		if _, err := io.CopyBuffer(out, reader, buf); err != nil {
@@ -214,7 +224,7 @@ func stageAmethystAsset(ctx context.Context, archive *zip.Reader, asset amethyst
 		}
 	}
 	if digest := hex.EncodeToString(hash.Sum(nil)); digest != asset.After {
-		return errors.New("紫水晶装备资源校验失败")
+		return errors.New("资源补丁校验失败")
 	}
 	return target.Close()
 }

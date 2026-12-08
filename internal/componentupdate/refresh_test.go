@@ -187,3 +187,87 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+func TestRefreshSignedOptionalComponent(t *testing.T) {
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	release, source := t.TempDir(), t.TempDir()
+	const baseID, sceneID = "gear", "patch/lucky_junction.zip"
+	base, scene := []byte("gear data"), []byte("signed scene patch")
+	must(t, os.WriteFile(filepath.Join(source, baseID), base, 0o600))
+	must(t, os.MkdirAll(filepath.Join(source, "patch"), 0o700))
+	must(t, os.WriteFile(filepath.Join(source, sceneID), scene, 0o600))
+	assembly := strings.Repeat("c", 64)
+	manifest := Manifest{Schema: 1, Revision: 1, Assembly: assembly, Expires: time.Now().Add(time.Hour)}
+	must(t, Publish(release, "", source, manifest, key))
+	raw, err := os.ReadFile(filepath.Join(release, "manifest.json"))
+	must(t, err)
+	var envelope Envelope
+	must(t, json.Unmarshal(raw, &envelope))
+	must(t, json.Unmarshal(envelope.Payload, &manifest))
+	manifest.OptionalComponents = manifest.Components[1:]
+	manifest.Components = manifest.Components[:1]
+	raw, err = Sign(manifest, key)
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(release, "manifest.json"), raw, 0o600))
+
+	var sceneRequests atomic.Int32
+	sceneBlob := "/blobs/" + manifest.OptionalComponents[0].Full.SHA256 + ".gz"
+	files := http.FileServer(http.Dir(release))
+	cdn := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == sceneBlob {
+			sceneRequests.Add(1)
+		}
+		files.ServeHTTP(w, r)
+	}))
+	defer cdn.Close()
+	gateway := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(Source{ManifestURL: cdn.URL + "/manifest.json"})
+	}))
+	defer gateway.Close()
+	direct := gateway.Client()
+	direct.Transport.(*http.Transport).DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, gateway.Listener.Addr().String())
+	}
+
+	dir := t.TempDir()
+	options := Options{
+		Key: pub, Assembly: assembly, Targets: map[string]string{baseID: baseID},
+		DiscoveryURL:    strings.Replace(gateway.URL, "127.0.0.1", "example.com", 1) + DiscoveryPath,
+		DiscoveryClient: direct, DownloadClient: cdn.Client(), Progress: func(string) {},
+	}
+	installed, err := Refresh(t.Context(), dir, options)
+	must(t, err)
+	if len(installed.Components) != 1 || sceneRequests.Load() != 0 {
+		t.Fatal("a launcher without scene support must skip the optional scene")
+	}
+	sceneTarget := filepath.Join(StateDir, "patch", "lucky_junction.zip")
+	options.Targets[sceneID] = sceneTarget
+	installed, err = Refresh(t.Context(), dir, options)
+	must(t, err)
+	got, err := os.ReadFile(filepath.Join(dir, sceneTarget))
+	must(t, err)
+	if len(installed.Components) != 2 || !bytes.Equal(got, scene) || sceneRequests.Load() != 1 {
+		t.Fatal("a compatible launcher must install the optional scene exactly once")
+	}
+	_, err = Refresh(t.Context(), dir, options)
+	must(t, err)
+	if sceneRequests.Load() != 1 {
+		t.Fatal("a matching scene must not download again")
+	}
+
+	dir = t.TempDir()
+	options.Bundled = func(id string) []byte {
+		if id == sceneID {
+			return scene
+		}
+		return nil
+	}
+	_, err = Refresh(t.Context(), dir, options)
+	must(t, err)
+	got, err = os.ReadFile(filepath.Join(dir, sceneTarget))
+	must(t, err)
+	if !bytes.Equal(got, scene) || sceneRequests.Load() != 1 {
+		t.Fatal("a matching embedded scene must be used without downloading again")
+	}
+}

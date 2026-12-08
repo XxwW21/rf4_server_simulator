@@ -28,31 +28,31 @@ import (
 var embeddedComponentPublicKey string
 var onlineOnly string
 
-func checkComponentUpdates(ctx context.Context, dir, stateDir, gamePath string, pool *x509.CertPool, owner *walk.MainWindow, progress func(string)) (map[string][]byte, map[string]bool, error) {
+func checkComponentUpdates(ctx context.Context, dir, stateDir, gamePath string, pool *x509.CertPool, owner *walk.MainWindow, progress func(string)) (map[string][]byte, map[string]bool, []byte, error) {
 	if embeddedComponentPublicKey == "" {
 		if onlineOnly == "1" {
-			return nil, nil, errors.New("轻量启动器缺少组件签名公钥")
+			return nil, nil, nil, errors.New("轻量启动器缺少组件签名公钥")
 		}
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	key, err := base64.StdEncoding.DecodeString(embeddedComponentPublicKey)
 	if err != nil || len(key) != ed25519.PublicKeySize {
-		return nil, nil, errors.New("内置组件签名公钥无效")
+		return nil, nil, nil, errors.New("内置组件签名公钥无效")
 	}
 	assembly, err := fileSHA256(filepath.Join(dir, "GameAssembly.dll"))
 	if err != nil || assembly != supportedEquipmentAssembly {
 		if onlineOnly == "1" {
-			return nil, nil, errors.New("在线组件需要完整的 4.0.25034 客户端")
+			return nil, nil, nil, errors.New("在线组件需要完整的 4.0.25034 客户端")
 		}
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	targets, err := componentTargets()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if onlineOnly == "1" {
 		if err := checkGameClosed(gamePath); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 	progress("正在检查启动器组件更新…")
@@ -87,21 +87,25 @@ func checkComponentUpdates(ctx context.Context, dir, stateDir, gamePath string, 
 			if !ok {
 				return nil
 			}
+			if name == luckyJunctionArchive {
+				return bundledLuckyJunction()
+			}
 			b, _ := storePatchAssets.ReadFile(name)
 			return b
 		},
 	})
 	if err != nil {
 		if errors.Is(err, componentupdate.ErrRecovery) || ctx.Err() != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if onlineOnly == "1" && len(manifest.Components) == 0 {
-			return nil, nil, fmt.Errorf("首次运行需要下载启动组件：%w", err)
+			return nil, nil, nil, fmt.Errorf("首次运行需要下载启动组件：%w", err)
 		}
 		progress("本次组件更新未完成，继续使用本地组件：" + err.Error())
 	}
 	scripts := make(map[string][]byte)
 	equipment := make(map[string]bool)
+	var scenePatch []byte
 	for _, c := range manifest.Components {
 		name, isScript := strings.CutPrefix(c.ID, "patch/")
 		if !isScript {
@@ -110,21 +114,26 @@ func checkComponentUpdates(ctx context.Context, dir, stateDir, gamePath string, 
 		}
 		data, err := os.ReadFile(filepath.Join(dir, targets[c.ID]))
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		sum := sha256.Sum256(data)
 		if int64(len(data)) != c.Size || hex.EncodeToString(sum[:]) != c.SHA256 || (strings.HasSuffix(name, ".json") && !json.Valid(data)) {
-			return nil, nil, fmt.Errorf("在线脚本 %s 校验失败", name)
+			return nil, nil, nil, fmt.Errorf("在线组件 %s 校验失败", name)
+		}
+		if name == luckyJunctionArchive {
+			scenePatch = data
+			continue
 		}
 		scripts[name] = data
 	}
-	return scripts, equipment, nil
+	return scripts, equipment, scenePatch, nil
 }
 
 func componentTargets() (map[string]string, error) {
 	targets := map[string]string{
-		"runtime/frida-inject.exe":  filepath.Join(componentupdate.StateDir, "frida-inject.exe"),
-		"runtime/Frida-COPYING.txt": filepath.Join(componentupdate.StateDir, "Frida-COPYING.txt"),
+		"runtime/frida-inject.exe":      filepath.Join(componentupdate.StateDir, "frida-inject.exe"),
+		"patch/" + luckyJunctionArchive: filepath.Join(componentupdate.StateDir, "patch", luckyJunctionArchive),
+		"runtime/Frida-COPYING.txt":     filepath.Join(componentupdate.StateDir, "Frida-COPYING.txt"),
 	}
 	var equipment []equipmentFile
 	if err := json.Unmarshal(equipmentPackManifest, &equipment); err != nil {
