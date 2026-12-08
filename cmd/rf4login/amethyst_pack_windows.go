@@ -18,11 +18,17 @@ import (
 	"strings"
 )
 
-type amethystAsset struct {
-	Path   string     `json:"path"`
+type resourcePatchBaseline struct {
 	Before string     `json:"before"`
-	After  string     `json:"after"`
-	Pieces [][3]int64 `json:"pieces"` // Source selector, offset, length.
+	Pieces [][3]int64 `json:"pieces"`
+}
+
+type amethystAsset struct {
+	Path         string                  `json:"path"`
+	Before       string                  `json:"before"`
+	After        string                  `json:"after"`
+	Pieces       [][3]int64              `json:"pieces"` // Source selector, offset, length.
+	Alternatives []resourcePatchBaseline `json:"alternatives,omitempty"`
 }
 
 var amethystPaths = []string{
@@ -111,13 +117,22 @@ func applyGameResourcePatch(ctx context.Context, gamePath string, payload []byte
 		if err != nil {
 			return err
 		}
-		switch digest {
-		case asset.After:
-		case asset.Before:
-			changes = append(changes, update{asset: asset, destination: destination})
-		default:
-			return fmt.Errorf("%s%w %s", name, errResourceBaseMismatch, asset.Path)
+		if digest == asset.After {
+			continue
 		}
+		if digest != asset.Before {
+			for _, alternate := range asset.Alternatives {
+				if digest == alternate.Before {
+					asset.Before = alternate.Before
+					asset.Pieces = alternate.Pieces
+					break
+				}
+			}
+			if digest != asset.Before {
+				return fmt.Errorf("%s%w %s", name, errResourceBaseMismatch, asset.Path)
+			}
+		}
+		changes = append(changes, update{asset: asset, destination: destination})
 	}
 	if len(changes) == 0 {
 		return nil
