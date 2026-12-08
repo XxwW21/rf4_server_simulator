@@ -41,6 +41,20 @@ func TestReelWearTunableRangeValidation(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &login) != nil || login.Token == "" {
 		t.Fatalf("login=%s", w.Body)
 	}
+	for _, value := range []string{"0", "50.5", "100"} {
+		w := call("POST", "/api/tunables", login.Token, `{"key":"equipment_wear_pct","value":"`+value+`"}`)
+		if w.Code != 200 {
+			t.Fatalf("装备磨损比例 %q 应能保存: %d %s", value, w.Code, w.Body)
+		}
+		if got, ok, err := db.TunableGet(ctx, "equipment_wear_pct"); err != nil || !ok || got != value {
+			t.Fatalf("保存装备磨损比例 %q 读到 %q err=%v", value, got, err)
+		}
+	}
+	for _, value := range []string{"-1", "100.1", "NaN", "+Inf", ""} {
+		if w := call("POST", "/api/tunables", login.Token, `{"key":"equipment_wear_pct","value":"`+value+`"}`); w.Code != 400 {
+			t.Fatalf("装备磨损比例 %q 应被拒绝，实得 %d", value, w.Code)
+		}
+	}
 
 	// 小于精度门槛的值必须被拒。1e-21 是第一轮实测能写进去、但实际不磨的值；
 	// 1e-13 仍低于 1e-12 下限，一并挡掉。拍平后统一键 reel_slip_wear 作代表。

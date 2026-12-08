@@ -85,6 +85,7 @@ const G = {
   wear: {
     title: t('admin.tuning.t1181'), desc: t('admin.tuning.t1182'),
     main: [
+      ['equipment_wear_pct', t('admin.tuning.equipment_wear_pct'), t('admin.tuning.equipment_wear_pct_help'), 100, 'float', '%', 0, 100],
       ['electric_locked_multiplier', t('admin.tuning.t1183'), t('admin.tuning.t1184'), 3, 'float', t('admin.tuning.t1064')],
       ['electric_motor_kg_per_power', t('admin.tuning.t1186'), t('admin.tuning.unit'), 1, 'float'],
     ],

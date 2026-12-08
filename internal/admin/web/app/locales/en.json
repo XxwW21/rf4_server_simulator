@@ -1141,6 +1141,8 @@
  "admin.tuning.t1173": "Fish stay within rig load",
  "admin.tuning.t1175": "Extra pull for big fish",
  "admin.tuning.t1181": "Gear wear",
+ "admin.tuning.equipment_wear_pct": "Server-wide gear wear",
+ "admin.tuning.equipment_wear_pct_help": "Applies to fishing gear wear for all players. 100% uses the original rate, 50% halves it, and 0% pauses new wear.",
  "admin.tuning.t1182": "Wear speed of reel, rod and leader while fighting a fish. Defaults match measured official values; usually no need to change.",
  "admin.tuning.t1183": "Electric reel locked drag",
  "admin.tuning.t1184": "Force multiplier an electric reel withstands when locked.",

@@ -1141,6 +1141,8 @@
  "admin.tuning.t1173": "Le poisson ne dépasse pas la charge du matériel",
  "admin.tuning.t1175": "Traction supplémentaire des gros poissons",
  "admin.tuning.t1181": "Usure du matériel",
+ "admin.tuning.equipment_wear_pct": "Taux d’usure du matériel sur le serveur",
+ "admin.tuning.equipment_wear_pct_help": "S’applique au matériel de pêche de tous les joueurs. 100 % conserve le taux d’origine, 50 % le divise par deux et 0 % suspend l’usure.",
  "admin.tuning.t1182": "Vitesse d'usure du moulinet, de la canne et du bas de ligne pendant le combat. Les valeurs par défaut correspondent aux mesures du serveur officiel ; inutile de les modifier en général.",
  "admin.tuning.t1183": "Force de blocage du moulinet électrique",
  "admin.tuning.t1184": "Multiplicateur de force supportée par un moulinet électrique bloqué.",

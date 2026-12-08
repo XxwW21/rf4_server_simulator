@@ -501,7 +501,7 @@ type tunableRange struct {
 	max float64
 }
 
-// reelWearTunableRanges 是摩擦片磨损参数的合法区间。
+// reelWearTunableRanges 是装备磨损参数的合法区间。
 //
 // 下限的来由（踩过的坑）：磨损率直接乘进制动力，而制动力是 38.1kg 量级，
 // float64 在这个量级的半数舍入门槛约 3.553e-15 kg。单次 tick 的减量若小于它，
@@ -509,6 +509,7 @@ type tunableRange struct {
 // 反算出手理论最小档位率约 8.39e-17，这里取 1e-12（约 1.2 万倍余量）作为硬下限，
 // 既挡住无意义的小值，又给调参留足空间。
 var reelWearTunableRanges = map[string]tunableRange{
+	"equipment_wear_pct": {min: 0, max: 100},
 	// 统一打滑基准磨损率（不分档位）：低于 1e-12 会被 float64 精度吃掉。
 	"reel_slip_wear": {min: 1e-12, max: 1},
 	// 校准秒数是除数：太小时每小时磨损率被放大到失真。缺省 41.7s 对齐官服实测。
@@ -677,7 +678,7 @@ func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// 摩擦片磨损相关参数：必须是有限数且落在 [min, max]。
+	// 装备磨损相关参数：必须是有限数且落在 [min, max]。
 	// 下限不是保守估计：低于它磨损量会被 float64 精度吃掉，参数静默失效。
 	// 见 specs/changes/reel-wear-tunables。
 	if rng, ok := reelWearTunableRanges[req.Key]; ok {

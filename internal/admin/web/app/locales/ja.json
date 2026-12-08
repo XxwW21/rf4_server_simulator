@@ -1141,6 +1141,8 @@
  "admin.tuning.t1173": "魚はタックル耐荷重を超えない",
  "admin.tuning.t1175": "大物の追加の引き",
  "admin.tuning.t1181": "装備の摩耗",
+ "admin.tuning.equipment_wear_pct": "サーバー全体の装備摩耗率",
+ "admin.tuning.equipment_wear_pct_help": "全プレイヤーの釣り道具に適用されます。100% は通常どおり、50% は半減、0% は新たな摩耗を停止します。",
  "admin.tuning.t1182": "ファイト中のリール・ロッド・リーダーの消耗速度。既定値は公式サーバーの実測に合わせており、通常は変更不要。",
  "admin.tuning.t1183": "電動リールのロック力",
  "admin.tuning.t1184": "電動リールをロックしたときに耐えられる力の倍率。",

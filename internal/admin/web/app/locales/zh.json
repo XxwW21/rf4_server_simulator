@@ -1141,6 +1141,8 @@
  "admin.tuning.t1173": "鱼不超过钓具承重",
  "admin.tuning.t1175": "大鱼额外拉力",
  "admin.tuning.t1181": "装备磨损",
+ "admin.tuning.equipment_wear_pct": "全服装备磨损比例",
+ "admin.tuning.equipment_wear_pct_help": "适用于所有玩家的钓具耐久损耗。100% 按原速率扣除，50% 减半，0% 暂停新增磨损。",
  "admin.tuning.t1182": "搏鱼时渔线轮、鱼竿和前导的损耗速度。默认值对齐官服实测，一般不需要改。",
  "admin.tuning.t1183": "电动轮锁轮力量",
  "admin.tuning.t1184": "电动轮锁轮时能承受的力量倍数。",

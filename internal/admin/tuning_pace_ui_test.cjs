@@ -89,3 +89,33 @@ test('tuning exposes configurable happy hour daily minutes',async()=>{
   await context.close();
  }finally{await browser.close()}
 });
+
+test('tuning saves a zero or fractional equipment wear percentage', async () => {
+ const browser = await chromium.launch({ headless: true, executablePath: process.env.RF4_TEST_BROWSER });
+ try {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await context.addInitScript(() => localStorage.setItem('rf4_admin_token', 'fixture'));
+  const page = await context.newPage(), data = {}, posts = [];
+  mockRoute(page, data, posts);
+  await page.goto('http://127.0.0.1:19216/#tuning/gameplay');
+  const input = page.getByRole('textbox', { name: '全服装备磨损比例' });
+  await input.waitFor();
+  assert.equal(await input.inputValue(), '100');
+  await input.fill('0');
+  await page.getByRole('button', { name: '保存修改', exact: true }).click();
+  await page.getByText('已保存。服务端最多 30 秒生效。', { exact: true }).waitFor();
+  assert.deepEqual(posts.pop(), { key: 'equipment_wear_pct', value: '0' });
+
+  data.equipment_wear_pct = '0';
+  await page.reload();
+  await input.waitFor();
+  assert.equal(await input.inputValue(), '0');
+  await input.fill('50.5');
+  await page.getByRole('button', { name: '保存修改', exact: true }).click();
+  await page.getByText('已保存。服务端最多 30 秒生效。', { exact: true }).waitFor();
+  assert.deepEqual(posts.pop(), { key: 'equipment_wear_pct', value: '50.5' });
+  await context.close();
+ } finally {
+  await browser.close();
+ }
+});
