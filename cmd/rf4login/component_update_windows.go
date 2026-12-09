@@ -28,7 +28,7 @@ import (
 // Only the release verification key is linked into the launcher.
 var embeddedComponentPublicKey string
 
-func checkComponentUpdates(ctx context.Context, dir, stateDir, gamePath string, pool *x509.CertPool, owner *walk.MainWindow, progress func(string)) (map[string][]byte, map[string]bool, []byte, error) {
+func checkComponentUpdates(ctx context.Context, dir, stateDir, gamePath string, pool *x509.CertPool, owner *walk.MainWindow, progress func(string), upgrade func(context.Context, componentupdate.LauncherUpgrade) error) (map[string][]byte, map[string]bool, []byte, error) {
 	if embeddedComponentPublicKey == "" {
 		if onlineOnly {
 			return nil, nil, nil, errors.New("轻量启动器缺少组件签名公钥")
@@ -83,7 +83,8 @@ func checkComponentUpdates(ctx context.Context, dir, stateDir, gamePath string, 
 		Key: ed25519.PublicKey(key), Assembly: assembly, Targets: targets, Required: required,
 		DiscoveryURL:    "https://" + upstreamServer + componentupdate.DiscoveryPath,
 		DiscoveryClient: direct, DownloadClient: cdn, Progress: progress,
-		BeforeInstall: func() error { return checkGameClosed(gamePath) },
+		BeforeInstall:   func() error { return checkGameClosed(gamePath) },
+		LauncherVersion: currentLauncherVersion(), UpgradeLauncher: upgrade,
 		Bundled: func(id string) []byte {
 			name, ok := strings.CutPrefix(id, "patch/")
 			if !ok {
@@ -97,7 +98,7 @@ func checkComponentUpdates(ctx context.Context, dir, stateDir, gamePath string, 
 		},
 	})
 	if err != nil {
-		if errors.Is(err, componentupdate.ErrRecovery) || ctx.Err() != nil {
+		if errors.Is(err, componentupdate.ErrRecovery) || errors.Is(err, componentupdate.ErrLauncherRestart) || ctx.Err() != nil {
 			return nil, nil, nil, err
 		}
 		if onlineOnly && len(manifest.Components) == 0 {

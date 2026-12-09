@@ -31,6 +31,7 @@ type Manifest struct {
 	Expires            time.Time   `json:"expires"`
 	Components         []Component `json:"components"`
 	OptionalComponents []Component `json:"optional_components,omitempty"`
+	Launcher           *Launcher   `json:"launcher,omitempty"`
 }
 
 type Component struct {
@@ -76,20 +77,25 @@ func Sign(manifest Manifest, key ed25519.PrivateKey) ([]byte, error) {
 }
 
 func verify(raw []byte, key ed25519.PublicKey, assembly string, targets map[string]string) (Manifest, error) {
-	var envelope Envelope
-	var manifest Manifest
-	if len(key) != ed25519.PublicKeySize || json.Unmarshal(raw, &envelope) != nil || !ed25519.Verify(key, envelope.Payload, envelope.Signature) {
-		return manifest, errors.New("组件清单签名无效")
-	}
-	if err := json.Unmarshal(envelope.Payload, &manifest); err != nil {
+	manifest, err := verifyAssembly(raw, key, assembly)
+	if err != nil {
 		return manifest, err
 	}
-	if err := manifest.validate(); err != nil {
+	return selectComponents(manifest, targets)
+}
+
+func verifyAssembly(raw []byte, key ed25519.PublicKey, assembly string) (Manifest, error) {
+	manifest, err := verifyEnvelope(raw, key)
+	if err != nil {
 		return manifest, err
 	}
 	if manifest.Assembly != assembly {
 		return manifest, errors.New("组件清单与当前游戏版本不匹配")
 	}
+	return manifest, nil
+}
+
+func selectComponents(manifest Manifest, targets map[string]string) (Manifest, error) {
 	for _, component := range manifest.OptionalComponents {
 		if targets[component.ID] != "" {
 			manifest.Components = append(manifest.Components, component)
@@ -104,9 +110,27 @@ func verify(raw []byte, key ed25519.PublicKey, assembly string, targets map[stri
 	return manifest, nil
 }
 
+func verifyEnvelope(raw []byte, key ed25519.PublicKey) (Manifest, error) {
+	var envelope Envelope
+	var manifest Manifest
+	if len(key) != ed25519.PublicKeySize || json.Unmarshal(raw, &envelope) != nil || !ed25519.Verify(key, envelope.Payload, envelope.Signature) {
+		return manifest, errors.New("组件清单签名无效")
+	}
+	if err := json.Unmarshal(envelope.Payload, &manifest); err != nil {
+		return manifest, err
+	}
+	if err := manifest.validate(); err != nil {
+		return manifest, err
+	}
+	return manifest, nil
+}
+
 func (m Manifest) validate() error {
 	if m.Schema != 1 || m.Revision == 0 || m.Expires.IsZero() || !digestOK(m.Assembly) || len(m.Components) == 0 || len(m.Components)+len(m.OptionalComponents) > 128 {
 		return errors.New("组件清单格式无效")
+	}
+	if m.Launcher != nil && !m.Launcher.valid() {
+		return errors.New("启动器自更新清单格式无效")
 	}
 	seen := make(map[string]bool)
 	for _, c := range slices.Concat(m.Components, m.OptionalComponents) {

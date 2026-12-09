@@ -28,6 +28,8 @@ type Options struct {
 	BeforeInstall   func() error
 	Bundled         func(string) []byte
 	Progress        func(string)
+	LauncherVersion string
+	UpgradeLauncher func(context.Context, LauncherUpgrade) error
 }
 
 // Refresh runs under the launcher's existing process lock. Its return value
@@ -69,12 +71,26 @@ func Refresh(ctx context.Context, dir string, options Options) (Manifest, error)
 
 	feed, raw, next, err := fetchManifest(ctx, options)
 	if err == nil {
-		if err = checkRevision(next, installed, raw, current); err == nil {
-			err = install(ctx, root, options, feed, raw, current, next)
+		err = checkRevision(next, installed, raw, current)
+	}
+	if err == nil {
+		// A new launcher may be needed before newly introduced component IDs are understood.
+		if err := offerLauncherUpgrade(ctx, options, feed, raw, next.Launcher); err != nil {
+			return empty, err
 		}
-		if err == nil {
-			return next, nil
-		}
+		next, err = selectComponents(next, options.Targets)
+	}
+	if err == nil {
+		err = requireComponents(next, options.Required)
+	}
+	if err == nil {
+		err = retainComponents(next, installed)
+	}
+	if err == nil {
+		err = install(ctx, root, options, feed, raw, current, next)
+	}
+	if err == nil {
+		return next, nil
 	}
 	if errors.Is(err, ErrRecovery) || ctx.Err() != nil {
 		return empty, err
@@ -121,16 +137,33 @@ func fetchManifest(ctx context.Context, options Options) (*url.URL, []byte, Mani
 		return nil, nil, empty, err
 	}
 	raw := response.Bytes()
-	manifest, err := verifyRelease(raw, options)
+	manifest, err := verifyAssembly(raw, options.Key, options.Assembly)
 	return feed, raw, manifest, err
 }
 
-func verifyRelease(raw []byte, options Options) (Manifest, error) {
-	m, err := verify(raw, options.Key, options.Assembly, options.Targets)
-	if err != nil {
-		return m, err
+func offerLauncherUpgrade(ctx context.Context, o Options, feed *url.URL, envelope []byte, offered *Launcher) error {
+	if o.UpgradeLauncher == nil || offered == nil || !newerLauncher(offered.Version, o.LauncherVersion) {
+		return nil
 	}
-	return m, requireComponents(m, options.Required)
+	release := *offered
+	download := func(dir *os.Root, target string) error {
+		if o.Progress != nil {
+			o.Progress("正在下载启动器 " + release.Version + "…")
+		}
+		return stage(ctx, dir, o.DownloadClient, feed,
+			Component{SHA256: release.SHA256, Size: release.Size, Full: release.Full}, "", target, false)
+	}
+	err := o.UpgradeLauncher(ctx, LauncherUpgrade{release, envelope, download})
+	if err == nil {
+		return ErrLauncherRestart
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if o.Progress != nil {
+		o.Progress("本次启动器更新未完成，继续使用当前版本：" + err.Error())
+	}
+	return nil
 }
 
 func requireComponents(m Manifest, required []string) error {
@@ -156,6 +189,10 @@ func checkRevision(next, current Manifest, raw, previous []byte) error {
 	if next.Revision < current.Revision || (next.Revision == current.Revision && !bytes.Equal(raw, previous)) {
 		return errors.New("在线组件版本已回退或复用了发布号")
 	}
+	return nil
+}
+
+func retainComponents(next, current Manifest) error {
 	upcoming := make(map[string]bool)
 	for _, c := range next.Components {
 		upcoming[c.ID] = true

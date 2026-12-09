@@ -66,7 +66,7 @@ func stage(ctx context.Context, root *os.Root, client *http.Client, feed *url.UR
 	if delta {
 		artifact = c.Delta.Artifact
 	}
-	blobName := filepath.Join(draft, "blob")
+	blobName := filepath.Join(filepath.Dir(target), "blob")
 	blob, err := root.OpenFile(blobName, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err != nil {
 		return err

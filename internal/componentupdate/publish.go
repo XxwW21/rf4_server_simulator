@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"debug/pe"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // Publish builds immutable blobs and writes the signed index last. The input
@@ -42,6 +44,71 @@ func Publish(out, previous, next string, m Manifest, key ed25519.PrivateKey) err
 	if err != nil {
 		return err
 	}
+	return writeManifest(out, signed)
+}
+
+// PublishLauncher adds an executable to an existing signed component release.
+// Component files and their content hashes are preserved.
+func PublishLauncher(out string, baseline []byte, exe, version string, revision uint64, expires time.Time, key ed25519.PrivateKey) error {
+	if len(key) != ed25519.PrivateKeySize {
+		return errors.New("签名私钥无效")
+	}
+	m, err := verifyEnvelope(baseline, key.Public().(ed25519.PublicKey))
+	if err != nil {
+		return err
+	}
+	if _, ok := launcherVersion(version); !ok || revision <= m.Revision || !expires.After(time.Now()) ||
+		(m.Launcher != nil && !newerLauncher(version, m.Launcher.Version)) {
+		return errors.New("启动器版本、清单发布号或有效期无效")
+	}
+	if filepath.Base(exe) != "rf4start-"+version+".exe" {
+		return errors.New("启动器文件名必须与发布版本相符")
+	}
+	target, err := os.Open(exe)
+	if err != nil {
+		return err
+	}
+	defer target.Close()
+	info, err := target.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxLauncherSize {
+		return errors.New("启动器文件大小无效")
+	}
+	image, err := pe.NewFile(target)
+	if err != nil {
+		return err
+	}
+	defer image.Close()
+	if _, ok := image.OptionalHeader.(*pe.OptionalHeader64); !ok ||
+		image.Machine != pe.IMAGE_FILE_MACHINE_AMD64 || image.Characteristics&pe.IMAGE_FILE_DLL != 0 {
+		return errors.New("发布用启动器必须为 Windows x64 EXE")
+	}
+	sha, size, err := hashSource(target)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Join(out, "blobs"), 0o755); err != nil {
+		return err
+	}
+	blob, err := saveBlob(out, func(writer io.Writer) error {
+		_, err := io.Copy(writer, target)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	m.Launcher = &Launcher{Version: version, SHA256: sha, Size: size, Full: blob}
+	m.Revision, m.Expires = revision, expires.UTC()
+	signed, err := Sign(m, key)
+	if err != nil {
+		return err
+	}
+	return writeManifest(out, signed)
+}
+
+func writeManifest(out string, signed []byte) error {
 	index, err := os.OpenFile(filepath.Join(out, "manifest.json"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
