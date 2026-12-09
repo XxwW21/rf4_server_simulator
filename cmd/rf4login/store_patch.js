@@ -92,6 +92,103 @@ function nativeStoreDialogs(game, user32, uiThread) {
   });
 }
 
+function installLuckyJunction() {
+  const game = Process.getModuleByName('GameAssembly.dll');
+  const user32 = Process.getModuleByName('user32.dll');
+  const utf8 = Memory.allocUtf8String;
+  const bind = (name, ret, args) => new NativeFunction(game.getExportByName('il2cpp_' + name), ret, args);
+  const resolve = bind('resolve_icall', 'pointer', ['pointer']);
+  const stringNew = bind('string_new', 'pointer', ['pointer']);
+  const str = value => stringNew(utf8(value));
+  const readString = value => value.isNull() ? '' : value.add(20).readUtf16String(value.add(16).readS32());
+  const gameObjectName = 'Lucky Junction (Norwegian Sea)';
+  const storeID = 'lucky_junction';
+  const atmID = 'atm_012';
+  const storeIDOffset = 0x50;
+  const storeTypeOffset = 0x60;
+  const readStoreID = shop => readString(shop.add(storeIDOffset).readPointer());
+  let thread, show, busy = false;
+
+  // Shop.Start, the store label lookup, and Shop's Enter action in 4.0.25034.
+  const start = game.base.add(0x8f2990);
+  const title = game.base.add(0xa691b0);
+  const enter = game.base.add(0x8f2870);
+  const titleArgs = ['pointer', 'int', 'pointer'];
+  const originalTitle = Interceptor.replaceFast(title, new NativeCallback((id, type, method) => {
+    return readString(id) === storeID ? str('老虎机') : stockTitle(id, type, method);
+  }, 'pointer', titleArgs));
+  const stockTitle = new NativeFunction(originalTitle, 'pointer', titleArgs);
+  const enterArgs = ['pointer', 'pointer'];
+  const originalEnter = Interceptor.replaceFast(enter, new NativeCallback((shop, method) => {
+    if (readStoreID(shop) !== storeID) {
+      stockEnter(shop, method);
+      return;
+    }
+    if (busy) return;
+    busy = true;
+    thread = Process.getCurrentThreadId();
+    show ??= nativeStoreDialogs(game, user32, () => thread);
+    void show({ title: '老虎机', detail: 'Lucky Junction\n抽奖功能待开放。' })
+      .catch(error => console.error('老虎机页面: ' + error.message))
+      .finally(() => { busy = false; });
+  }, 'void', enterArgs));
+  const stockEnter = new NativeFunction(originalEnter, 'void', enterArgs);
+
+  function engine(name, ret, args) {
+    const address = resolve(utf8('UnityEngine.' + name));
+    if (address.isNull()) throw Error('缺少 Unity 调用 ' + name);
+    return new NativeFunction(address, ret, args);
+  }
+
+  let mount;
+  function createMount(shop) {
+    const find = engine('GameObject::Find', 'pointer', ['pointer']);
+    const setActive = engine('GameObject::SetActive', 'void', ['pointer', 'bool']);
+    const setLayer = engine('GameObject::set_layer', 'void', ['pointer', 'int']);
+    const getLayer = engine('GameObject::get_layer', 'int', ['pointer']);
+    const componentObject = engine('Component::get_gameObject', 'pointer', ['pointer']);
+    const addComponent = engine('GameObject::Internal_AddComponentWithType', 'pointer', ['pointer', 'pointer']);
+    const getComponent = engine('GameObject::GetComponent', 'pointer', ['pointer', 'pointer']);
+    const classType = bind('class_get_type', 'pointer', ['pointer']);
+    const typeObject = bind('type_get_object', 'pointer', ['pointer']);
+    const objectClass = bind('object_get_class', 'pointer', ['pointer']);
+    const setReference = bind('gc_wbarrier_set_field', 'void', ['pointer', 'pointer', 'pointer']);
+    const shopType = typeObject(classType(objectClass(shop)));
+    return source => {
+      const cabinet = find(str(gameObjectName));
+      if (cabinet.isNull() || !getComponent(cabinet, shopType).isNull()) return;
+      // The cabinet's existing collider becomes a native interaction target.
+      // Configure the component before reactivation so Shop.Awake registers Enter.
+      setActive(cabinet, 0);
+      try {
+        const interaction = addComponent(cabinet, shopType);
+        if (interaction.isNull()) throw Error('无法创建交互组件');
+        const id = str(storeID);
+        setReference(interaction, interaction.add(storeIDOffset), id);
+        interaction.add(storeTypeOffset).writeS32(source.add(storeTypeOffset).readS32());
+        setLayer(cabinet, getLayer(componentObject(source)));
+      } finally {
+        setActive(cabinet, 1);
+      }
+    };
+  }
+
+  // The round-trip through another map creates a new cabinet and stock ATM.
+  Interceptor.attach(start, {
+    onEnter(args) { this.shop = args[0]; },
+    onLeave() {
+      if (readStoreID(this.shop) !== atmID) return;
+      try {
+        mount ??= createMount(this.shop);
+        mount(this.shop);
+      } catch (error) {
+        console.error('老虎机交互: ' + error.message);
+      }
+    },
+  });
+  Interceptor.flush();
+}
+
 function installStorePatch(settings) {
   const unity = Process.getModuleByName('UnityPlayer.dll');
   const user32 = Process.getModuleByName('user32.dll');
@@ -224,6 +321,13 @@ rpc.exports = {
       }
     }
     installStorePatch(settings);
+    if (settings.luckyJunction) {
+      try {
+        installLuckyJunction();
+      } catch (error) {
+        console.error('老虎机交互: ' + error.message);
+      }
+    }
     if (settings.profileNickname) installProfileNickname();
     if (settings.playerPresence) {
       const report = createPresenceDiagnostic(settings);

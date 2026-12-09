@@ -253,7 +253,7 @@ func (p *storePatch) attach(ctx context.Context, gamePID int, b *storeBridge, lo
 	settings, err := json.Marshal(map[string]any{
 		"port": b.listener.Addr().(*net.TCPAddr).Port, "key": b.key, "playerPresence": p.supportedAssembly,
 		"gameData": p.gameData, "luckyBagConfirm": p.supportedAssembly, "profileNickname": p.supportedAssembly,
-		"fishDisplay": p.supportedAssembly,
+		"fishDisplay": p.supportedAssembly, "luckyJunction": p.supportedAssembly,
 	})
 	if err != nil {
 		return err
