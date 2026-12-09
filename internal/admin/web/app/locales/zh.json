@@ -2161,6 +2161,7 @@
  "admin.mail_validation.quantity": "附件 {item} 数量必须大于 0",
  "admin.mail_validation.missing": "附件 {item} 物品不存在",
  "admin.mail_validation.limit": "附件 {item} 数量 {qty} 超过单次领取上限 {limit}，玩家无法领取",
+ "admin.mail_validation.unclaimable_item": "附件 {item} 的物品类别或数量无法领取",
  "admin.mail_validation.expand": "附件 {item} 无法展开: {detail}",
  "admin.mail_validation.definition_missing": "组合包定义不存在: {item}",
  "admin.mail_validation.not_bundle": "不是组合包定义: {item}",

@@ -2161,6 +2161,7 @@
  "admin.mail_validation.quantity": "Количество вложения {item} должно быть больше 0",
  "admin.mail_validation.missing": "Предмет вложения не существует: {item}",
  "admin.mail_validation.limit": "Количество вложения {item} ({qty}) превышает предел получения {limit}; игрок не сможет его забрать",
+ "admin.mail_validation.unclaimable_item": "Вложение {item} нельзя получить с таким типом предмета или количеством",
  "admin.mail_validation.expand": "Не удалось раскрыть вложение {item}: {detail}",
  "admin.mail_validation.definition_missing": "Определение набора отсутствует: {item}",
  "admin.mail_validation.not_bundle": "Это не определение набора: {item}",

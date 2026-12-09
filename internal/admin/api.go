@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/golang-jwt/jwt/v5"
 
@@ -28,6 +29,7 @@ import (
 	"rf4server/internal/config"
 	"rf4server/internal/ecology/paint"
 	"rf4server/internal/gameserver"
+	"rf4server/internal/i18n"
 	"rf4server/internal/logging"
 	"rf4server/internal/store"
 )
@@ -88,6 +90,7 @@ func NewServer(cfg config.Admin, db *store.DB, log logger, webFS fs.FS) *Server 
 	mux.HandleFunc("GET /api/dashboard", s.withOptionalAuth(s.handleDashboard)) // 匿名只给健康状态，登录后才给运行态统计
 	mux.HandleFunc("GET /api/tunables", s.handleTunableList)                    // 匿名只读：不登录也能看
 	mux.HandleFunc("POST /api/tunables", auth(s.handleTunableSet))
+	mux.HandleFunc("GET /api/lucky-junction", auth(s.handleLuckyJunctionConfig))
 	mux.HandleFunc("POST /api/skill_gain_mode", auth(s.handleSkillGainModeSet))
 	mux.HandleFunc("POST /api/fish_tv_test", auth(s.handleFishTVTest))
 	mux.HandleFunc("GET /api/players", auth(s.handlePlayers))
@@ -554,6 +557,38 @@ var boolTunableKeys = map[string]bool{
 	"bite_watchdog_enabled":           true,
 }
 
+func (s *Server) handleLuckyJunctionConfig(w http.ResponseWriter, r *http.Request) {
+	config, err := s.db.LuckyJunctionConfig(r.Context())
+	if err != nil {
+		httpError(w, http.StatusInternalServerError, "读取老虎机配置失败")
+		return
+	}
+	writeJSON(w, config)
+}
+
+func (s *Server) normalizeLuckyJunctionItems(ctx context.Context, config *store.LuckyJunctionConfig) error {
+	for i := range config.Prizes {
+		for j := range config.Prizes[i].Items {
+			item := &config.Prizes[i].Items[j]
+			if err := gameserver.ValidateMailAttachment(ctx, s.db,
+				store.MailItem{ItemID: item.ItemID, Qty: item.Qty, GrantEach: true}); err != nil {
+				return fmt.Errorf("第 %d 格: %w", i+1, err)
+			}
+			var name string
+			if err := s.db.SQL.QueryRowContext(ctx, `SELECT COALESCE((
+				SELECT COALESCE(name_zh,name) FROM item_catalog WHERE item_id=? LIMIT 1),'')`, item.ItemID).Scan(&name); err != nil {
+				return err
+			}
+			name = strings.Join(strings.FieldsFunc(i18n.ItemName("zh", item.ItemID, name), func(r rune) bool {
+				return unicode.IsSpace(r) || unicode.IsControl(r)
+			}), " ")
+			chars := []rune(name)
+			item.Name = string(chars[:min(len(chars), 48)])
+		}
+	}
+	return nil
+}
+
 func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Key   string `json:"key"`
@@ -562,6 +597,18 @@ func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
 	if err := readJSON(r, &req); err != nil || req.Key == "" {
 		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
+	}
+	if req.Key == store.LuckyJunctionTunable {
+		config, err := store.ParseLuckyJunctionConfig(req.Value)
+		if err != nil {
+			httpError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := s.normalizeLuckyJunctionItems(r.Context(), &config); err != nil {
+			httpError(w, http.StatusBadRequest, err)
+			return
+		}
+		req.Value = mustJSON(config)
 	}
 	if req.Key == gameserver.FishingLuckyBagsTunable {
 		value, err := gameserver.NormalizeFishingLuckyBags(r.Context(), s.db, req.Value)

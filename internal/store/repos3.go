@@ -33,6 +33,7 @@ type MailItem struct {
 	GUID            string  `json:"guid,omitempty"`
 	ItemID          string  `json:"item_id"`
 	Qty             int64   `json:"qty"`
+	GrantEach       bool    `json:"grant_each,omitempty"`
 	SnapshotVersion int64   `json:"snapshot_version,omitempty"`
 	UID             int64   `json:"uid,omitempty"`
 	NumericID       int64   `json:"numeric_id,omitempty"`
@@ -97,6 +98,12 @@ func (d *DB) MailGet(ctx context.Context, uid, id int64) (*MailRow, error) {
 
 // MailInsert 发信（admin 发测试包 / 玩家 19/1）。
 func (d *DB) MailInsert(ctx context.Context, uid, sender int64, kind int64, text string, items []MailItem) (int64, error) {
+	return mailInsert(ctx, d.SQL, uid, sender, kind, text, items, time.Now().Unix())
+}
+
+func mailInsert(ctx context.Context, q interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, uid, sender, kind int64, text string, items []MailItem, now int64) (int64, error) {
 	itemsJSON := ""
 	snapshotVersion := int64(0)
 	if len(items) > 0 {
@@ -118,10 +125,10 @@ func (d *DB) MailInsert(ctx context.Context, uid, sender int64, kind int64, text
 			snapshotVersion = 1
 		}
 	}
-	res, err := d.SQL.ExecContext(ctx, `
+	res, err := q.ExecContext(ctx, `
 		INSERT INTO mail(uid, sender, kind, text, items_json, attachment_snapshot_version, created_ts, read)
 		VALUES(?,?,?,?,?,?,?,0)`,
-		uid, sender, kind, text, nullIfEmpty(itemsJSON), snapshotVersion, float64(time.Now().Unix()))
+		uid, sender, kind, text, nullIfEmpty(itemsJSON), snapshotVersion, float64(now))
 	if err != nil {
 		return 0, err
 	}
