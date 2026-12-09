@@ -485,6 +485,7 @@ func (b *storeBridge) luckyJunction(ctx context.Context, conn net.Conn, data jso
 		CallID       uint32 `json:"callId"`
 		Currency     string `json:"currency"`
 		MixedRewards bool   `json:"mixedRewards"`
+		WeightedOdds bool   `json:"weightedOdds"`
 	}
 	if json.Unmarshal(data, &request) != nil {
 		return
@@ -492,6 +493,9 @@ func (b *storeBridge) luckyJunction(ctx context.Context, conn net.Conn, data jso
 	path, payload := "lucky-junction", map[string]any{"currency": request.Currency}
 	if request.MixedRewards {
 		payload["mixedRewards"] = request.MixedRewards
+	}
+	if request.WeightedOdds {
+		payload["weightedOdds"] = request.WeightedOdds
 	}
 	switch request.Action {
 	case "open":

@@ -36,6 +36,12 @@ function luckyPrizeSummary(prize) {
   return [luckyPrizeMoney(prize), itemText].filter(Boolean).join(' + ') || '未中奖';
 }
 
+function luckyProbability(weight, total) {
+  const percent = 100 * weight / total;
+  const digits = percent > 0 && percent < .01 ? 4 : 2;
+  return percent.toFixed(digits) + '%';
+}
+
 function createLuckyJunctionWheel(game, show, request) {
   let ui, page, queued, pending, sending = false, lastResult;
   let serial = Date.now() >>> 0;
@@ -54,7 +60,7 @@ function createLuckyJunctionWheel(game, show, request) {
     const view = current.view;
     if (!pending && (!view.enabled || !luckyCanAfford(view))) return;
     if (!pending) pending = { call: { action: 'spin', callId: (serial = (serial + 1) >>> 0 || 1),
-      revision: view.revision, currency: 'gold', mixedRewards: true }, view };
+      revision: view.revision, currency: 'gold', mixedRewards: true, weightedOdds: true }, view };
     sending = true;
     current.state.message = '正在抽奖…';
     try {
@@ -71,8 +77,10 @@ function createLuckyJunctionWheel(game, show, request) {
       const expectedPrize = view.prizes[reply.index];
       if (!Number.isInteger(reply.index) || !expectedPrize ||
           !Number.isInteger(reply.slot) || view.slots[reply.slot] !== reply.index ||
+          view.slotWeights[reply.slot] <= 0 ||
           reply.prize?.label !== expectedPrize.label || reply.prize.silverMinor !== expectedPrize.silverMinor ||
           reply.prize.goldMinor !== expectedPrize.goldMinor ||
+          reply.prize.probabilityBps !== expectedPrize.probabilityBps ||
           JSON.stringify(reply.prize.items ?? []) !== JSON.stringify(expectedPrize.items ?? []) ||
           (expectedPrize.items?.length && !/^[1-9]\d*$/.test(String(reply.mailId))) ||
           reply.goldCostMinor !== view.goldCostMinor || !/^\d+$/.test(String(reply.goldBalanceMinor))) {
@@ -95,7 +103,7 @@ function createLuckyJunctionWheel(game, show, request) {
   return async () => {
     let view;
     try {
-      view = pending?.view ?? await request({ action: 'open', currency: 'gold', mixedRewards: true });
+      view = pending?.view ?? await request({ action: 'open', currency: 'gold', mixedRewards: true, weightedOdds: true });
     } catch (_) {
       return show({ title: luckyWheelTitle, detail: '暂时无法读取奖池，请稍后重试。' });
     }
@@ -103,6 +111,14 @@ function createLuckyJunctionWheel(game, show, request) {
         !Array.isArray(view.slots) || view.slots.length !== luckyBoardSize ||
         !Number.isSafeInteger(view.goldCostMinor) || view.goldCostMinor <= 0 || !/^\d+$/.test(String(view.goldBalanceMinor))) {
       return show({ title: luckyWheelTitle, detail: view.error || '金币场暂时不可用。' });
+    }
+    if (!view.slotWeights && !view.prizes.some(prize => prize.probabilityBps != null)) {
+      view.slotWeights = view.slots.map(index => index < 0 ? 0 : 1);
+    }
+    if (!Array.isArray(view.slotWeights) || view.slotWeights.length !== luckyBoardSize ||
+        view.slotWeights.some((weight, index) => !Number.isInteger(weight) || weight < 0 || weight > 10000 ||
+          (view.slots[index] < 0 && weight !== 0)) || !view.slotWeights.some(weight => weight > 0)) {
+      return show({ title: luckyWheelTitle, detail: '暂时无法读取中奖概率，请重新打开老虎机。' });
     }
     let current;
     try {
@@ -299,7 +315,7 @@ function initializeLuckyWheelUI(game) {
     const root = makeObject('Lucky Junction Wheel', transform(parent), layer, 0, 0);
     const rootTransform = transform(root);
     const whites = makeTexture(8, 8, new Uint8Array(8 * 8 * 4).fill(255));
-    const odds = (100 / view.slots.filter(index => index >= 0).length).toFixed(2) + '%';
+    const totalWeight = view.slotWeights.reduce((total, weight) => total + weight, 0);
     const boardWidth = 1140, boardHeight = 770;
     const keys = [];
     const itemPreviews = new Map();
@@ -402,7 +418,7 @@ function initializeLuckyWheelUI(game) {
       const reward = words(at, prize ? (itemText || money || '未中奖') : '—',
         0, rewardY, 132, preview ? 17 : items.length ? 40 : 27, preview ? 15 : 17, prize ? white : muted);
       const payment = words(at, itemText ? money : '', 0, preview ? -20 : -18, 138, preview ? 14 : 18, 12, muted);
-      const chance = words(at, prize ? odds : '', 0, -36, 137, 18, 14, warm);
+      const chance = words(at, prize ? luckyProbability(view.slotWeights[index], totalWeight) : '', 0, -36, 137, 18, 14, warm);
       return { ...tile, border, base, reward, payment, number, chance, available: Boolean(prize) };
     });
     const message = !view.enabled ? '抽奖暂未开放。'

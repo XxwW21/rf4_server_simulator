@@ -57,7 +57,7 @@ func TestLuckyJunctionSessionAndAtomicReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	spin := func(id uint32, rev string) string {
-		return fmt.Sprintf(`{"callId":%d,"revision":%q,"currency":"gold","mixedRewards":true}`, id, rev)
+		return fmt.Sprintf(`{"callId":%d,"revision":%q,"currency":"gold","mixedRewards":true,"weightedOdds":true}`, id, rev)
 	}
 	requireCode := func(w *httptest.ResponseRecorder, code string) {
 		t.Helper()
@@ -73,14 +73,21 @@ func TestLuckyJunctionSessionAndAtomicReplay(t *testing.T) {
 		t.Fatalf("unexpected initial config %+v", disabled)
 	}
 	requireCode(call("lucky-junction-spin", spin(1, disabled.Revision), secret), "disabled")
-	set := func(lastLabel string, mixed bool) {
+	set := func(lastLabel string, mixed, customOdds bool) {
 		t.Helper()
 		config := store.LuckyJunctionConfig{Enabled: true}
-		for _, label := range []string{"Test A", "Test B", "Test C", "Test D", lastLabel} {
+		for i, label := range []string{"Test A", "Test B", "Test C", "Test D", lastLabel} {
 			prize := store.LuckyJunctionPrize{Label: label, SilverMinor: 125}
 			if mixed {
 				prize.GoldMinor = 300
 				prize.Items = []store.LuckyJunctionItem{{ItemID: "qa_rod", Name: "测试竿", Qty: 2}}
+			}
+			if customOdds {
+				probability := 0
+				if i == 1 {
+					probability = 10000
+				}
+				prize.ProbabilityBps = &probability
 			}
 			config.Prizes = append(config.Prizes, prize)
 		}
@@ -92,7 +99,7 @@ func TestLuckyJunctionSessionAndAtomicReplay(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	set("Test E", false)
+	set("Test E", false, false)
 	view := open(http.StatusOK)
 	if view.GoldCostMinor != 2000 || view.GoldBalanceMinor != 2500 || len(view.Slots) != 24 {
 		t.Fatalf("legacy pool returned incorrect gold configuration: %+v", view)
@@ -109,13 +116,26 @@ func TestLuckyJunctionSessionAndAtomicReplay(t *testing.T) {
 	legacy := fmt.Sprintf(`{"callId":2,"revision":%q}`, view.Revision)
 	requireCode(call("lucky-junction-spin", legacy, secret), "currency_changed")
 	requireCode(call("lucky-junction-spin", spin(2, disabled.Revision), secret), "config_changed")
-	set("Test E", true)
+	set("Test E", true, true)
 	requireCode(call("lucky-junction", `{"currency":"gold"}`, secret), "update_required")
-	mixed := call("lucky-junction", `{"currency":"gold","mixedRewards":true}`, secret)
+	requireCode(call("lucky-junction", `{"currency":"gold","mixedRewards":true}`, secret), "update_required")
+	mixed := call("lucky-junction", `{"currency":"gold","mixedRewards":true,"weightedOdds":true}`, secret)
 	if err := json.Unmarshal(mixed.Body.Bytes(), &view); err != nil || mixed.Code != http.StatusOK || len(view.Prizes[0].Items) != 1 {
 		t.Fatalf("mixed pool response: HTTP %d %s (%v)", mixed.Code, mixed.Body, err)
 	}
-	legacy = fmt.Sprintf(`{"callId":3,"revision":%q,"currency":"gold"}`, view.Revision)
+	if len(view.SlotWeights) != len(view.Slots) {
+		t.Fatalf("missing slot weights: %+v", view)
+	}
+	for slot, index := range view.Slots {
+		want := 0
+		if index == 1 {
+			want = 10000
+		}
+		if view.SlotWeights[slot] != want {
+			t.Fatalf("slot %d weight %d, want %d", slot, view.SlotWeights[slot], want)
+		}
+	}
+	legacy = fmt.Sprintf(`{"callId":3,"revision":%q,"currency":"gold","mixedRewards":true}`, view.Revision)
 	requireCode(call("lucky-junction-spin", legacy, secret), "update_required")
 	body := spin(3, view.Revision)
 	requireCode(call("lucky-junction-spin", body, secret), "invalid_prize")
@@ -145,7 +165,7 @@ func TestLuckyJunctionSessionAndAtomicReplay(t *testing.T) {
 		}
 	}
 	if err := json.Unmarshal(results[0].Body.Bytes(), &receipt); err != nil || receipt.GoldBalanceMinor != 800 ||
-		receipt.GoldCostMinor != 2000 || receipt.Index < 0 || receipt.Index >= len(view.Prizes) ||
+		receipt.GoldCostMinor != 2000 || receipt.Index != 1 ||
 		receipt.Slot < 0 || receipt.Slot >= len(view.Slots) || view.Slots[receipt.Slot] != receipt.Index ||
 		receipt.MailID <= 0 || !reflect.DeepEqual(receipt.Prize, view.Prizes[receipt.Index]) {
 		t.Fatalf("unexpected settlement %+v: %v", receipt, err)
@@ -159,7 +179,7 @@ func TestLuckyJunctionSessionAndAtomicReplay(t *testing.T) {
 		len(attachments) != 1 || attachments[0].ItemID != "qa_rod" || attachments[0].Qty != 2 || !attachments[0].GrantEach {
 		t.Fatalf("unexpected prize attachments: %v (%v)", attachments, err)
 	}
-	set("Test F", false)
+	set("Test F", false, false)
 	changed := open(http.StatusOK)
 	if w := call("lucky-junction-spin", body, secret); w.Code != 200 || w.Body.String() != results[0].Body.String() {
 		t.Fatalf("receipt after config edit: %d %s", w.Code, w.Body)
