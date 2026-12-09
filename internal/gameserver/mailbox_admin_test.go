@@ -230,6 +230,50 @@ func TestAdminMailInsertFailureDoesNotNotify(t *testing.T) {
 	assertNoMailTestPush(t, h)
 }
 
+func TestRewardMailClaimGrantsStackedAndIndividualQuantitiesOnce(t *testing.T) {
+	srv, db := newEconomyTxTestServer(t)
+	ctx := t.Context()
+	const uid = int64(1000001)
+	if _, err := db.EnsureProfile(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	seedEconomyItemDef(t, db, 880001, "roulette_bait", 27)
+	seedEconomyItemDef(t, db, 880002, "roulette_float", 28)
+	id, err := db.MailInsert(ctx, uid, 0, 1, "挪威海老虎机中奖物品", []store.MailItem{
+		{ItemID: "roulette_bait", Qty: 6, GrantEach: true},
+		{ItemID: "roulette_float", Qty: 2, GrantEach: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := economyTestCtx(srv, uid, nil)
+	if n, _, err := srv.acceptMails(claim, []int64{id}); err != nil || n != 3 {
+		t.Fatalf("claimed %d rows: %v", n, err)
+	}
+	if n, _, err := srv.acceptMails(claim, []int64{id}); err != nil || n != 0 {
+		t.Fatalf("replayed claim granted %d rows: %v", n, err)
+	}
+	rows, err := db.ListItemsByContainer(ctx, uid, "backpack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bait, floats := int64(0), 0
+	for _, row := range rows {
+		switch row.ItemID {
+		case "roulette_bait":
+			bait += row.Qty
+		case "roulette_float":
+			if row.Qty != 1 {
+				t.Fatalf("float must be a separate instance: %+v", row)
+			}
+			floats++
+		}
+	}
+	if len(rows) != 3 || bait != 6 || floats != 2 {
+		t.Fatalf("backpack after claim: rows=%d bait=%d floats=%d", len(rows), bait, floats)
+	}
+}
+
 func TestPlayerMailNotifiesOnlineRecipients(t *testing.T) {
 	for _, attachment := range []bool{false, true} {
 		name := "message"

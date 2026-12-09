@@ -664,6 +664,25 @@ func (s *Server) acceptMails(ctx *Ctx, ids []int64) (int, []*store.Item, error) 
 					if !countableCategories[def.Category] && isHex32(att.GUID) {
 						guid = strings.ToLower(att.GUID)
 					}
+					if att.GrantEach && !countableCategories[def.Category] && qty > 1 {
+						if qty > maxBundlePreparedItems {
+							skipped = append(skipped, fmt.Errorf("邮件 %d 物品 %s 超过单次领取数量上限", id, att.ItemID))
+							plan.invalid = true
+							break
+						}
+						for i := int64(1); i < qty; i++ {
+							extra, err := s.prepareNewItem(cctx, uid, att.ItemID, "backpack", 1, "")
+							if err != nil {
+								skipped = append(skipped, fmt.Errorf("邮件 %d 附件构造失败: %s: %w", id, att.ItemID, err))
+								plan.invalid = true
+								break
+							}
+							plan.prepared = append(plan.prepared, extra)
+						}
+						if plan.invalid {
+							break
+						}
+					}
 					it, err = s.prepareNewItem(cctx, uid, att.ItemID, "backpack", 1, guid)
 					if err != nil {
 						ctx.Log.Warn("19/3 附件构造失败", "mail", id, "item", att.ItemID, "err", err)
@@ -886,6 +905,7 @@ type AdminCommand struct {
 	NoticeID     string              `json:"notice_id,omitempty"` // broadcast：部署工具用于核对服务端执行结果
 	Loc          string              `json:"loc,omitempty"`       // rebuild_fish_active_zones：要重掷的水域
 	Items        []store.MailItem    `json:"items,omitempty"`
+	MailID       int64               `json:"mail_id,omitempty"`
 	GUIDs        []string            `json:"guids,omitempty"`
 	Keepnet      *store.KeepnetEntry `json:"keepnet,omitempty"`
 	KeepnetGUIDs []string            `json:"keepnet_guids,omitempty"`
@@ -1248,6 +1268,9 @@ func (s *Server) execAdminCmd(cmd *AdminCommand) {
 	case "refresh_player":
 		for _, sess := range s.sessionsForUID(cmd.UID) {
 			sess.Push2_1()
+		}
+		if cmd.MailID > 0 {
+			s.notifyMail(ctx, cmd.UID, cmd.MailID)
 		}
 		s.log.Info("管理指令：刷新玩家档案", "uid", cmd.UID)
 	case "refresh_skills":
