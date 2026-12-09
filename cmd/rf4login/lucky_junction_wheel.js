@@ -216,6 +216,8 @@ function initializeLuckyWheelUI(game) {
   const apply = method(texture, 'Apply', 2, 'void', ['pointer', 'bool', 'bool']);
   const loadResource = overload(core('Resources'), 'Load', ['System.String', 'System.Type'],
     'pointer', ['pointer', 'pointer']);
+  const textureWidth = method(texture, 'get_width', 0, 'int', ['pointer']);
+  const textureHeight = method(texture, 'get_height', 0, 'int', ['pointer']);
   const getSides = method(panel, 'GetSides', 1, 'pointer', ['pointer', 'pointer']);
   const frameCount = method(core('Time'), 'get_frameCount', 0, 'int', []);
   const setter = (owner, name, type = 'int') => method(owner, 'set_' + name, 1, 'void', ['pointer', type]);
@@ -267,7 +269,8 @@ function initializeLuckyWheelUI(game) {
   const corner = tint([.22, .18, .11, 1]);
   const resultBackground = tint([.18, .147, .1, 1]);
   const faded = tint([.52, .6, .61, .55]);
-  const silverCoin = loadResource(text('previews/s_coin'), typeOf(texture));
+  const previewType = typeOf(texture);
+  const silverCoin = loadResource(text('previews/s_coin'), previewType);
 
   function makeObject(name, parent, layer, x, y) {
     const obj = allocate(gameObject);
@@ -299,6 +302,22 @@ function initializeLuckyWheelUI(game) {
     const odds = (100 / view.slots.filter(index => index >= 0).length).toFixed(2) + '%';
     const boardWidth = 1140, boardHeight = 770;
     const keys = [];
+    const itemPreviews = new Map();
+
+    function itemPreview(id) {
+      if (itemPreviews.has(id)) return itemPreviews.get(id);
+      const surface = loadResource(text('previews/' + id), previewType);
+      let preview = null;
+      if (!surface.isNull()) {
+        const width = textureWidth(surface), height = textureHeight(surface);
+        if (width > 0 && height > 0) {
+          const scale = Math.min(92 / width, 36 / height);
+          preview = { surface, width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+        }
+      }
+      itemPreviews.set(id, preview);
+      return preview;
+    }
 
     function rectangle(name, parent, x, y, w, h, z, surface, paint) {
       const obj = makeObject(name, parent, layer, x, y);
@@ -372,14 +391,18 @@ function initializeLuckyWheelUI(game) {
       const number = words(at, String(index + 1).padStart(2, '0'), -53, 33, 27, 23, 13, muted);
       const items = prize?.items ?? [];
       const money = prize ? luckyPrizeMoney(prize) : '';
-      if (prize && !items.length && !silverCoin.isNull()) {
+      const preview = items.length === 1 ? itemPreview(items[0].itemId) : null;
+      if (preview) {
+        rectangle('Item preview', at, 0, 22, preview.width, preview.height, 86, preview.surface, white);
+      } else if (prize && !items.length && !silverCoin.isNull()) {
         rectangle('Coin', at, 0, 18, 41, 41, 86, silverCoin, prize.goldMinor > 0 ? warm : money ? white : faded);
       }
       const itemText = items.length ? luckyItemText(items[0]) + (items.length > 1 ? ' 等' + items.length + '种' : '') : '';
+      const rewardY = preview ? (money ? -6 : -15) : (items.length ? 9 : -15);
       const reward = words(at, prize ? (itemText || money || '未中奖') : '—',
-        0, items.length ? 9 : -15, 132, items.length ? 40 : 27, 17, prize ? white : muted);
-      const payment = words(at, itemText ? money : '', 0, -18, 138, 18, 12, muted);
-      const chance = words(at, prize ? odds : '', 0, -35, 137, 23, 14, warm);
+        0, rewardY, 132, preview ? 17 : items.length ? 40 : 27, preview ? 15 : 17, prize ? white : muted);
+      const payment = words(at, itemText ? money : '', 0, preview ? -20 : -18, 138, preview ? 14 : 18, 12, muted);
+      const chance = words(at, prize ? odds : '', 0, -36, 137, 18, 14, warm);
       return { ...tile, border, base, reward, payment, number, chance, available: Boolean(prize) };
     });
     const message = !view.enabled ? '抽奖暂未开放。'
