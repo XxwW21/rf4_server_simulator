@@ -76,4 +76,28 @@ func TestAdminLuckyJunctionConfig(t *testing.T) {
 	if code, body := save(string(bodyBytes)); code != http.StatusBadRequest {
 		t.Fatalf("saving a 25th prize returned %d: %s", code, body)
 	}
+
+	for _, invalid := range []string{
+		`{"prizes":[{"label":"头奖","probabilityBps":4500},{"label":"未中奖","probabilityBps":5400}]}`,
+		`{"prizes":[{"label":"头奖","probabilityBps":10000},{"label":"未中奖"}]}`,
+		`{"prizes":[{"label":"头奖","probabilityBps":-1},{"label":"未中奖","probabilityBps":10001}]}`,
+	} {
+		if code, body := save(invalid); code != http.StatusBadRequest {
+			t.Fatalf("invalid probability accepted: %d %s", code, body)
+		}
+	}
+	const weighted = `{"prizes":[{"label":"头奖","probabilityBps":1250},{"label":"小奖","probabilityBps":0},
+		{"label":"未中奖","probabilityBps":8750}]}`
+	if code, body := save(weighted); code != http.StatusOK {
+		t.Fatalf("custom odds rejected: %d %s", code, body)
+	}
+	code, body = accountCall(t, server, token, http.MethodGet, "/api/lucky-junction", "")
+	if err := json.Unmarshal([]byte(body), &config); code != http.StatusOK || err != nil || len(config.Prizes) != 3 {
+		t.Fatalf("reload failed: %d %s (%v)", code, body, err)
+	}
+	for i, want := range []int{1250, 0, 8750} {
+		if got := config.Prizes[i].ProbabilityBps; got == nil || *got != want {
+			t.Fatalf("prize %d probability = %v, want %d bps", i, got, want)
+		}
+	}
 }

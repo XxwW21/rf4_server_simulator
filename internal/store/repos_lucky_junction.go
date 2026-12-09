@@ -25,6 +25,7 @@ const luckyJunctionMaxRewardMinor = 100_000_000
 const luckyJunctionBoardSize = 24
 const luckyJunctionMaxItemTypes = 8
 const luckyJunctionMaxItemQuantity = 1000
+const luckyJunctionFullProbability = 10_000
 
 type LuckyJunctionItem struct {
 	ItemID string `json:"itemId"`
@@ -33,10 +34,11 @@ type LuckyJunctionItem struct {
 }
 
 type LuckyJunctionPrize struct {
-	Label       string              `json:"label"`
-	SilverMinor int64               `json:"silverMinor"`
-	GoldMinor   int64               `json:"goldMinor,omitempty"`
-	Items       []LuckyJunctionItem `json:"items,omitempty"`
+	Label          string              `json:"label"`
+	SilverMinor    int64               `json:"silverMinor"`
+	GoldMinor      int64               `json:"goldMinor,omitempty"`
+	Items          []LuckyJunctionItem `json:"items,omitempty"`
+	ProbabilityBps *int                `json:"probabilityBps,omitempty"`
 }
 
 type LuckyJunctionConfig struct {
@@ -50,6 +52,7 @@ type LuckyJunctionView struct {
 	GoldCostMinor    int64  `json:"goldCostMinor"`
 	GoldBalanceMinor int64  `json:"goldBalanceMinor,string"`
 	Slots            []int  `json:"slots"`
+	SlotWeights      []int  `json:"slotWeights,omitempty"`
 }
 
 type LuckyJunctionRequest struct {
@@ -57,6 +60,7 @@ type LuckyJunctionRequest struct {
 	Revision     string `json:"revision"`
 	Currency     string `json:"currency"`
 	MixedRewards bool   `json:"mixedRewards"`
+	WeightedOdds bool   `json:"weightedOdds"`
 }
 
 type LuckyJunctionResult struct {
@@ -91,8 +95,17 @@ func ParseLuckyJunctionConfig(raw string) (LuckyJunctionConfig, error) {
 	if len(config.Prizes) < 2 || len(config.Prizes) > luckyJunctionBoardSize {
 		return config, errors.New("请设置 2 至 24 个奖格")
 	}
+	configured, totalProbability := 0, 0
 	for i := range config.Prizes {
 		prize := &config.Prizes[i]
+		if prize.ProbabilityBps != nil {
+			probability := *prize.ProbabilityBps
+			if probability < 0 || probability > luckyJunctionFullProbability {
+				return config, fmt.Errorf("第 %d 项中奖概率须在 0%% 至 100%% 之间", i+1)
+			}
+			configured++
+			totalProbability += probability
+		}
 		prize.Label = strings.TrimSpace(prize.Label)
 		if prize.Label == "" || utf8.RuneCountInString(prize.Label) > 10 ||
 			strings.ContainsAny(prize.Label, "[]") || strings.ContainsFunc(prize.Label, unicode.IsControl) {
@@ -122,6 +135,12 @@ func ParseLuckyJunctionConfig(raw string) (LuckyJunctionConfig, error) {
 			seen[item.ItemID] = true
 		}
 	}
+	if configured != 0 && configured != len(config.Prizes) {
+		return config, errors.New("自定义概率时请为每个奖项填写中奖概率")
+	}
+	if configured != 0 && totalProbability != luckyJunctionFullProbability {
+		return config, errors.New("中奖概率总和须为 100%")
+	}
 	return config, nil
 }
 
@@ -129,6 +148,17 @@ func (c LuckyJunctionConfig) hasMixedRewards() bool {
 	return slices.ContainsFunc(c.Prizes, func(prize LuckyJunctionPrize) bool {
 		return prize.GoldMinor > 0 || len(prize.Items) > 0
 	})
+}
+
+func (c LuckyJunctionConfig) checkClient(request LuckyJunctionRequest) error {
+	// A validated pool has custom probabilities on either all prizes or none.
+	if c.Prizes[0].ProbabilityBps != nil && !request.WeightedOdds {
+		return membershipError("update_required", "请更新启动器，以查看各奖格的实际中奖概率")
+	}
+	if !request.MixedRewards && c.hasMixedRewards() {
+		return membershipError("update_required", "请更新启动器，以查看完整的老虎机奖品")
+	}
+	return nil
 }
 
 func (d *DB) LuckyJunctionConfig(ctx context.Context) (LuckyJunctionConfig, error) {
@@ -155,22 +185,48 @@ func luckyJunctionRevision(config LuckyJunctionConfig) string {
 	return hex.EncodeToString(digest[:])
 }
 
-func luckyJunctionSlots(prizeCount int) ([]int, []int) {
+func luckyJunctionSlots(prizeCount int) []int {
 	board := make([]int, luckyJunctionBoardSize)
 	for i := range board {
 		board[i] = -1
 	}
 	// Give every configured prize the same number of tiles, leaving any remainder empty.
 	populated := luckyJunctionBoardSize - luckyJunctionBoardSize%prizeCount
-	occupied := make([]int, populated)
-	for i := range occupied {
+	for i := range populated {
 		slot := i * luckyJunctionBoardSize / populated
-		board[slot], occupied[i] = i%prizeCount, slot
+		board[slot] = i % prizeCount
 	}
-	return board, occupied
+	return board
 }
 
-func (d *DB) OpenLuckyJunction(ctx context.Context, uid int64, mixedRewards bool) (LuckyJunctionView, error) {
+func luckyJunctionWeights(prizes []LuckyJunctionPrize, board []int) ([]int, int) {
+	weights := make([]int, len(board))
+	total := 0
+	for slot, index := range board {
+		if index < 0 {
+			continue
+		}
+		weight := 1
+		if probability := prizes[index].ProbabilityBps; probability != nil {
+			weight = *probability
+		}
+		weights[slot] = weight
+		total += weight
+	}
+	return weights, total
+}
+
+func luckyJunctionSlotByDraw(weights []int, draw int) int {
+	for slot, weight := range weights {
+		if draw < weight {
+			return slot
+		}
+		draw -= weight
+	}
+	return -1
+}
+
+func (d *DB) OpenLuckyJunction(ctx context.Context, uid int64, request LuckyJunctionRequest) (LuckyJunctionView, error) {
 	config, err := d.LuckyJunctionConfig(ctx)
 	if err != nil {
 		return LuckyJunctionView{}, err
@@ -185,12 +241,13 @@ func (d *DB) OpenLuckyJunction(ctx context.Context, uid int64, mixedRewards bool
 	if level != LuckyJunctionLevel {
 		return view, membershipError("wrong_location", "请在挪威海使用老虎机")
 	}
-	if !mixedRewards && config.hasMixedRewards() {
-		return view, membershipError("update_required", "请更新启动器，以查看完整的老虎机奖品")
+	if err := config.checkClient(request); err != nil {
+		return view, err
 	}
 	view.LuckyJunctionConfig, view.Revision = config, luckyJunctionRevision(config)
 	view.GoldCostMinor = luckyJunctionGoldCostMinor
-	view.Slots, _ = luckyJunctionSlots(len(config.Prizes))
+	view.Slots = luckyJunctionSlots(len(config.Prizes))
+	view.SlotWeights, _ = luckyJunctionWeights(config.Prizes, view.Slots)
 	return view, nil
 }
 
@@ -241,6 +298,9 @@ func (d *DB) SpinLuckyJunction(ctx context.Context, uid int64, secret string, re
 		if result.GoldCostMinor == 0 {
 			return result, membershipError("currency_changed", "该请求已按旧银币规则结算，请重新打开老虎机")
 		}
+		if !request.WeightedOdds && result.Prize.ProbabilityBps != nil {
+			return result, membershipError("update_required", "请更新启动器，以查看各奖格的实际中奖概率")
+		}
 		if !request.MixedRewards && (result.Prize.GoldMinor > 0 || len(result.Prize.Items) != 0) {
 			return result, membershipError("update_required", "请更新启动器，以查看完整的老虎机奖品")
 		}
@@ -259,21 +319,25 @@ func (d *DB) SpinLuckyJunction(ctx context.Context, uid int64, secret string, re
 	if !config.Enabled {
 		return result, membershipError("disabled", "老虎机抽奖暂未开放")
 	}
-	if !request.MixedRewards && config.hasMixedRewards() {
-		return result, membershipError("update_required", "请更新启动器，以查看完整的老虎机奖品")
+	if err := config.checkClient(request); err != nil {
+		return result, err
 	}
 	if luckyJunctionRevision(config) != request.Revision {
-		return result, membershipError("config_changed", "奖池或金额已变更，请重新打开老虎机")
+		return result, membershipError("config_changed", "奖池配置已变更，请重新打开老虎机")
 	}
 	if gold < luckyJunctionGoldCostMinor {
 		return result, membershipError("insufficient_gold", "金币不足")
 	}
-	board, occupied := luckyJunctionSlots(len(config.Prizes))
-	draw, err := rand.Int(rand.Reader, big.NewInt(int64(len(occupied))))
+	board := luckyJunctionSlots(len(config.Prizes))
+	weights, total := luckyJunctionWeights(config.Prizes, board)
+	draw, err := rand.Int(rand.Reader, big.NewInt(int64(total)))
 	if err != nil {
 		return result, err
 	}
-	slot := occupied[draw.Int64()]
+	slot := luckyJunctionSlotByDraw(weights, int(draw.Int64()))
+	if slot < 0 {
+		return result, errors.New("抽奖权重无效")
+	}
 	index := board[slot]
 	prize := config.Prizes[index]
 	if silver > math.MaxInt64-prize.SilverMinor {
