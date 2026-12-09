@@ -26,7 +26,7 @@ func TestLuckyJunctionSessionAndAtomicReplay(t *testing.T) {
 	if err := db.SaveGameStoreSession(ctx, secret, "wheel-session-token", "wheel-login-token", uid, time.Now().Unix()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.SQL.ExecContext(ctx, "UPDATE profile SET silver=1000 WHERE uid=?", uid); err != nil {
+	if _, err := db.SQL.ExecContext(ctx, "UPDATE profile SET silver=1000,gold=2500 WHERE uid=?", uid); err != nil {
 		t.Fatal(err)
 	}
 	call := func(path, body, key string) *httptest.ResponseRecorder {
@@ -38,7 +38,7 @@ func TestLuckyJunctionSessionAndAtomicReplay(t *testing.T) {
 	}
 	open := func(want int) store.LuckyJunctionView {
 		t.Helper()
-		w := call("lucky-junction", "{}", secret)
+		w := call("lucky-junction", `{"currency":"gold"}`, secret)
 		if w.Code != want {
 			t.Fatalf("open HTTP %d, want %d: %s", w.Code, want, w.Body)
 		}
@@ -55,7 +55,9 @@ func TestLuckyJunctionSessionAndAtomicReplay(t *testing.T) {
 	if err := db.SetPlayerLocation(ctx, uid, store.LuckyJunctionLevel, store.LuckyJunctionLevel, 0); err != nil {
 		t.Fatal(err)
 	}
-	spin := func(id uint32, rev string) string { return fmt.Sprintf(`{"callId":%d,"revision":%q}`, id, rev) }
+	spin := func(id uint32, rev string) string {
+		return fmt.Sprintf(`{"callId":%d,"revision":%q,"currency":"gold"}`, id, rev)
+	}
 	requireCode := func(w *httptest.ResponseRecorder, code string) {
 		t.Helper()
 		var result struct{ Code string }
@@ -63,20 +65,38 @@ func TestLuckyJunctionSessionAndAtomicReplay(t *testing.T) {
 			t.Fatalf("wanted conflict %q, got %d %s", code, w.Code, w.Body)
 		}
 	}
+	requireCode(call("lucky-junction", "{}", secret), "currency_changed")
 	disabled := open(http.StatusOK)
-	if disabled.Enabled || len(disabled.Prizes) != 24 || disabled.CostMinor != 500 || disabled.BalanceMinor != 1000 {
+	if disabled.Enabled || len(disabled.Prizes) != 24 || len(disabled.Slots) != 24 ||
+		disabled.GoldCostMinor != 2000 || disabled.GoldBalanceMinor != 2500 {
 		t.Fatalf("unexpected initial config %+v", disabled)
 	}
 	requireCode(call("lucky-junction-spin", spin(1, disabled.Revision), secret), "disabled")
-	set := func(cost int) {
+	set := func(lastLabel string) {
 		t.Helper()
-		config := fmt.Sprintf(`{"enabled":true,"costMinor":%d,"prizes":[{"label":"Test A","silverMinor":125},{"label":"Test B","silverMinor":125}]}`, cost)
+		config := fmt.Sprintf(`{"enabled":true,"costMinor":500,"prizes":[
+			{"label":"Test A","silverMinor":125},{"label":"Test B","silverMinor":125},{"label":"Test C","silverMinor":125},
+			{"label":"Test D","silverMinor":125},{"label":%q,"silverMinor":125}]}`, lastLabel)
 		if err := db.TunableSet(ctx, store.LuckyJunctionTunable, config, "test"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	set(500)
+	set("Test E")
 	view := open(http.StatusOK)
+	if view.GoldCostMinor != 2000 || view.GoldBalanceMinor != 2500 || len(view.Slots) != 24 {
+		t.Fatalf("legacy pool returned incorrect gold configuration: %+v", view)
+	}
+	counts := make(map[int]int)
+	for _, index := range view.Slots {
+		counts[index]++
+	}
+	for index := -1; index < len(view.Prizes); index++ {
+		if counts[index] != 4 {
+			t.Fatalf("expected four tiles per prize and four blank tiles, got %v", counts)
+		}
+	}
+	legacy := fmt.Sprintf(`{"callId":2,"revision":%q}`, view.Revision)
+	requireCode(call("lucky-junction-spin", legacy, secret), "currency_changed")
 	requireCode(call("lucky-junction-spin", spin(2, disabled.Revision), secret), "config_changed")
 	body := spin(3, view.Revision)
 	results := make([]*httptest.ResponseRecorder, 4)
@@ -91,24 +111,26 @@ func TestLuckyJunctionSessionAndAtomicReplay(t *testing.T) {
 			t.Fatalf("replay differs: HTTP %d %s", w.Code, w.Body)
 		}
 	}
-	if err := json.Unmarshal(results[0].Body.Bytes(), &receipt); err != nil || receipt.BalanceMinor != 625 ||
-		receipt.CostMinor != 500 || receipt.Index < 0 || receipt.Index > 1 || receipt.Prize != view.Prizes[receipt.Index] {
+	if err := json.Unmarshal(results[0].Body.Bytes(), &receipt); err != nil || receipt.GoldBalanceMinor != 500 ||
+		receipt.GoldCostMinor != 2000 || receipt.Index < 0 || receipt.Index >= len(view.Prizes) ||
+		receipt.Slot < 0 || receipt.Slot >= len(view.Slots) || view.Slots[receipt.Slot] != receipt.Index ||
+		receipt.Prize != view.Prizes[receipt.Index] {
 		t.Fatalf("unexpected settlement %+v: %v", receipt, err)
 	}
-	set(700)
+	set("Test F")
 	changed := open(http.StatusOK)
 	if w := call("lucky-junction-spin", body, secret); w.Code != 200 || w.Body.String() != results[0].Body.String() {
 		t.Fatalf("receipt after config edit: %d %s", w.Code, w.Body)
 	}
 	requireCode(call("lucky-junction-spin", spin(3, changed.Revision), secret), "request_conflict")
-	requireCode(call("lucky-junction-spin", spin(4, changed.Revision), secret), "insufficient_silver")
-	var balance, txns, receipts, queued int64
-	if err := db.SQL.QueryRowContext(ctx, `SELECT silver,
-		(SELECT COUNT(*) FROM txn WHERE uid=? AND kind='lucky_junction' AND silver_delta=-375),
+	requireCode(call("lucky-junction-spin", spin(4, changed.Revision), secret), "insufficient_gold")
+	var silver, gold, txns, receipts, queued int64
+	if err := db.SQL.QueryRowContext(ctx, `SELECT silver,gold,
+		(SELECT COUNT(*) FROM txn WHERE uid=? AND kind='lucky_junction' AND silver_delta=125 AND gold_delta=-2000),
 		(SELECT COUNT(*) FROM request_receipts WHERE main=255 AND sub=1),
 		(SELECT COUNT(*) FROM admin_queue WHERE json_extract(payload,'$.op')='refresh_player')
-		FROM profile WHERE uid=?`, uid, uid).Scan(&balance, &txns, &receipts, &queued); err != nil ||
-		balance != 625 || txns != 1 || receipts != 1 || queued != 1 {
-		t.Fatalf("balance=%d transactions=%d receipts=%d queued=%d err=%v", balance, txns, receipts, queued, err)
+		FROM profile WHERE uid=?`, uid, uid).Scan(&silver, &gold, &txns, &receipts, &queued); err != nil ||
+		silver != 1125 || gold != 500 || txns != 1 || receipts != 1 || queued != 1 {
+		t.Fatalf("silver=%d gold=%d transactions=%d receipts=%d queued=%d err=%v", silver, gold, txns, receipts, queued, err)
 	}
 }

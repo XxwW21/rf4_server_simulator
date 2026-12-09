@@ -43,17 +43,21 @@ func (s *LoginServer) serveGameStore(db *store.DB, w http.ResponseWriter, r *htt
 			fail(http.StatusMethodNotAllowed, "请求方法无效")
 			return
 		}
+		var request store.LuckyJunctionRequest
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&request) != nil || decoder.Decode(new(any)) != io.EOF {
+			fail(http.StatusBadRequest, "抽奖请求无效")
+			return
+		}
 		var result any
 		if r.URL.Path == "/game-store/lucky-junction" {
-			result, err = db.OpenLuckyJunction(r.Context(), uid)
-		} else {
-			var request store.LuckyJunctionRequest
-			decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
-			decoder.DisallowUnknownFields()
-			if decoder.Decode(&request) != nil || decoder.Decode(new(any)) != io.EOF {
-				fail(http.StatusBadRequest, "抽奖请求无效")
+			if request.Currency != "gold" {
+				write(http.StatusConflict, map[string]string{"error": "请更新启动器后使用金币场", "code": "currency_changed"})
 				return
 			}
+			result, err = db.OpenLuckyJunction(r.Context(), uid)
+		} else {
 			result, err = db.SpinLuckyJunction(r.Context(), uid, secret, request, now)
 		}
 		var rejected *store.MembershipError

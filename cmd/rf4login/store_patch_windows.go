@@ -479,11 +479,12 @@ func (b *storeBridge) luckyJunction(ctx context.Context, conn net.Conn, data jso
 		Action   string `json:"action"`
 		Revision string `json:"revision"`
 		CallID   uint32 `json:"callId"`
+		Currency string `json:"currency"`
 	}
 	if json.Unmarshal(data, &request) != nil {
 		return
 	}
-	path, payload := "lucky-junction", map[string]any{}
+	path, payload := "lucky-junction", map[string]any{"currency": request.Currency}
 	switch request.Action {
 	case "open":
 	case "spin":

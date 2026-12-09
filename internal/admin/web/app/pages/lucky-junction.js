@@ -19,7 +19,6 @@ export async function luckyJunctionView() {
   const error = h('p', { class: 'hint', role: 'alert' });
   const changed = () => { dirty = true; save.disabled = busy; error.textContent = ''; };
   const enabled = h('input', { type: 'checkbox', checked: config.enabled, onchange: changed });
-  const price = money(config.costMinor);
   const rows = h('tbody');
   const prizes = [];
 
@@ -60,7 +59,7 @@ export async function luckyJunctionView() {
     status.textContent = '';
     let settings;
     try {
-      settings = { enabled: enabled.checked, costMinor: silverMinor(price.value.trim()), prizes: prizes.map(({ name, award }, i) => {
+      settings = { enabled: enabled.checked, prizes: prizes.map(({ name, award }, i) => {
         const label = name.value.trim();
         if (!label || [...label].length > 10) throw Error('第 ' + (i + 1) + ' 格名称须为 1 至 10 个字符。');
         return { label, silverMinor: silverMinor(award.value.trim()) };
@@ -89,15 +88,15 @@ export async function luckyJunctionView() {
   const fieldset = h('fieldset', { class: 'stack', style: { border: '0', margin: '0', padding: '0', minWidth: '0' } },
     h('div', { class: 'two gapped' },
       h('label', {}, enabled, ' 启用老虎机抽奖'),
-      h('label', { class: 'stack' }, '单抽金额（银币）', price)),
+      h('span', {}, '金币场 · 固定 20 金币/抽')),
     h('div', { class: 'tbl' }, h('table', {},
-      h('thead', {}, h('tr', {}, ...['顺序', '奖格名称', '奖金（银币）', '操作'].map(value => h('th', { scope: 'col' }, value)))),
+      h('thead', {}, h('tr', {}, ...['顺序', '后台备注名称', '奖金（银币）', '操作'].map(value => h('th', { scope: 'col' }, value)))),
       rows)),
     h('div', { class: 'actions' }, add, save));
   return {
-    blocks: [pblock(1, '老虎机抽奖', '挪威海咖啡馆', [
+    blocks: [pblock(1, '老虎机抽奖', '挪威海老虎机', [
       h('div', { class: 'stack', style: { gridColumn: '1 / -1' } },
-        hint('最多配置 24 格，满 24 格时按列表顺序沿边框顺时针排列。奖金填 0 表示空奖，单抽金额填 0 表示免费抽奖。'),
+        hint('可配置 2 至 24 项。游戏内顺时针显示银币奖励及各格概率，奖金填 0 表示未中奖。'),
         fieldset, status, error),
     ], { id: 'pg-lucky-junction' })],
     isDirty: () => dirty || busy,

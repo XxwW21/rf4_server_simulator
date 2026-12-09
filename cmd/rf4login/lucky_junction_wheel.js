@@ -2,30 +2,25 @@
 'use strict';
 
 const luckyBoardSize = 24;
+const luckyWheelTitle = '挪威海老虎机*幸运转盘';
 const luckyBoardLoop = [
   ...Array.from({ length: 7 }, (_, column) => [column, 0]),
   ...Array.from({ length: 5 }, (_, row) => [6, row + 1]),
   ...Array.from({ length: 7 }, (_, column) => [6 - column, 6]),
   ...Array.from({ length: 5 }, (_, row) => [0, 5 - row]),
 ];
-function luckySilver(amount) {
+function luckyMoney(amount) {
   const minor = BigInt(amount);
   const absolute = minor < 0n ? -minor : minor;
   return (minor < 0n ? '-' : '') + (absolute / 100n) + '.' + String(absolute % 100n).padStart(2, '0');
 }
 
-function luckyBoardSlots(prizes) {
-  const slots = Array(luckyBoardSize).fill(null);
-  // Earlier pools still give each saved prize the same number of physical tiles.
-  const populated = luckyBoardSize - luckyBoardSize % prizes.length;
-  for (let i = 0; i < populated; i++) slots[Math.floor(i * luckyBoardSize / populated)] = i % prizes.length;
-  return slots;
+function luckyCanAfford(view) {
+  return BigInt(view.goldBalanceMinor) >= BigInt(view.goldCostMinor);
 }
 
-function luckyBoardTarget(slots, prizeIndex, callId) {
-  const matches = [];
-  slots.forEach((prize, index) => { if (prize === prizeIndex) matches.push(index); });
-  return matches[callId % matches.length];
+function luckyPrizeText(prize) {
+  return prize.silverMinor > 0 ? luckyMoney(prize.silverMinor) + ' 银币' : '未中奖';
 }
 
 function createLuckyJunctionWheel(game, show, request) {
@@ -44,8 +39,9 @@ function createLuckyJunctionWheel(game, show, request) {
   async function spin(current) {
     if (sending || current.state.animation || current.state.blocked) return;
     const view = current.view;
-    if (!pending && (!view.enabled || view.balanceMinor < view.costMinor)) return;
-    if (!pending) pending = { call: { action: 'spin', callId: (serial = (serial + 1) >>> 0 || 1), revision: view.revision }, view };
+    if (!pending && (!view.enabled || !luckyCanAfford(view))) return;
+    if (!pending) pending = { call: { action: 'spin', callId: (serial = (serial + 1) >>> 0 || 1),
+      revision: view.revision, currency: 'gold' }, view };
     sending = true;
     current.state.message = '正在抽奖…';
     try {
@@ -60,16 +56,16 @@ function createLuckyJunctionWheel(game, show, request) {
         return;
       }
       if (!Number.isInteger(reply.index) || reply.index < 0 || reply.index >= view.prizes.length ||
+          !Number.isInteger(reply.slot) || view.slots[reply.slot] !== reply.index ||
           reply.prize?.label !== view.prizes[reply.index].label ||
           reply.prize?.silverMinor !== view.prizes[reply.index].silverMinor ||
-          reply.costMinor !== view.costMinor || !/^\d+$/.test(String(reply.balanceMinor))) {
+          reply.goldCostMinor !== view.goldCostMinor || !/^\d+$/.test(String(reply.goldBalanceMinor))) {
         throw Error('抽奖回执与当前奖池不一致');
       }
       pending = null;
-      view.balanceMinor = reply.balanceMinor;
+      view.goldBalanceMinor = reply.goldBalanceMinor;
       const from = Math.max(0, current.state.highlight);
-      const target = luckyBoardTarget(current.slots, reply.index, call.callId);
-      const steps = 2 * luckyBoardSize + (target - from + luckyBoardSize) % luckyBoardSize;
+      const steps = 2 * luckyBoardSize + (reply.slot - from + luckyBoardSize) % luckyBoardSize;
       lastResult = reply.prize;
       current.state.animation = { at: Date.now(), from, steps, reply };
       current.state.message = '沿奖格转圈中…';
@@ -83,16 +79,18 @@ function createLuckyJunctionWheel(game, show, request) {
   return async () => {
     let view;
     try {
-      view = pending?.view ?? await request({ action: 'open' });
+      view = pending?.view ?? await request({ action: 'open', currency: 'gold' });
     } catch (_) {
-      return show({ title: '老虎机抽奖', detail: '暂时无法读取奖池，请稍后重试。' });
+      return show({ title: luckyWheelTitle, detail: '暂时无法读取奖池，请稍后重试。' });
     }
-    if (view.error || !Array.isArray(view.prizes) || view.prizes.length < 2 || view.prizes.length > luckyBoardSize) {
-      return show({ title: '老虎机抽奖', detail: view.error || '奖池暂时不可用。' });
+    if (view.error || !Array.isArray(view.prizes) || view.prizes.length < 2 || view.prizes.length > luckyBoardSize ||
+        !Array.isArray(view.slots) || view.slots.length !== luckyBoardSize ||
+        !Number.isSafeInteger(view.goldCostMinor) || view.goldCostMinor <= 0 || !/^\d+$/.test(String(view.goldBalanceMinor))) {
+      return show({ title: luckyWheelTitle, detail: view.error || '金币场暂时不可用。' });
     }
     let current;
     try {
-      await show({ title: '老虎机抽奖', detail: '载入转盘…', mount(box) {
+      await show({ title: luckyWheelTitle, detail: '载入转盘…', mount(box) {
         if (!ui) {
           ui = initializeLuckyWheelUI(game);
           // UIPanel.LateUpdate runs on the Unity thread, including modal layout and queued network results.
@@ -252,7 +250,6 @@ function initializeLuckyWheelUI(game) {
   const tileHot = tint([.26, .37, .31, 1]);
   const corner = tint([.22, .18, .11, 1]);
   const resultBackground = tint([.18, .147, .1, 1]);
-  const silverBadge = tint([.16, .33, .5, 1]);
   const faded = tint([.52, .6, .61, .55]);
   const silverCoin = loadResource(text('previews/s_coin'), typeOf(texture));
 
@@ -283,7 +280,7 @@ function initializeLuckyWheelUI(game) {
     const root = makeObject('Lucky Junction Wheel', transform(parent), layer, 0, 0);
     const rootTransform = transform(root);
     const whites = makeTexture(8, 8, new Uint8Array(8 * 8 * 4).fill(255));
-    const slots = luckyBoardSlots(view.prizes);
+    const odds = (100 / view.slots.filter(index => index >= 0).length).toFixed(2) + '%';
     const boardWidth = 1140, boardHeight = 770;
     const keys = [];
 
@@ -298,14 +295,14 @@ function initializeLuckyWheelUI(game) {
       active(obj, 1);
       return { obj, element };
     }
-    function words(parent, value, x, y, w, h, pixels, paint, left = false) {
+    function words(parent, value, x, y, w, h, pixels, paint, alignment = 2) {
       const obj = makeObject('Text', parent, layer, x, y);
       const element = add(obj, labelType);
       setFont(element, face);
       encoding(element, 0);
       size(element, pixels);
       overflow(element, 0); // ShrinkContent
-      align(element, left ? 1 : 2);
+      align(element, alignment);
       pivot(element, 4);
       widthHeight(element, w, h);
       depth(element, 94);
@@ -340,18 +337,16 @@ function initializeLuckyWheelUI(game) {
     rectangle('Center outline', rootTransform, 0, 0, 756, 501, 81, whites, green);
     rectangle('Center background', rootTransform, 0, 0, 752, 497, 82, whites, inner);
     framed('Heading', 0, 213, 728, 50, gold, tileBackground);
-    words(rootTransform, '挪威海咖啡馆 · 24格幸运转盘', -39, 213, 617, 42, 29, white, true);
-    framed('Currency', -282, 151, 164, 44, tileLine, silverBadge);
-    words(rootTransform, '银币场', -282, 151, 150, 38, 22, white);
-    framed('Account', 88, 151, 552, 44, tileLine, tileBackground);
-    const balance = words(rootTransform, '', 88, 151, 522, 38, 22, white, true);
-    framed('Result', 0, 31, 728, 161, gold, resultBackground);
-    const status = words(rootTransform, '', 0, 63, 676, 66, 27, warm);
-    const detail = words(rootTransform, '', 0, -13, 676, 38, 17, muted);
-    framed('Price', 0, -78, 190, 38, green, tileBackground);
-    words(rootTransform, '每抽 ' + luckySilver(view.costMinor) + ' 银币', 0, -78, 177, 32, 19, white);
+    words(rootTransform, luckyWheelTitle, -39, 213, 617, 42, 29, white, 1);
+    framed('Currency', -282, 151, 164, 44, gold, corner);
+    words(rootTransform, '金币场', -282, 151, 150, 38, 22, warm);
+    framed('Account', 188, 151, 352, 44, tileLine, tileBackground);
+    const balance = words(rootTransform, '', 188, 151, 322, 38, 22, warm, 3);
+    framed('Result', 0, 11, 728, 190, gold, resultBackground);
+    const status = words(rootTransform, '', 0, 50, 676, 66, 27, warm);
+    const detail = words(rootTransform, '', 0, -25, 676, 38, 17, muted);
     const tiles = luckyBoardLoop.map(([column, row], index) => {
-      const prize = slots[index] === null ? null : view.prizes[slots[index]];
+      const prize = view.prizes[view.slots[index]];
       const isCorner = index % 6 === 0;
       const border = isCorner && prize ? gold : tileLine;
       const base = isCorner && prize ? corner : tileBackground;
@@ -361,23 +356,21 @@ function initializeLuckyWheelUI(game) {
       if (prize && !silverCoin.isNull()) {
         rectangle('Silver coin', at, 0, 18, 41, 41, 86, silverCoin, prize.silverMinor > 0 ? white : faded);
       }
-      const name = words(at, prize?.label ?? '—', 0, -15, 136, 27, 17, prize ? white : muted);
-      const amount = words(at, prize ? luckySilver(prize.silverMinor) + ' 银币' : '', 0, -35, 137, 23, 14, warm);
-      return { ...tile, border, base, name, number, amount, available: Boolean(prize) };
+      const reward = words(at, prize ? luckyPrizeText(prize) : '—', 0, -15, 136, 27, 17, prize ? white : muted);
+      const chance = words(at, prize ? odds : '', 0, -35, 137, 23, 14, warm);
+      return { ...tile, border, base, reward, number, chance, available: Boolean(prize) };
     });
     const message = !view.enabled ? '抽奖暂未开放。'
-      : view.balanceMinor < view.costMinor && !retry() ? '银币不足。'
-      : previous ? '上次抽中 ' + previous.label + ' · ' + luckySilver(previous.silverMinor) + ' 银币'
+      : !luckyCanAfford(view) && !retry() ? '金币不足。'
+      : previous ? '上次结果 · ' + luckyPrizeText(previous)
       : '等待抽奖';
     const state = {
       message,
       highlight: -1, animation: null, blocked: !view.enabled && !retry(),
     };
-    const spinControl = control('抽一次', '开始转圈', 0, -146, 384, 56, green, dark, 27, spin);
+    const spinControl = control('抽一次', '开始转圈', 0, -155, 384, 56, green, dark, 27, spin);
     let closeRequested = false;
     control('关闭', '×', 337, 213, 45, 43, disabled, white, 28, () => { closeRequested = true; });
-    const odds = view.prizes.length < luckyBoardSize ? view.prizes.length + ' 项等概率' : '24 个奖格等概率';
-    words(rootTransform, odds, 0, -211, 680, 29, 17, muted);
     const originalBackground = box.add(112).readPointer();
     const container = getParent(transform(getObject(originalBackground)));
     const containerWidget = get(getObject(container), widgetType);
@@ -411,21 +404,21 @@ function initializeLuckyWheelUI(game) {
         const old = tiles[painted];
         color(old.edge, old.border);
         color(old.fill, old.base);
-        color(old.name, old.available ? white : muted);
+        color(old.reward, old.available ? white : muted);
         color(old.number, muted);
-        color(old.amount, warm);
+        color(old.chance, warm);
       }
       const tile = tiles[index];
       color(tile.edge, winner ? warm : green);
       color(tile.fill, winner ? tileWin : tileHot);
-      color(tile.name, winner ? dark : white);
+      color(tile.reward, winner ? dark : white);
       color(tile.number, winner ? dark : white);
-      color(tile.amount, winner ? dark : warm);
+      color(tile.chance, winner ? dark : warm);
       painted = index;
       marked = winner;
     }
 
-    return { view, state, slots,
+    return { view, state,
       paint(now) {
         if (!alive(root) || !getActive(root)) return;
         const frame = frameCount();
@@ -448,23 +441,24 @@ function initializeLuckyWheelUI(game) {
           mark(state.highlight, fraction >= 1);
           if (fraction >= 1) {
             const { prize } = turning.reply;
-            state.message = '第 ' + (state.highlight + 1) + ' 格 · ' + prize.label;
+            state.message = '第 ' + (state.highlight + 1) + ' 格 · ' + (prize.silverMinor > 0 ? '已中奖' : '未中奖');
             resultText = prize.silverMinor > 0
-              ? '+' + luckySilver(prize.silverMinor) + ' 银币已到账'
-              : '本次返还 0.00 银币';
+              ? '+' + luckyPrizeText(prize) + '已到账'
+              : '';
             state.animation = null;
           }
         }
-        const canSpin = !state.blocked && !isSending() && !state.animation && (retry() || view.balanceMinor >= view.costMinor);
-        const caption = retry() && !isSending() ? '重试本次抽奖' : '开始转圈（' + luckySilver(view.costMinor) + ' 银币）';
+        const canSpin = !state.blocked && !isSending() && !state.animation && (retry() || luckyCanAfford(view));
+        const goldCost = view.goldCostMinor % 100 === 0 ? String(view.goldCostMinor / 100) : luckyMoney(view.goldCostMinor);
+        const caption = retry() && !isSending() ? '重试本次抽奖' : '开始转圈（' + goldCost + ' 金币）';
         const displayedDetail = isSending() || state.animation ? '' : resultText;
-        const key = [canSpin, caption, state.message, view.balanceMinor, displayedDetail].join('|');
+        const key = [canSpin, caption, state.message, view.goldBalanceMinor, displayedDetail].join('|');
         if (key === lastKey) return;
         lastKey = key;
         setText(spinControl.caption, text(caption));
         color(spinControl.element, canSpin ? green : disabled);
         color(spinControl.caption, canSpin ? dark : muted);
-        setText(balance, text('银币余额  ' + luckySilver(view.balanceMinor)));
+        setText(balance, text('金币余额  ' + luckyMoney(view.goldBalanceMinor)));
         setText(status, text(state.message));
         setText(detail, text(displayedDetail));
       },
