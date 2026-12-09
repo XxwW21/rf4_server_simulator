@@ -68,7 +68,7 @@ function nativeStoreDialogs(game, user32, uiThread) {
       clearTimeout(request.timeout);
       try {
         if (!factory) initialize();
-        const { title, detail, confirm } = request.message;
+        const { title, detail, confirm, mount } = request.message;
         const buttons = arrayNew(buttonType, confirm ? 2 : 1);
         // Original RUIMessageBox enum: 0 OK, 2 Yes, 3 No.
         buttons.add(32).writeS32(confirm ? 2 : 0);
@@ -77,6 +77,7 @@ function nativeStoreDialogs(game, user32, uiThread) {
         const box = factory(0, string(title), string(detail), 0, ptr(0), buttons, ptr(0));
         if (box.isNull()) throw Error('客户端未打开原生消息框');
         active = { box, resolve: request.resolve };
+        mount?.(box);
       } catch (error) {
         request.reject(error);
       }
@@ -92,7 +93,7 @@ function nativeStoreDialogs(game, user32, uiThread) {
   });
 }
 
-function installLuckyJunction() {
+function installLuckyJunction(request) {
   const game = Process.getModuleByName('GameAssembly.dll');
   const user32 = Process.getModuleByName('user32.dll');
   const utf8 = Memory.allocUtf8String;
@@ -107,7 +108,7 @@ function installLuckyJunction() {
   const storeIDOffset = 0x50;
   const storeTypeOffset = 0x60;
   const readStoreID = shop => readString(shop.add(storeIDOffset).readPointer());
-  let thread, show, busy = false;
+  let thread, show, wheel, busy = false;
 
   // Shop.Start, the store label lookup, and Shop's Enter action in 4.0.25034.
   const start = game.base.add(0x8f2990);
@@ -128,7 +129,10 @@ function installLuckyJunction() {
     busy = true;
     thread = Process.getCurrentThreadId();
     show ??= nativeStoreDialogs(game, user32, () => thread);
-    void show({ title: '老虎机', detail: 'Lucky Junction\n抽奖功能待开放。' })
+    const open = request && typeof createLuckyJunctionWheel === 'function'
+      ? (wheel ??= createLuckyJunctionWheel(game, show, request))
+      : () => show({ title: '老虎机', detail: 'Lucky Junction\n抽奖功能待开放。' });
+    void open()
       .catch(error => console.error('老虎机页面: ' + error.message))
       .finally(() => { busy = false; });
   }, 'void', enterArgs));
@@ -307,6 +311,14 @@ function installStorePatch(settings) {
   }, 'void', ['pointer']));
   Interceptor.flush();
   void connect({ ready: true }).then(conn => conn.close()).catch(console.error);
+  return async luckyJunction => {
+    const conn = await connect({ luckyJunction });
+    try {
+      return await read(conn, 8192);
+    } finally {
+      await conn.close().catch(console.error);
+    }
+  };
 }
 
 rpc.exports = {
@@ -320,10 +332,10 @@ rpc.exports = {
         console.error('奖赏鱼补丁: ' + error);
       }
     }
-    installStorePatch(settings);
+    const storeRequest = installStorePatch(settings);
     if (settings.luckyJunction) {
       try {
-        installLuckyJunction();
+        installLuckyJunction(storeRequest);
       } catch (error) {
         console.error('老虎机交互: ' + error.message);
       }

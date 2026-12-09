@@ -72,6 +72,9 @@ func checkComponentUpdates(ctx context.Context, dir, stateDir, gamePath string, 
 	var required []string
 	if onlineOnly {
 		for id := range targets {
+			if id == "patch/"+luckyJunctionWheelScript {
+				continue
+			}
 			required = append(required, id)
 		}
 		slices.Sort(required)
@@ -148,6 +151,7 @@ func componentTargets() (map[string]string, error) {
 		targets["patch/"+name] = filepath.Join(componentupdate.StateDir, "patch", name)
 	}
 	addPatchTarget(storePatchEntry)
+	addPatchTarget(luckyJunctionWheelScript)
 	for _, name := range storePatchScripts {
 		addPatchTarget(name)
 	}

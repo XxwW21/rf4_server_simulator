@@ -35,6 +35,7 @@ import (
 
 const storePatchFolder = "RF4补丁包"
 const storePatchEntry = "store_patch.js"
+const luckyJunctionWheelScript = "lucky_junction_wheel.js"
 
 var storePatchScripts = []string{
 	"lucky_bag_confirm.js",
@@ -129,6 +130,12 @@ func prepareStorePatch(gamePath string, online map[string][]byte, installed map[
 	}
 	script, err := readPatch(storePatchEntry)
 	if err != nil {
+		return nil, err
+	}
+	wheel, err := readPatch(luckyJunctionWheelScript)
+	if err == nil {
+		script = bytes.Join([][]byte{script, wheel}, []byte{'\n'})
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	for _, name := range storePatchScripts {
@@ -315,6 +322,7 @@ func (b *storeBridge) handle(ctx context.Context, conn net.Conn) {
 		FishDisplay           bool
 		FishDisplayRods       *[]string
 		FishDisplayDiagnostic string
+		LuckyJunction         json.RawMessage
 	}
 	if json.Unmarshal(line, &event) != nil || subtle.ConstantTimeCompare([]byte(event.Key), []byte(b.key)) != 1 {
 		return
@@ -339,6 +347,10 @@ func (b *storeBridge) handle(ctx context.Context, conn net.Conn) {
 	}
 	if event.FishDisplay {
 		b.fishDisplay(ctx, conn, event.FishDisplayRods)
+		return
+	}
+	if len(event.LuckyJunction) != 0 {
+		b.luckyJunction(ctx, conn, event.LuckyJunction)
 		return
 	}
 	if event.FishDisplayDiagnostic != "" {
@@ -445,13 +457,52 @@ func (b *storeBridge) storeRequest(ctx context.Context, operation string, input 
 	defer response.Body.Close()
 	decoder := json.NewDecoder(io.LimitReader(response.Body, 4096))
 	if response.StatusCode != http.StatusOK {
-		var result struct{ Error string }
+		var result struct{ Error, Code string }
 		if decoder.Decode(&result) == nil && result.Error != "" {
-			return errors.New(result.Error)
+			return &storeHTTPError{response.StatusCode, result.Code, result.Error}
 		}
-		return errors.New("商店暂时不可用")
+		return &storeHTTPError{status: response.StatusCode, message: "商店暂时不可用"}
 	}
 	return decoder.Decode(output)
+}
+
+type storeHTTPError struct {
+	status  int
+	code    string
+	message string
+}
+
+func (e *storeHTTPError) Error() string { return e.message }
+
+func (b *storeBridge) luckyJunction(ctx context.Context, conn net.Conn, data json.RawMessage) {
+	var request struct {
+		Action   string `json:"action"`
+		Revision string `json:"revision"`
+		CallID   uint32 `json:"callId"`
+	}
+	if json.Unmarshal(data, &request) != nil {
+		return
+	}
+	path, payload := "lucky-junction", map[string]any{}
+	switch request.Action {
+	case "open":
+	case "spin":
+		path = "lucky-junction-spin"
+		payload["callId"], payload["revision"] = request.CallID, request.Revision
+	default:
+		return
+	}
+	var reply json.RawMessage
+	if err := b.storeRequest(ctx, path, payload, &reply); err != nil {
+		var responseErr *storeHTTPError
+		failed := map[string]any{"error": "连接中断，请重试同一笔抽奖。", "retryable": true}
+		if errors.As(err, &responseErr) && responseErr.status < http.StatusInternalServerError {
+			failed = map[string]any{"error": responseErr.message, "code": responseErr.code}
+		}
+		reply, _ = json.Marshal(failed)
+	}
+	_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
+	_ = json.NewEncoder(conn).Encode(reply)
 }
 
 var storeUser32 = windows.NewLazySystemDLL("user32.dll")

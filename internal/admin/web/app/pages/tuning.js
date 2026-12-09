@@ -3,6 +3,7 @@ import { t } from '../i18n.js';
 import { h, api, post, toast, errText, pageHead, pageTabs, work, ib, pblock, h2s, h3s, hint, note, kv, bullets, pill, section, callout, badge, btn, Form, savebar, replaceHash, render, confirmDialog, segmented, empty, icon, setCrumbTail, navigate } from '../core.js';
 import { eventView } from './event-gifts.js';
 import { luckyBagView } from './lucky-bags.js';
+import { luckyJunctionView } from './lucky-junction.js';
 
 // [key, 标签, 说明, 默认值, 类型, 单位, 最小, 最大]
 const G = {
@@ -140,12 +141,13 @@ const G = {
   },
 };
 // 与演示页一致的三个二级页签；每个页签下面按主题拼多个 .pblock
-const CATS = [['gameplay', t('admin.tuning.t1245')], ['reward', t('admin.tuning.t1246')], ['lucky-bags', t('admin.tuning.lucky_bags')], ['event', t('admin.tuning.event')]];
+const CATS = [['gameplay', t('admin.tuning.t1245')], ['reward', t('admin.tuning.t1246')], ['lucky-bags', t('admin.tuning.lucky_bags')], ['lucky-junction', '老虎机抽奖'], ['event', t('admin.tuning.event')]];
 const TAB_GROUPS = { gameplay: ['bite', 'bait', 'fish', 'wear', 'happy'], reward: ['reward', 'chat'], event: ['event'] };
 const TAB_DESC = {
   gameplay: t('admin.happy_hour.gameplay_description'),
   reward: t('admin.tuning.exp_7'),
   'lucky-bags': t('admin.tuning.lucky_bags_help'),
+  'lucky-junction': '配置挪威海老虎机的奖格和银币金额。',
   event: t('admin.tuning.event_2'),
 };
 // 旧地址兼容：#tuning/bite 之类的老链接落到对应页签
@@ -218,7 +220,10 @@ export default async function tuning(params, scope) {
   if (!scope.isCurrent()) return [];
   const val = (k, d) => (tunables[k] === undefined || tunables[k] === '' ? String(d) : tunables[k]);
   const form = new Form();
-  const event = CAT === 'event' ? eventView(tunables) : CAT === 'lucky-bags' ? await luckyBagView(tunables) : null;
+  let event;
+  if (CAT === 'event') event = eventView(tunables);
+  if (CAT === 'lucky-bags') event = await luckyBagView(tunables);
+  if (CAT === 'lucky-junction') event = await luckyJunctionView();
   if (!scope.isCurrent()) return [];
   if (!event) savebar(form, {
     effect:t('admin.tuning.sec_32'),
@@ -283,7 +288,7 @@ export default async function tuning(params, scope) {
     id: b.id,
     no: (b.querySelector('.pno') || {}).textContent || '',
     title: b.querySelector('.ptitle > b') ? b.querySelector('.ptitle > b').textContent : '',
-    n: b.querySelectorAll('.row').length,
+    n: b.querySelectorAll(CAT === 'lucky-junction' ? 'tbody tr' : '.row').length,
   }));
   const aside = [
     ib(t('admin.tuning.t1296'), t('admin.tuning.t1297'),
@@ -294,7 +299,7 @@ export default async function tuning(params, scope) {
         }, h('b', { text: a.no }), h('span', {}, h('span', { text: a.title }), h('em', { style: { display: 'block', fontStyle: 'normal', fontSize: '12.4px', color: 'var(--muted)', marginTop: '2px' }, text: t('admin.tuning.setting_count', { count: a.n }) }))))),
       hint(t('admin.tuning.save'), { margin: '10px 0 0' })),
     ib(t('admin.tuning.desc'), null,
-      kv([[t('admin.tuning.t1301'), t('admin.tuning.t1302')], [t('admin.tuning.update_3'), t('admin.tuning.sec_33')], ...(CAT === 'event' ? [[t('admin.tuning.update_4'), t('admin.tuning.restart')]] : event ? [] : [[t('admin.tuning.t1307'), String(form.dirtyKeys().length)]]), [t('admin.tuning.tuning'), String(Object.keys(tunables).length)]]),
+      kv([[t('admin.tuning.t1301'), CAT === 'lucky-junction' ? '挪威海' : t('admin.tuning.t1302')], [t('admin.tuning.update_3'), CAT === 'lucky-junction' ? '保存后生效' : t('admin.tuning.sec_33')], ...(CAT === 'event' ? [[t('admin.tuning.update_4'), t('admin.tuning.restart')]] : event ? [] : [[t('admin.tuning.t1307'), String(form.dirtyKeys().length)]]), [t('admin.tuning.tuning'), String(Object.keys(tunables).length)]]),
       h3s(t('admin.tuning.t1309')),
       h('div', { class: 'pills' }, h('a', { class: 'pill', href: '#hooks/fight', text: t('admin.tuning.tuning_2') }))),
   ];

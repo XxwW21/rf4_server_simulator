@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -34,6 +35,37 @@ func (s *LoginServer) serveGameStore(db *store.DB, w http.ResponseWriter, r *htt
 	}
 	if err != nil {
 		fail(http.StatusInternalServerError, "商店暂时不可用")
+		return
+	}
+	if r.URL.Path == "/game-store/lucky-junction" || r.URL.Path == "/game-store/lucky-junction-spin" {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			fail(http.StatusMethodNotAllowed, "请求方法无效")
+			return
+		}
+		var result any
+		if r.URL.Path == "/game-store/lucky-junction" {
+			result, err = db.OpenLuckyJunction(r.Context(), uid)
+		} else {
+			var request store.LuckyJunctionRequest
+			decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+			decoder.DisallowUnknownFields()
+			if decoder.Decode(&request) != nil || decoder.Decode(new(any)) != io.EOF {
+				fail(http.StatusBadRequest, "抽奖请求无效")
+				return
+			}
+			result, err = db.SpinLuckyJunction(r.Context(), uid, secret, request, now)
+		}
+		var rejected *store.MembershipError
+		switch {
+		case err == nil:
+			write(http.StatusOK, result)
+		case errors.As(err, &rejected):
+			write(http.StatusConflict, map[string]string{"error": rejected.Error(), "code": rejected.Code})
+		default:
+			s.log.Warn("老虎机请求失败", "uid", uid, "err", err)
+			fail(http.StatusInternalServerError, "暂时无法获取老虎机结果")
+		}
 		return
 	}
 	if r.Method == http.MethodGet && r.URL.Path == "/game-store/gift-pond" {

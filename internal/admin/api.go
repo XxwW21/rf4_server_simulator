@@ -88,6 +88,7 @@ func NewServer(cfg config.Admin, db *store.DB, log logger, webFS fs.FS) *Server 
 	mux.HandleFunc("GET /api/dashboard", s.withOptionalAuth(s.handleDashboard)) // 匿名只给健康状态，登录后才给运行态统计
 	mux.HandleFunc("GET /api/tunables", s.handleTunableList)                    // 匿名只读：不登录也能看
 	mux.HandleFunc("POST /api/tunables", auth(s.handleTunableSet))
+	mux.HandleFunc("GET /api/lucky-junction", auth(s.handleLuckyJunctionConfig))
 	mux.HandleFunc("POST /api/skill_gain_mode", auth(s.handleSkillGainModeSet))
 	mux.HandleFunc("POST /api/fish_tv_test", auth(s.handleFishTVTest))
 	mux.HandleFunc("GET /api/players", auth(s.handlePlayers))
@@ -553,6 +554,15 @@ var boolTunableKeys = map[string]bool{
 	"bite_watchdog_enabled":           true,
 }
 
+func (s *Server) handleLuckyJunctionConfig(w http.ResponseWriter, r *http.Request) {
+	config, err := s.db.LuckyJunctionConfig(r.Context())
+	if err != nil {
+		httpError(w, http.StatusInternalServerError, "读取老虎机配置失败")
+		return
+	}
+	writeJSON(w, config)
+}
+
 func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Key   string `json:"key"`
@@ -561,6 +571,14 @@ func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
 	if err := readJSON(r, &req); err != nil || req.Key == "" {
 		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
+	}
+	if req.Key == store.LuckyJunctionTunable {
+		config, err := store.ParseLuckyJunctionConfig(req.Value)
+		if err != nil {
+			httpError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		req.Value = mustJSON(config)
 	}
 	if req.Key == gameserver.FishingLuckyBagsTunable {
 		value, err := gameserver.NormalizeFishingLuckyBags(r.Context(), s.db, req.Value)
