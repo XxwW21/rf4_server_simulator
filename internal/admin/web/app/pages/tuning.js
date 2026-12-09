@@ -147,7 +147,7 @@ const TAB_DESC = {
   gameplay: t('admin.happy_hour.gameplay_description'),
   reward: t('admin.tuning.exp_7'),
   'lucky-bags': t('admin.tuning.lucky_bags_help'),
-  'lucky-junction': '配置挪威海老虎机的奖格和银币金额。',
+  'lucky-junction': '配置挪威海老虎机的货币和物品奖品。',
   event: t('admin.tuning.event_2'),
 };
 // 旧地址兼容：#tuning/bite 之类的老链接落到对应页签

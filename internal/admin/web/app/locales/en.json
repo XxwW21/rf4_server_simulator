@@ -2159,6 +2159,7 @@
  "admin.mail_validation.quantity": "Attachment {item} quantity must be greater than 0",
  "admin.mail_validation.missing": "Attachment item does not exist: {item}",
  "admin.mail_validation.limit": "Attachment {item} quantity {qty} exceeds the claim limit {limit}; the player cannot claim it",
+ "admin.mail_validation.unclaimable_item": "Attachment {item} cannot be claimed with this item type or quantity",
  "admin.mail_validation.expand": "Cannot expand attachment {item}: {detail}",
  "admin.mail_validation.definition_missing": "Bundle definition does not exist: {item}",
  "admin.mail_validation.not_bundle": "Not a bundle definition: {item}",

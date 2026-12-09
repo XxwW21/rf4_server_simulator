@@ -40,6 +40,26 @@ func TestAdminLuckyJunctionConfig(t *testing.T) {
 	if countAudit(t, db, "tunable") != 1 {
 		t.Fatal("expected only the accepted change to be audited")
 	}
+	const mixed = `{"enabled":true,"prizes":[{"label":"组合奖励","silverMinor":1200,"goldMinor":300,
+		"items":[{"itemId":"wheel_rod","qty":2,"name":"伪造名称"}]},{"label":"未中奖","silverMinor":0}]}`
+	if code, _ := save(mixed); code != http.StatusBadRequest {
+		t.Fatalf("unknown reward item returned %d", code)
+	}
+	if _, err := db.SQL.ExecContext(t.Context(), `INSERT INTO item_def(numeric_id,item_id,category) VALUES(8001,'wheel_rod',4)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.ExecContext(t.Context(), `INSERT INTO item_catalog(item_id,name_zh) VALUES('wheel_rod','转盘测试竿')`); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := save(mixed); code != http.StatusOK {
+		t.Fatalf("mixed prize save HTTP %d: %s", code, body)
+	}
+	code, body = accountCall(t, server, token, http.MethodGet, "/api/lucky-junction", "")
+	if err := json.Unmarshal([]byte(body), &config); code != http.StatusOK || err != nil || len(config.Prizes) != 2 ||
+		config.Prizes[0].GoldMinor != 300 || len(config.Prizes[0].Items) != 1 ||
+		config.Prizes[0].Items[0].Name != "转盘测试竿" || config.Prizes[0].Items[0].Qty != 2 {
+		t.Fatalf("mixed prize did not reload: %d %s (%v)", code, body, err)
+	}
 	full := store.DefaultLuckyJunctionConfig()
 	bodyBytes, err := json.Marshal(full)
 	if err != nil {

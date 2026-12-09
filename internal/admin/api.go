@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/golang-jwt/jwt/v5"
 
@@ -28,6 +29,7 @@ import (
 	"rf4server/internal/config"
 	"rf4server/internal/ecology/paint"
 	"rf4server/internal/gameserver"
+	"rf4server/internal/i18n"
 	"rf4server/internal/logging"
 	"rf4server/internal/store"
 )
@@ -563,6 +565,29 @@ func (s *Server) handleLuckyJunctionConfig(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, config)
 }
 
+func (s *Server) normalizeLuckyJunctionItems(ctx context.Context, config *store.LuckyJunctionConfig) error {
+	for i := range config.Prizes {
+		for j := range config.Prizes[i].Items {
+			item := &config.Prizes[i].Items[j]
+			if err := gameserver.ValidateMailAttachment(ctx, s.db,
+				store.MailItem{ItemID: item.ItemID, Qty: item.Qty, GrantEach: true}); err != nil {
+				return fmt.Errorf("第 %d 格: %w", i+1, err)
+			}
+			var name string
+			if err := s.db.SQL.QueryRowContext(ctx, `SELECT COALESCE((
+				SELECT COALESCE(name_zh,name) FROM item_catalog WHERE item_id=? LIMIT 1),'')`, item.ItemID).Scan(&name); err != nil {
+				return err
+			}
+			name = strings.Join(strings.FieldsFunc(i18n.ItemName("zh", item.ItemID, name), func(r rune) bool {
+				return unicode.IsSpace(r) || unicode.IsControl(r)
+			}), " ")
+			chars := []rune(name)
+			item.Name = string(chars[:min(len(chars), 48)])
+		}
+	}
+	return nil
+}
+
 func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Key   string `json:"key"`
@@ -576,6 +601,10 @@ func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
 		config, err := store.ParseLuckyJunctionConfig(req.Value)
 		if err != nil {
 			httpError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := s.normalizeLuckyJunctionItems(r.Context(), &config); err != nil {
+			httpError(w, http.StatusBadRequest, err)
 			return
 		}
 		req.Value = mustJSON(config)

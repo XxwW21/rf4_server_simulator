@@ -56,7 +56,7 @@ func (s *LoginServer) serveGameStore(db *store.DB, w http.ResponseWriter, r *htt
 				write(http.StatusConflict, map[string]string{"error": "请更新启动器后使用金币场", "code": "currency_changed"})
 				return
 			}
-			result, err = db.OpenLuckyJunction(r.Context(), uid)
+			result, err = db.OpenLuckyJunction(r.Context(), uid, request.MixedRewards)
 		} else {
 			result, err = db.SpinLuckyJunction(r.Context(), uid, secret, request, now)
 		}

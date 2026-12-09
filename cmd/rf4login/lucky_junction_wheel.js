@@ -19,8 +19,21 @@ function luckyCanAfford(view) {
   return BigInt(view.goldBalanceMinor) >= BigInt(view.goldCostMinor);
 }
 
-function luckyPrizeText(prize) {
-  return prize.silverMinor > 0 ? luckyMoney(prize.silverMinor) + ' 银币' : '未中奖';
+function luckyPrizeMoney(prize) {
+  const rewards = [];
+  if (prize.silverMinor > 0) rewards.push(luckyMoney(prize.silverMinor) + ' 银币');
+  if (prize.goldMinor > 0) rewards.push(luckyMoney(prize.goldMinor) + ' 金币');
+  return rewards.join(' + ');
+}
+
+function luckyItemText(item) {
+  return (item.name || item.itemId) + ' ×' + item.qty;
+}
+
+function luckyPrizeSummary(prize) {
+  const items = prize.items ?? [];
+  const itemText = items.length ? luckyItemText(items[0]) + (items.length > 1 ? ' 等' + items.length + '种' : '') : '';
+  return [luckyPrizeMoney(prize), itemText].filter(Boolean).join(' + ') || '未中奖';
 }
 
 function createLuckyJunctionWheel(game, show, request) {
@@ -41,7 +54,7 @@ function createLuckyJunctionWheel(game, show, request) {
     const view = current.view;
     if (!pending && (!view.enabled || !luckyCanAfford(view))) return;
     if (!pending) pending = { call: { action: 'spin', callId: (serial = (serial + 1) >>> 0 || 1),
-      revision: view.revision, currency: 'gold' }, view };
+      revision: view.revision, currency: 'gold', mixedRewards: true }, view };
     sending = true;
     current.state.message = '正在抽奖…';
     try {
@@ -55,10 +68,13 @@ function createLuckyJunctionWheel(game, show, request) {
         }
         return;
       }
-      if (!Number.isInteger(reply.index) || reply.index < 0 || reply.index >= view.prizes.length ||
+      const expectedPrize = view.prizes[reply.index];
+      if (!Number.isInteger(reply.index) || !expectedPrize ||
           !Number.isInteger(reply.slot) || view.slots[reply.slot] !== reply.index ||
-          reply.prize?.label !== view.prizes[reply.index].label ||
-          reply.prize?.silverMinor !== view.prizes[reply.index].silverMinor ||
+          reply.prize?.label !== expectedPrize.label || reply.prize.silverMinor !== expectedPrize.silverMinor ||
+          reply.prize.goldMinor !== expectedPrize.goldMinor ||
+          JSON.stringify(reply.prize.items ?? []) !== JSON.stringify(expectedPrize.items ?? []) ||
+          (expectedPrize.items?.length && !/^[1-9]\d*$/.test(String(reply.mailId))) ||
           reply.goldCostMinor !== view.goldCostMinor || !/^\d+$/.test(String(reply.goldBalanceMinor))) {
         throw Error('抽奖回执与当前奖池不一致');
       }
@@ -79,7 +95,7 @@ function createLuckyJunctionWheel(game, show, request) {
   return async () => {
     let view;
     try {
-      view = pending?.view ?? await request({ action: 'open', currency: 'gold' });
+      view = pending?.view ?? await request({ action: 'open', currency: 'gold', mixedRewards: true });
     } catch (_) {
       return show({ title: luckyWheelTitle, detail: '暂时无法读取奖池，请稍后重试。' });
     }
@@ -344,7 +360,8 @@ function initializeLuckyWheelUI(game) {
     const balance = words(rootTransform, '', 188, 151, 322, 38, 22, warm, 3);
     framed('Result', 0, 11, 728, 190, gold, resultBackground);
     const status = words(rootTransform, '', 0, 50, 676, 66, 27, warm);
-    const detail = words(rootTransform, '', 0, -25, 676, 38, 17, muted);
+    const detail = words(rootTransform, '', 0, -12, 676, 38, 17, muted);
+    const mailDetail = words(rootTransform, '', 0, -53, 676, 42, 17, muted);
     const tiles = luckyBoardLoop.map(([column, row], index) => {
       const prize = view.prizes[view.slots[index]];
       const isCorner = index % 6 === 0;
@@ -353,16 +370,21 @@ function initializeLuckyWheelUI(game) {
       const tile = framed('Prize tile ' + (index + 1), (column - 3) * 155, (3 - row) * 102, 150, 97, border, base);
       const at = transform(tile.obj);
       const number = words(at, String(index + 1).padStart(2, '0'), -53, 33, 27, 23, 13, muted);
-      if (prize && !silverCoin.isNull()) {
-        rectangle('Silver coin', at, 0, 18, 41, 41, 86, silverCoin, prize.silverMinor > 0 ? white : faded);
+      const items = prize?.items ?? [];
+      const money = prize ? luckyPrizeMoney(prize) : '';
+      if (prize && !items.length && !silverCoin.isNull()) {
+        rectangle('Coin', at, 0, 18, 41, 41, 86, silverCoin, prize.goldMinor > 0 ? warm : money ? white : faded);
       }
-      const reward = words(at, prize ? luckyPrizeText(prize) : '—', 0, -15, 136, 27, 17, prize ? white : muted);
+      const itemText = items.length ? luckyItemText(items[0]) + (items.length > 1 ? ' 等' + items.length + '种' : '') : '';
+      const reward = words(at, prize ? (itemText || money || '未中奖') : '—',
+        0, items.length ? 9 : -15, 132, items.length ? 40 : 27, 17, prize ? white : muted);
+      const payment = words(at, itemText ? money : '', 0, -18, 138, 18, 12, muted);
       const chance = words(at, prize ? odds : '', 0, -35, 137, 23, 14, warm);
-      return { ...tile, border, base, reward, number, chance, available: Boolean(prize) };
+      return { ...tile, border, base, reward, payment, number, chance, available: Boolean(prize) };
     });
     const message = !view.enabled ? '抽奖暂未开放。'
       : !luckyCanAfford(view) && !retry() ? '金币不足。'
-      : previous ? '上次结果 · ' + luckyPrizeText(previous)
+      : previous ? '上次结果 · ' + luckyPrizeSummary(previous)
       : '等待抽奖';
     const state = {
       message,
@@ -384,7 +406,7 @@ function initializeLuckyWheelUI(game) {
       if (!screenPanel.isNull()) break;
     }
     let lastKey, lastFrame, painted = -1, marked = false, fittedScale, fitAt = 0;
-    let resultText = '';
+    let resultText = '', mailText = '';
     function fit(now) {
       if (screenPanel.isNull() || now < fitAt) return;
       fitAt = now + 250;
@@ -405,6 +427,7 @@ function initializeLuckyWheelUI(game) {
         color(old.edge, old.border);
         color(old.fill, old.base);
         color(old.reward, old.available ? white : muted);
+        color(old.payment, muted);
         color(old.number, muted);
         color(old.chance, warm);
       }
@@ -412,6 +435,7 @@ function initializeLuckyWheelUI(game) {
       color(tile.edge, winner ? warm : green);
       color(tile.fill, winner ? tileWin : tileHot);
       color(tile.reward, winner ? dark : white);
+      color(tile.payment, winner ? dark : muted);
       color(tile.number, winner ? dark : white);
       color(tile.chance, winner ? dark : warm);
       painted = index;
@@ -441,10 +465,11 @@ function initializeLuckyWheelUI(game) {
           mark(state.highlight, fraction >= 1);
           if (fraction >= 1) {
             const { prize } = turning.reply;
-            state.message = '第 ' + (state.highlight + 1) + ' 格 · ' + (prize.silverMinor > 0 ? '已中奖' : '未中奖');
-            resultText = prize.silverMinor > 0
-              ? '+' + luckyPrizeText(prize) + '已到账'
-              : '';
+            const money = luckyPrizeMoney(prize);
+            const items = prize.items ?? [];
+            state.message = '第 ' + (state.highlight + 1) + ' 格 · ' + (money || items.length ? '已中奖' : '未中奖');
+            resultText = money ? '+' + money + '已到账' : '';
+            mailText = items.length ? '请到游戏邮箱领取：' + items.map(luckyItemText).join('、') : '';
             state.animation = null;
           }
         }
@@ -452,7 +477,8 @@ function initializeLuckyWheelUI(game) {
         const goldCost = view.goldCostMinor % 100 === 0 ? String(view.goldCostMinor / 100) : luckyMoney(view.goldCostMinor);
         const caption = retry() && !isSending() ? '重试本次抽奖' : '开始转圈（' + goldCost + ' 金币）';
         const displayedDetail = isSending() || state.animation ? '' : resultText;
-        const key = [canSpin, caption, state.message, view.goldBalanceMinor, displayedDetail].join('|');
+        const displayedMail = isSending() || state.animation ? '' : mailText;
+        const key = [canSpin, caption, state.message, view.goldBalanceMinor, displayedDetail, displayedMail].join('|');
         if (key === lastKey) return;
         lastKey = key;
         setText(spinControl.caption, text(caption));
@@ -461,6 +487,7 @@ function initializeLuckyWheelUI(game) {
         setText(balance, text('金币余额  ' + luckyMoney(view.goldBalanceMinor)));
         setText(status, text(state.message));
         setText(detail, text(displayedDetail));
+        setText(mailDetail, text(displayedMail));
       },
       dispose() {
         keys.forEach(key => clicks.delete(key));

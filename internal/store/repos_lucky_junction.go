@@ -21,12 +21,22 @@ import (
 const LuckyJunctionTunable = "lucky_junction_wheel"
 const LuckyJunctionLevel = "level_012_north_sea"
 const luckyJunctionGoldCostMinor = 2000
-const luckyJunctionMaxSilverMinor = 100_000_000
+const luckyJunctionMaxRewardMinor = 100_000_000
 const luckyJunctionBoardSize = 24
+const luckyJunctionMaxItemTypes = 8
+const luckyJunctionMaxItemQuantity = 1000
+
+type LuckyJunctionItem struct {
+	ItemID string `json:"itemId"`
+	Name   string `json:"name,omitempty"`
+	Qty    int64  `json:"qty"`
+}
 
 type LuckyJunctionPrize struct {
-	Label       string `json:"label"`
-	SilverMinor int64  `json:"silverMinor"`
+	Label       string              `json:"label"`
+	SilverMinor int64               `json:"silverMinor"`
+	GoldMinor   int64               `json:"goldMinor,omitempty"`
+	Items       []LuckyJunctionItem `json:"items,omitempty"`
 }
 
 type LuckyJunctionConfig struct {
@@ -43,9 +53,10 @@ type LuckyJunctionView struct {
 }
 
 type LuckyJunctionRequest struct {
-	CallID   uint32 `json:"callId"`
-	Revision string `json:"revision"`
-	Currency string `json:"currency"`
+	CallID       uint32 `json:"callId"`
+	Revision     string `json:"revision"`
+	Currency     string `json:"currency"`
+	MixedRewards bool   `json:"mixedRewards"`
 }
 
 type LuckyJunctionResult struct {
@@ -54,13 +65,14 @@ type LuckyJunctionResult struct {
 	Prize            LuckyJunctionPrize `json:"prize"`
 	GoldCostMinor    int64              `json:"goldCostMinor"`
 	GoldBalanceMinor int64              `json:"goldBalanceMinor,string"`
+	MailID           int64              `json:"mailId,omitempty,string"`
 }
 
 func DefaultLuckyJunctionConfig() LuckyJunctionConfig {
 	return LuckyJunctionConfig{
 		Prizes: slices.Repeat([]LuckyJunctionPrize{
-			{"12 银币", 1200}, {"1 银币", 100}, {"3 银币", 300},
-			{"5 银币", 500}, {"8 银币", 800}, {"未中奖", 0},
+			{Label: "12 银币", SilverMinor: 1200}, {Label: "1 银币", SilverMinor: 100}, {Label: "3 银币", SilverMinor: 300},
+			{Label: "5 银币", SilverMinor: 500}, {Label: "8 银币", SilverMinor: 800}, {Label: "未中奖"},
 		}, 4),
 	}
 }
@@ -86,11 +98,37 @@ func ParseLuckyJunctionConfig(raw string) (LuckyJunctionConfig, error) {
 			strings.ContainsAny(prize.Label, "[]") || strings.ContainsFunc(prize.Label, unicode.IsControl) {
 			return config, fmt.Errorf("第 %d 格的名称须为 1 至 10 个字符，且不含控制字符或方括号", i+1)
 		}
-		if prize.SilverMinor < 0 || prize.SilverMinor > luckyJunctionMaxSilverMinor {
+		if prize.SilverMinor < 0 || prize.SilverMinor > luckyJunctionMaxRewardMinor {
 			return config, fmt.Errorf("第 %d 格的奖金须为 0 至 1,000,000 银币", i+1)
+		}
+		if prize.GoldMinor < 0 || prize.GoldMinor > luckyJunctionMaxRewardMinor {
+			return config, fmt.Errorf("第 %d 格的奖金须为 0 至 1,000,000 金币", i+1)
+		}
+		if len(prize.Items) > luckyJunctionMaxItemTypes {
+			return config, fmt.Errorf("第 %d 格最多配置 %d 种物品", i+1, luckyJunctionMaxItemTypes)
+		}
+		seen := make(map[string]bool, len(prize.Items))
+		for j := range prize.Items {
+			item := &prize.Items[j]
+			item.ItemID = strings.TrimSpace(item.ItemID)
+			if item.ItemID == "" || strings.ContainsFunc(item.ItemID, unicode.IsControl) || len(item.ItemID) > 100 ||
+				item.Qty <= 0 || item.Qty > luckyJunctionMaxItemQuantity {
+				return config, fmt.Errorf("第 %d 格第 %d 项物品须选择目录物品并填写 1 至 %d 的数量",
+					i+1, j+1, luckyJunctionMaxItemQuantity)
+			}
+			if seen[item.ItemID] {
+				return config, fmt.Errorf("第 %d 格物品 %s 重复，请合并数量", i+1, item.ItemID)
+			}
+			seen[item.ItemID] = true
 		}
 	}
 	return config, nil
+}
+
+func (c LuckyJunctionConfig) hasMixedRewards() bool {
+	return slices.ContainsFunc(c.Prizes, func(prize LuckyJunctionPrize) bool {
+		return prize.GoldMinor > 0 || len(prize.Items) > 0
+	})
 }
 
 func (d *DB) LuckyJunctionConfig(ctx context.Context) (LuckyJunctionConfig, error) {
@@ -132,7 +170,7 @@ func luckyJunctionSlots(prizeCount int) ([]int, []int) {
 	return board, occupied
 }
 
-func (d *DB) OpenLuckyJunction(ctx context.Context, uid int64) (LuckyJunctionView, error) {
+func (d *DB) OpenLuckyJunction(ctx context.Context, uid int64, mixedRewards bool) (LuckyJunctionView, error) {
 	config, err := d.LuckyJunctionConfig(ctx)
 	if err != nil {
 		return LuckyJunctionView{}, err
@@ -146,6 +184,9 @@ func (d *DB) OpenLuckyJunction(ctx context.Context, uid int64) (LuckyJunctionVie
 	}
 	if level != LuckyJunctionLevel {
 		return view, membershipError("wrong_location", "请在挪威海使用老虎机")
+	}
+	if !mixedRewards && config.hasMixedRewards() {
+		return view, membershipError("update_required", "请更新启动器，以查看完整的老虎机奖品")
 	}
 	view.LuckyJunctionConfig, view.Revision = config, luckyJunctionRevision(config)
 	view.GoldCostMinor = luckyJunctionGoldCostMinor
@@ -200,6 +241,9 @@ func (d *DB) SpinLuckyJunction(ctx context.Context, uid int64, secret string, re
 		if result.GoldCostMinor == 0 {
 			return result, membershipError("currency_changed", "该请求已按旧银币规则结算，请重新打开老虎机")
 		}
+		if !request.MixedRewards && (result.Prize.GoldMinor > 0 || len(result.Prize.Items) != 0) {
+			return result, membershipError("update_required", "请更新启动器，以查看完整的老虎机奖品")
+		}
 		return result, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -214,6 +258,9 @@ func (d *DB) SpinLuckyJunction(ctx context.Context, uid int64, secret string, re
 	}
 	if !config.Enabled {
 		return result, membershipError("disabled", "老虎机抽奖暂未开放")
+	}
+	if !request.MixedRewards && config.hasMixedRewards() {
+		return result, membershipError("update_required", "请更新启动器，以查看完整的老虎机奖品")
 	}
 	if luckyJunctionRevision(config) != request.Revision {
 		return result, membershipError("config_changed", "奖池或金额已变更，请重新打开老虎机")
@@ -232,21 +279,42 @@ func (d *DB) SpinLuckyJunction(ctx context.Context, uid int64, secret string, re
 	if silver > math.MaxInt64-prize.SilverMinor {
 		return result, membershipError("balance_limit", "银币余额超出范围")
 	}
+	goldAfterCost := gold - luckyJunctionGoldCostMinor
+	if goldAfterCost > math.MaxInt64-prize.GoldMinor {
+		return result, membershipError("balance_limit", "金币余额超出范围")
+	}
 	result = LuckyJunctionResult{
 		Index: index, Slot: slot, Prize: prize,
-		GoldCostMinor: luckyJunctionGoldCostMinor, GoldBalanceMinor: gold - luckyJunctionGoldCostMinor,
+		GoldCostMinor: luckyJunctionGoldCostMinor, GoldBalanceMinor: goldAfterCost + prize.GoldMinor,
 	}
-	body, err = json.Marshal(result)
-	if err != nil {
-		return result, err
+	if len(prize.Items) > 0 {
+		attachments := make([]MailItem, 0, len(prize.Items))
+		for _, item := range prize.Items {
+			var valid bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM item_def WHERE item_id=?)", item.ItemID).Scan(&valid); err != nil {
+				return result, err
+			}
+			if !valid {
+				return result, membershipError("invalid_prize", "奖品暂不可领取，请联系管理员")
+			}
+			attachments = append(attachments, MailItem{ItemID: item.ItemID, Qty: item.Qty, GrantEach: true})
+		}
+		result.MailID, err = mailInsert(ctx, tx, uid, 0, 1, "挪威海老虎机中奖物品，请领取附件。", attachments, now)
+		if err != nil {
+			return result, err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE profile SET silver=silver+?,gold=?,updated_ts=? WHERE uid=?",
 		prize.SilverMinor, result.GoldBalanceMinor, now, uid); err != nil {
 		return result, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO txn(uid,ts,kind,item_id,silver_delta,gold_delta,note)
-		VALUES(?,?,'lucky_junction','lucky_junction',?,?,?)`, uid, now, prize.SilverMinor, -luckyJunctionGoldCostMinor,
-		fmt.Sprintf("call=%d slot=%d", request.CallID, result.Slot+1)); err != nil {
+		VALUES(?,?,'lucky_junction','lucky_junction',?,?,?)`, uid, now, prize.SilverMinor, prize.GoldMinor-luckyJunctionGoldCostMinor,
+		fmt.Sprintf("call=%d slot=%d mail=%d", request.CallID, result.Slot+1, result.MailID)); err != nil {
+		return result, err
+	}
+	body, err = json.Marshal(result)
+	if err != nil {
 		return result, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO request_receipts
@@ -255,7 +323,7 @@ func (d *DB) SpinLuckyJunction(ctx context.Context, uid int64, secret string, re
 		return result, err
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO admin_queue(payload,created_ts) VALUES(?,?)",
-		fmt.Sprintf(`{"op":"refresh_player","uid":%d}`, uid), now); err != nil {
+		fmt.Sprintf(`{"op":"refresh_player","uid":%d,"mail_id":%d}`, uid, result.MailID), now); err != nil {
 		return result, err
 	}
 	return result, tx.Commit()

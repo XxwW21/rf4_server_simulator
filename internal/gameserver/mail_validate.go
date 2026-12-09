@@ -39,6 +39,13 @@ func ValidateMailAttachment(ctx context.Context, db *store.DB, att store.MailIte
 		return err
 	}
 	if def.Category != bundleCategory {
+		if att.GrantEach {
+			class, ok := resolveWireClass(def)
+			if !ok || att.Qty > maxBundlePreparedItems ||
+				(countableCategories[def.Category] && (itemQtyFieldIdx(class.Class) < 0 || att.Qty > bundleQuantityLimit(class.Class))) {
+				return fmt.Errorf("附件 %s 的物品类别或数量无法领取", itemID)
+			}
+		}
 		return nil
 	}
 	if bundleOpenable(def) {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -56,7 +57,7 @@ func TestLuckyJunctionSessionAndAtomicReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	spin := func(id uint32, rev string) string {
-		return fmt.Sprintf(`{"callId":%d,"revision":%q,"currency":"gold"}`, id, rev)
+		return fmt.Sprintf(`{"callId":%d,"revision":%q,"currency":"gold","mixedRewards":true}`, id, rev)
 	}
 	requireCode := func(w *httptest.ResponseRecorder, code string) {
 		t.Helper()
@@ -72,16 +73,26 @@ func TestLuckyJunctionSessionAndAtomicReplay(t *testing.T) {
 		t.Fatalf("unexpected initial config %+v", disabled)
 	}
 	requireCode(call("lucky-junction-spin", spin(1, disabled.Revision), secret), "disabled")
-	set := func(lastLabel string) {
+	set := func(lastLabel string, mixed bool) {
 		t.Helper()
-		config := fmt.Sprintf(`{"enabled":true,"costMinor":500,"prizes":[
-			{"label":"Test A","silverMinor":125},{"label":"Test B","silverMinor":125},{"label":"Test C","silverMinor":125},
-			{"label":"Test D","silverMinor":125},{"label":%q,"silverMinor":125}]}`, lastLabel)
-		if err := db.TunableSet(ctx, store.LuckyJunctionTunable, config, "test"); err != nil {
+		config := store.LuckyJunctionConfig{Enabled: true}
+		for _, label := range []string{"Test A", "Test B", "Test C", "Test D", lastLabel} {
+			prize := store.LuckyJunctionPrize{Label: label, SilverMinor: 125}
+			if mixed {
+				prize.GoldMinor = 300
+				prize.Items = []store.LuckyJunctionItem{{ItemID: "qa_rod", Name: "测试竿", Qty: 2}}
+			}
+			config.Prizes = append(config.Prizes, prize)
+		}
+		raw, err := json.Marshal(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.TunableSet(ctx, store.LuckyJunctionTunable, string(raw), "test"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	set("Test E")
+	set("Test E", false)
 	view := open(http.StatusOK)
 	if view.GoldCostMinor != 2000 || view.GoldBalanceMinor != 2500 || len(view.Slots) != 24 {
 		t.Fatalf("legacy pool returned incorrect gold configuration: %+v", view)
@@ -98,7 +109,29 @@ func TestLuckyJunctionSessionAndAtomicReplay(t *testing.T) {
 	legacy := fmt.Sprintf(`{"callId":2,"revision":%q}`, view.Revision)
 	requireCode(call("lucky-junction-spin", legacy, secret), "currency_changed")
 	requireCode(call("lucky-junction-spin", spin(2, disabled.Revision), secret), "config_changed")
+	set("Test E", true)
+	requireCode(call("lucky-junction", `{"currency":"gold"}`, secret), "update_required")
+	mixed := call("lucky-junction", `{"currency":"gold","mixedRewards":true}`, secret)
+	if err := json.Unmarshal(mixed.Body.Bytes(), &view); err != nil || mixed.Code != http.StatusOK || len(view.Prizes[0].Items) != 1 {
+		t.Fatalf("mixed pool response: HTTP %d %s (%v)", mixed.Code, mixed.Body, err)
+	}
+	legacy = fmt.Sprintf(`{"callId":3,"revision":%q,"currency":"gold"}`, view.Revision)
+	requireCode(call("lucky-junction-spin", legacy, secret), "update_required")
 	body := spin(3, view.Revision)
+	requireCode(call("lucky-junction-spin", body, secret), "invalid_prize")
+	if _, err := db.SQL.ExecContext(ctx, `INSERT INTO item_def(numeric_id,item_id,category) VALUES(8001,'qa_rod',4)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.ExecContext(ctx, `CREATE TRIGGER reject_wheel_mail BEFORE INSERT ON mail
+		BEGIN SELECT RAISE(ABORT,'test mail failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if w := call("lucky-junction-spin", body, secret); w.Code != http.StatusInternalServerError {
+		t.Fatalf("failed prize delivery HTTP %d: %s", w.Code, w.Body)
+	}
+	if _, err := db.SQL.ExecContext(ctx, "DROP TRIGGER reject_wheel_mail"); err != nil {
+		t.Fatal(err)
+	}
 	results := make([]*httptest.ResponseRecorder, 4)
 	var wg sync.WaitGroup
 	for i := range results {
@@ -111,13 +144,22 @@ func TestLuckyJunctionSessionAndAtomicReplay(t *testing.T) {
 			t.Fatalf("replay differs: HTTP %d %s", w.Code, w.Body)
 		}
 	}
-	if err := json.Unmarshal(results[0].Body.Bytes(), &receipt); err != nil || receipt.GoldBalanceMinor != 500 ||
+	if err := json.Unmarshal(results[0].Body.Bytes(), &receipt); err != nil || receipt.GoldBalanceMinor != 800 ||
 		receipt.GoldCostMinor != 2000 || receipt.Index < 0 || receipt.Index >= len(view.Prizes) ||
 		receipt.Slot < 0 || receipt.Slot >= len(view.Slots) || view.Slots[receipt.Slot] != receipt.Index ||
-		receipt.Prize != view.Prizes[receipt.Index] {
+		receipt.MailID <= 0 || !reflect.DeepEqual(receipt.Prize, view.Prizes[receipt.Index]) {
 		t.Fatalf("unexpected settlement %+v: %v", receipt, err)
 	}
-	set("Test F")
+	mails, err := db.MailList(ctx, uid, true)
+	if err != nil || len(mails) != 1 || mails[0].ID != receipt.MailID {
+		t.Fatalf("expected one reward mail, got %v (%v)", mails, err)
+	}
+	var attachments []store.MailItem
+	if err := json.Unmarshal([]byte(mails[0].ItemsJSON), &attachments); err != nil ||
+		len(attachments) != 1 || attachments[0].ItemID != "qa_rod" || attachments[0].Qty != 2 || !attachments[0].GrantEach {
+		t.Fatalf("unexpected prize attachments: %v (%v)", attachments, err)
+	}
+	set("Test F", false)
 	changed := open(http.StatusOK)
 	if w := call("lucky-junction-spin", body, secret); w.Code != 200 || w.Body.String() != results[0].Body.String() {
 		t.Fatalf("receipt after config edit: %d %s", w.Code, w.Body)
@@ -126,11 +168,11 @@ func TestLuckyJunctionSessionAndAtomicReplay(t *testing.T) {
 	requireCode(call("lucky-junction-spin", spin(4, changed.Revision), secret), "insufficient_gold")
 	var silver, gold, txns, receipts, queued int64
 	if err := db.SQL.QueryRowContext(ctx, `SELECT silver,gold,
-		(SELECT COUNT(*) FROM txn WHERE uid=? AND kind='lucky_junction' AND silver_delta=125 AND gold_delta=-2000),
+		(SELECT COUNT(*) FROM txn WHERE uid=? AND kind='lucky_junction' AND silver_delta=125 AND gold_delta=-1700),
 		(SELECT COUNT(*) FROM request_receipts WHERE main=255 AND sub=1),
-		(SELECT COUNT(*) FROM admin_queue WHERE json_extract(payload,'$.op')='refresh_player')
-		FROM profile WHERE uid=?`, uid, uid).Scan(&silver, &gold, &txns, &receipts, &queued); err != nil ||
-		silver != 1125 || gold != 500 || txns != 1 || receipts != 1 || queued != 1 {
+		(SELECT COUNT(*) FROM admin_queue WHERE json_extract(payload,'$.op')='refresh_player' AND json_extract(payload,'$.mail_id')=?)
+		FROM profile WHERE uid=?`, uid, receipt.MailID, uid).Scan(&silver, &gold, &txns, &receipts, &queued); err != nil ||
+		silver != 1125 || gold != 800 || txns != 1 || receipts != 1 || queued != 1 {
 		t.Fatalf("silver=%d gold=%d transactions=%d receipts=%d queued=%d err=%v", silver, gold, txns, receipts, queued, err)
 	}
 }

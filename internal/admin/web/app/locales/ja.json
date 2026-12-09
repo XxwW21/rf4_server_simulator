@@ -2159,6 +2159,7 @@
  "admin.mail_validation.quantity": "添付アイテム {item} の数量は 0 より大きい必要があります",
  "admin.mail_validation.missing": "添付アイテムが存在しません: {item}",
  "admin.mail_validation.limit": "添付 {item} の数量 {qty} は受取上限 {limit} を超えているため、受け取れません",
+ "admin.mail_validation.unclaimable_item": "添付 {item} のアイテム種別または数量では受け取れません",
  "admin.mail_validation.expand": "添付 {item} を展開できません: {detail}",
  "admin.mail_validation.definition_missing": "セットの定義が存在しません: {item}",
  "admin.mail_validation.not_bundle": "セットの定義ではありません: {item}",

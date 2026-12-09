@@ -455,7 +455,11 @@ func (b *storeBridge) storeRequest(ctx context.Context, operation string, input 
 		return errors.New("商店连接中断，请先核对余额和会员状态")
 	}
 	defer response.Body.Close()
-	decoder := json.NewDecoder(io.LimitReader(response.Body, 4096))
+	limit := int64(4096)
+	if operation == "lucky-junction" {
+		limit = 128 * 1024
+	}
+	decoder := json.NewDecoder(io.LimitReader(response.Body, limit))
 	if response.StatusCode != http.StatusOK {
 		var result struct{ Error, Code string }
 		if decoder.Decode(&result) == nil && result.Error != "" {
@@ -476,15 +480,19 @@ func (e *storeHTTPError) Error() string { return e.message }
 
 func (b *storeBridge) luckyJunction(ctx context.Context, conn net.Conn, data json.RawMessage) {
 	var request struct {
-		Action   string `json:"action"`
-		Revision string `json:"revision"`
-		CallID   uint32 `json:"callId"`
-		Currency string `json:"currency"`
+		Action       string `json:"action"`
+		Revision     string `json:"revision"`
+		CallID       uint32 `json:"callId"`
+		Currency     string `json:"currency"`
+		MixedRewards bool   `json:"mixedRewards"`
 	}
 	if json.Unmarshal(data, &request) != nil {
 		return
 	}
 	path, payload := "lucky-junction", map[string]any{"currency": request.Currency}
+	if request.MixedRewards {
+		payload["mixedRewards"] = request.MixedRewards
+	}
 	switch request.Action {
 	case "open":
 	case "spin":

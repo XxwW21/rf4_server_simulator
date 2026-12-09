@@ -1,12 +1,15 @@
 import { api, btn, errText, h, hint, pblock, post } from '../core.js';
+import { pickItem, itemIcon } from '../widgets.js';
 
 const key = 'lucky_junction_wheel';
 const maxAmount = 1_000_000;
 const maxPrizes = 24;
+const maxItems = 8;
+const maxQty = 1000;
 
-function silverMinor(value) {
+function rewardMinor(value, currency) {
   if (!/^\d{1,7}(?:\.\d{1,2})?$/.test(value) || Number(value) > maxAmount) {
-    throw Error('银币金额须为 0 至 1,000,000，最多两位小数。');
+    throw Error(currency + '金额须为 0 至 1,000,000，最多两位小数。');
   }
   return Math.round(Number(value) * 100);
 }
@@ -28,19 +31,51 @@ export async function luckyJunctionView() {
   }
 
   function drawRows() {
-    rows.replaceChildren(...prizes.map(({ name, award, remove }, i) => {
+    rows.replaceChildren(...prizes.map(({ name, silver, gold, items, remove }, i) => {
       name.setAttribute('aria-label', '第 ' + (i + 1) + ' 格名称');
-      award.setAttribute('aria-label', '第 ' + (i + 1) + ' 格银币奖金');
+      silver.setAttribute('aria-label', '第 ' + (i + 1) + ' 格银币奖金');
+      gold.setAttribute('aria-label', '第 ' + (i + 1) + ' 格金币奖金');
       remove.disabled = busy || prizes.length <= 2;
       remove.setAttribute('aria-label', '删除第 ' + (i + 1) + ' 格');
-      return h('tr', {}, h('td', {}, String(i + 1)), h('td', {}, name), h('td', {}, award), h('td', {}, remove));
+      const select = btn('添加物品', () => pickItem({
+        title: '选择第 ' + (i + 1) + ' 格的奖品', completeOnly: true,
+        onPick: ({ item_id, name }) => {
+          const duplicate = items.find(item => item.id === item_id);
+          if (duplicate) { duplicate.qty.focus(); return; }
+          items.push(makeItem({ itemId: item_id, name, qty: 1 }));
+          drawRows();
+          changed();
+          items.at(-1).qty.focus();
+        },
+      }));
+      select.disabled = items.length >= maxItems;
+      select.setAttribute('aria-label', '第 ' + (i + 1) + ' 格添加物品');
+      const itemFields = items.map(({ id, title, qty }, j) => {
+        qty.setAttribute('aria-label', '第 ' + (i + 1) + ' 格 ' + title + ' 数量');
+        const removeItem = btn('删除', () => {
+          items.splice(j, 1);
+          drawRows();
+          changed();
+        });
+        removeItem.setAttribute('aria-label', '删除第 ' + (i + 1) + ' 格的 ' + title);
+        return h('div', { class: 'row' }, itemIcon(id, 28), h('span', { class: 'grow' }, title), qty, removeItem);
+      });
+      return h('tr', {}, h('td', {}, String(i + 1)), h('td', {}, name), h('td', {}, silver), h('td', {}, gold),
+        h('td', {}, h('div', { class: 'stack' }, ...itemFields, select)), h('td', {}, remove));
     }));
     add.disabled = busy || prizes.length >= maxPrizes;
   }
 
+  function makeItem({ itemId, name, qty }) {
+    return { id: itemId, title: name || itemId, qty: h('input', { class: 'input', type: 'number', min: 1, max: maxQty,
+      required: true, value: qty, oninput: changed, style: { width: '76px' } }) };
+  }
+
   function addPrize(prize, edit = false) {
     const name = h('input', { class: 'input', type: 'text', required: true, maxlength: 20, value: prize.label, oninput: changed });
-    const award = money(prize.silverMinor);
+    const silver = money(prize.silverMinor);
+    const gold = money(prize.goldMinor ?? 0);
+    const items = (prize.items ?? []).map(makeItem);
     const remove = btn('移除', () => {
       const index = prizes.findIndex(row => row.name === name);
       if (prizes.length <= 2 || index < 0) return;
@@ -49,7 +84,7 @@ export async function luckyJunctionView() {
       changed();
       (prizes[index]?.name || prizes[index - 1]?.name)?.focus();
     });
-    prizes.push({ name, award, remove });
+    prizes.push({ name, silver, gold, items, remove });
     if (edit) { drawRows(); changed(); name.focus(); }
   }
   const add = btn('添加奖格', () => addPrize({ label: '', silverMinor: 0 }, true));
@@ -59,10 +94,17 @@ export async function luckyJunctionView() {
     status.textContent = '';
     let settings;
     try {
-      settings = { enabled: enabled.checked, prizes: prizes.map(({ name, award }, i) => {
+      settings = { enabled: enabled.checked, prizes: prizes.map(({ name, silver, gold, items }, i) => {
         const label = name.value.trim();
         if (!label || [...label].length > 10) throw Error('第 ' + (i + 1) + ' 格名称须为 1 至 10 个字符。');
-        return { label, silverMinor: silverMinor(award.value.trim()) };
+        return { label, silverMinor: rewardMinor(silver.value.trim(), '银币'), goldMinor: rewardMinor(gold.value.trim(), '金币'),
+          items: items.map(({ id, qty }) => {
+            const units = qty.valueAsNumber;
+            if (!Number.isInteger(units) || units < 1 || units > maxQty) {
+              throw Error('第 ' + (i + 1) + ' 格物品数量须为 1 至 ' + maxQty + ' 的整数。');
+            }
+            return { itemId: id, qty: units };
+          }) };
       }) };
     } catch (err) {
       error.textContent = errText(err);
@@ -90,13 +132,14 @@ export async function luckyJunctionView() {
       h('label', {}, enabled, ' 启用老虎机抽奖'),
       h('span', {}, '金币场 · 固定 20 金币/抽')),
     h('div', { class: 'tbl' }, h('table', {},
-      h('thead', {}, h('tr', {}, ...['顺序', '后台备注名称', '奖金（银币）', '操作'].map(value => h('th', { scope: 'col' }, value)))),
+      h('thead', {}, h('tr', {}, ...['顺序', '后台备注名称', '银币奖励', '金币奖励', '物品奖励', '操作']
+        .map(value => h('th', { scope: 'col' }, value)))),
       rows)),
     h('div', { class: 'actions' }, add, save));
   return {
     blocks: [pblock(1, '老虎机抽奖', '挪威海老虎机', [
       h('div', { class: 'stack', style: { gridColumn: '1 / -1' } },
-        hint('可配置 2 至 24 项。游戏内顺时针显示银币奖励及各格概率，奖金填 0 表示未中奖。'),
+        hint('每格可同时发货币和物品。货币直接到账，物品通过游戏邮件领取。两种货币均为 0 且无物品时为未中奖。'),
         fieldset, status, error),
     ], { id: 'pg-lucky-junction' })],
     isDirty: () => dirty || busy,

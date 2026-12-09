@@ -2159,6 +2159,7 @@
  "admin.mail_validation.quantity": "La quantité de la pièce jointe {item} doit être supérieure à 0",
  "admin.mail_validation.missing": "L’objet joint n’existe pas : {item}",
  "admin.mail_validation.limit": "La quantité {qty} de {item} dépasse la limite de réception {limit} ; le joueur ne pourra pas la recevoir",
+ "admin.mail_validation.unclaimable_item": "La pièce jointe {item} ne peut pas être reçue avec ce type d’objet ou cette quantité",
  "admin.mail_validation.expand": "Impossible de déballer la pièce jointe {item} : {detail}",
  "admin.mail_validation.definition_missing": "La définition du lot n’existe pas : {item}",
  "admin.mail_validation.not_bundle": "Ce n’est pas une définition de lot : {item}",
