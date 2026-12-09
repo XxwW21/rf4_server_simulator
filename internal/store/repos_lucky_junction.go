@@ -12,6 +12,7 @@ import (
 	"io"
 	"math"
 	"math/big"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -20,6 +21,7 @@ import (
 const LuckyJunctionTunable = "lucky_junction_wheel"
 const LuckyJunctionLevel = "level_012_north_sea"
 const luckyJunctionMaxSilverMinor = 100_000_000
+const luckyJunctionMaxPrizes = 24
 
 type LuckyJunctionPrize struct {
 	Label       string `json:"label"`
@@ -53,10 +55,10 @@ type LuckyJunctionResult struct {
 func DefaultLuckyJunctionConfig() LuckyJunctionConfig {
 	return LuckyJunctionConfig{
 		CostMinor: 500,
-		Prizes: []LuckyJunctionPrize{
-			{"空奖", 0}, {"小礼", 100}, {"铜奖", 300},
-			{"银奖", 500}, {"金奖", 800}, {"大奖", 1200},
-		},
+		Prizes: slices.Repeat([]LuckyJunctionPrize{
+			{"大奖", 1200}, {"小礼", 100}, {"铜奖", 300},
+			{"银奖", 500}, {"金奖", 800}, {"空奖", 0},
+		}, 4),
 	}
 }
 
@@ -70,8 +72,8 @@ func ParseLuckyJunctionConfig(raw string) (LuckyJunctionConfig, error) {
 	if config.CostMinor < 0 || config.CostMinor > luckyJunctionMaxSilverMinor {
 		return config, errors.New("单抽金额须为 0 至 1,000,000 银币")
 	}
-	if len(config.Prizes) < 2 || len(config.Prizes) > 8 {
-		return config, errors.New("请设置 2 至 8 个奖格")
+	if len(config.Prizes) < 2 || len(config.Prizes) > luckyJunctionMaxPrizes {
+		return config, errors.New("请设置 2 至 24 个奖格")
 	}
 	for i := range config.Prizes {
 		prize := &config.Prizes[i]

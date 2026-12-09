@@ -64,7 +64,7 @@ func TestLuckyJunctionSessionAndAtomicReplay(t *testing.T) {
 		}
 	}
 	disabled := open(http.StatusOK)
-	if disabled.Enabled || len(disabled.Prizes) != 6 || disabled.CostMinor != 500 || disabled.BalanceMinor != 1000 {
+	if disabled.Enabled || len(disabled.Prizes) != 24 || disabled.CostMinor != 500 || disabled.BalanceMinor != 1000 {
 		t.Fatalf("unexpected initial config %+v", disabled)
 	}
 	requireCode(call("lucky-junction-spin", spin(1, disabled.Revision), secret), "disabled")

@@ -2,6 +2,7 @@ import { api, btn, errText, h, hint, pblock, post } from '../core.js';
 
 const key = 'lucky_junction_wheel';
 const maxAmount = 1_000_000;
+const maxPrizes = 24;
 
 function silverMinor(value) {
   if (!/^\d{1,7}(?:\.\d{1,2})?$/.test(value) || Number(value) > maxAmount) {
@@ -35,7 +36,7 @@ export async function luckyJunctionView() {
       remove.setAttribute('aria-label', '删除第 ' + (i + 1) + ' 格');
       return h('tr', {}, h('td', {}, String(i + 1)), h('td', {}, name), h('td', {}, award), h('td', {}, remove));
     }));
-    add.disabled = busy || prizes.length >= 8;
+    add.disabled = busy || prizes.length >= maxPrizes;
   }
 
   function addPrize(prize, edit = false) {
@@ -96,7 +97,7 @@ export async function luckyJunctionView() {
   return {
     blocks: [pblock(1, '老虎机抽奖', '挪威海咖啡馆', [
       h('div', { class: 'stack', style: { gridColumn: '1 / -1' } },
-        hint('每格等概率。奖金填 0 表示空奖，单抽金额填 0 表示免费抽奖。'),
+        hint('最多配置 24 格，满 24 格时按列表顺序沿边框顺时针排列。奖金填 0 表示空奖，单抽金额填 0 表示免费抽奖。'),
         fieldset, status, error),
     ], { id: 'pg-lucky-junction' })],
     isDirty: () => dirty || busy,

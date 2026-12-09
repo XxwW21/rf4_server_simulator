@@ -36,4 +36,20 @@ func TestAdminLuckyJunctionConfig(t *testing.T) {
 	if countAudit(t, db, "tunable") != 1 {
 		t.Fatal("expected only the accepted change to be audited")
 	}
+	full := store.DefaultLuckyJunctionConfig()
+	bodyBytes, err := json.Marshal(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, body := save(string(bodyBytes)); code != http.StatusOK {
+		t.Fatalf("saving all 24 prizes returned %d: %s", code, body)
+	}
+	full.Prizes = append(full.Prizes, full.Prizes[0])
+	bodyBytes, err = json.Marshal(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, body := save(string(bodyBytes)); code != http.StatusBadRequest {
+		t.Fatalf("saving a 25th prize returned %d: %s", code, body)
+	}
 }

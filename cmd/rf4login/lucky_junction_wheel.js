@@ -1,38 +1,31 @@
 /* global Process, Interceptor, NativeFunction, Memory, ptr */
 'use strict';
 
-const luckyWheelColors = [
-  [146, 57, 53], [36, 93, 87], [124, 89, 47], [72, 78, 115],
-  [144, 65, 83], [44, 104, 116], [121, 89, 65], [71, 94, 67],
+const luckyBoardSize = 24;
+const luckyBoardLoop = [
+  ...Array.from({ length: 7 }, (_, column) => [column, 0]),
+  ...Array.from({ length: 5 }, (_, row) => [6, row + 1]),
+  ...Array.from({ length: 7 }, (_, column) => [6 - column, 6]),
+  ...Array.from({ length: 5 }, (_, row) => [0, 5 - row]),
 ];
-const luckyWheelTau = 2 * Math.PI;
-const luckyWheelAngle = (index, count) => index * luckyWheelTau / count;
-const luckyWheelWrap = angle => (angle % luckyWheelTau + luckyWheelTau) % luckyWheelTau;
 function luckySilver(amount) {
   const minor = BigInt(amount);
   const absolute = minor < 0n ? -minor : minor;
   return (minor < 0n ? '-' : '') + (absolute / 100n) + '.' + String(absolute % 100n).padStart(2, '0');
 }
 
-function luckyWheelPixels(size, count) {
-  const pixels = new Uint8Array(size * size * 4);
-  const half = size / 2;
-  const step = luckyWheelTau / count;
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const dx = x + .5 - half, dy = y + .5 - half;
-      const radius = Math.hypot(dx, dy);
-      if (radius >= half) continue;
-      const angle = luckyWheelWrap(Math.atan2(dx, dy) + step / 2);
-      const edge = angle % step;
-      const divider = Math.min(edge, step - edge) * radius < 1.15;
-      const color = radius > half - 7 ? [230, 185, 105]
-        : radius > half - 11 || divider ? [83, 62, 42]
-        : luckyWheelColors[Math.floor(angle / step) % count];
-      pixels.set([...color, Math.round(255 * Math.min(1, half - radius))], (y * size + x) * 4);
-    }
-  }
-  return pixels;
+function luckyBoardSlots(prizes) {
+  const slots = Array(luckyBoardSize).fill(null);
+  // Earlier pools still give each saved prize the same number of physical tiles.
+  const populated = luckyBoardSize - luckyBoardSize % prizes.length;
+  for (let i = 0; i < populated; i++) slots[Math.floor(i * luckyBoardSize / populated)] = i % prizes.length;
+  return slots;
+}
+
+function luckyBoardTarget(slots, prizeIndex, callId) {
+  const matches = [];
+  slots.forEach((prize, index) => { if (prize === prizeIndex) matches.push(index); });
+  return matches[callId % matches.length];
 }
 
 function createLuckyJunctionWheel(game, show, request) {
@@ -56,7 +49,8 @@ function createLuckyJunctionWheel(game, show, request) {
     sending = true;
     current.state.message = '正在抽奖…';
     try {
-      const reply = await request(pending.call);
+      const call = pending.call;
+      const reply = await request(call);
       if (reply.error) {
         current.state.message = reply.error;
         if (!reply.retryable) {
@@ -73,11 +67,12 @@ function createLuckyJunctionWheel(game, show, request) {
       }
       pending = null;
       view.balanceMinor = reply.balanceMinor;
-      lastResult = reply;
-      const from = current.state.rotation;
-      const to = from + 4 * luckyWheelTau + luckyWheelWrap(luckyWheelAngle(reply.index, view.prizes.length) - from);
-      current.state.animation = { at: Date.now(), from, to, reply };
-      current.state.message = '转盘转动中…';
+      const from = Math.max(0, current.state.highlight);
+      const target = luckyBoardTarget(current.slots, reply.index, call.callId);
+      const steps = 2 * luckyBoardSize + (target - from + luckyBoardSize) % luckyBoardSize;
+      lastResult = reply.prize;
+      current.state.animation = { at: Date.now(), from, steps, reply };
+      current.state.message = '沿奖格转圈中…';
     } catch (_) {
       current.state.message = '连接中断，请重试同一笔抽奖。';
     } finally {
@@ -92,7 +87,7 @@ function createLuckyJunctionWheel(game, show, request) {
     } catch (_) {
       return show({ title: '老虎机抽奖', detail: '暂时无法读取奖池，请稍后重试。' });
     }
-    if (view.error || !Array.isArray(view.prizes) || view.prizes.length < 2 || view.prizes.length > 8) {
+    if (view.error || !Array.isArray(view.prizes) || view.prizes.length < 2 || view.prizes.length > luckyBoardSize) {
       return show({ title: '老虎机抽奖', detail: view.error || '奖池暂时不可用。' });
     }
     let current;
@@ -174,20 +169,20 @@ function initializeLuckyWheelUI(game) {
     return new NativeFunction(address, ret, args);
   }
 
-  const label = ngui('UILabel'), widget = ngui('UIWidget');
+  const label = ngui('UILabel'), widget = ngui('UIWidget'), panel = ngui('UIPanel');
   const textureWidget = ngui('UITexture'), listener = ngui('UIEventListener');
   const collider = klass('UnityEngine.PhysicsModule', 'UnityEngine', 'BoxCollider');
   const button = klass('Assembly-CSharp', 'RF4.Client.UI', 'RUIButton');
   const gameObject = core('GameObject'), texture = core('Texture2D');
   const labelType = typeOf(label), textureType = typeOf(textureWidget);
   const listenerType = typeOf(listener), colliderType = typeOf(collider);
-  const buttonType = typeOf(button);
+  const buttonType = typeOf(button), panelType = typeOf(panel);
   const getObject = engine('Component::get_gameObject', 'pointer', ['pointer']);
   const transform = engine('GameObject::get_transform', 'pointer', ['pointer']);
   const getParent = engine('Transform::GetParent', 'pointer', ['pointer']);
   const setParent = engine('Transform::SetParent', 'void', ['pointer', 'pointer', 'bool']);
   const setPosition = engine('Transform::set_localPosition_Injected', 'void', ['pointer', 'pointer']);
-  const setRotation = engine('Transform::set_localRotation_Injected', 'void', ['pointer', 'pointer']);
+  const setScale = engine('Transform::set_localScale_Injected', 'void', ['pointer', 'pointer']);
   const create = engine('GameObject::Internal_CreateGameObject', 'void', ['pointer', 'pointer']);
   const active = engine('GameObject::SetActive', 'void', ['pointer', 'bool']);
   const getActive = engine('GameObject::get_activeInHierarchy', 'bool', ['pointer']);
@@ -205,6 +200,10 @@ function initializeLuckyWheelUI(game) {
   const raw = overload(texture, 'LoadRawTextureData', ['System.IntPtr', 'System.Int32'],
     'void', ['pointer', 'pointer', 'int']);
   const apply = method(texture, 'Apply', 2, 'void', ['pointer', 'bool', 'bool']);
+  const loadResource = overload(core('Resources'), 'Load', ['System.String', 'System.Type'],
+    'pointer', ['pointer', 'pointer']);
+  const getSides = method(panel, 'GetSides', 1, 'pointer', ['pointer', 'pointer']);
+  const frameCount = method(core('Time'), 'get_frameCount', 0, 'int', []);
   const setter = (owner, name, type = 'int') => method(owner, 'set_' + name, 1, 'void', ['pointer', type]);
   const mainTexture = setter(textureWidget, 'mainTexture', 'pointer');
   const widthHeight = method(widget, 'SetDimensions', 2, 'void', ['pointer', 'int', 'int']);
@@ -238,14 +237,24 @@ function initializeLuckyWheelUI(game) {
     values.forEach((value, i) => rgba.add(i * 4).writeFloat(value));
     return rgba;
   }
-  const white = tint([.97, .94, .87, 1]);
-  const warm = tint([.92, .74, .42, 1]);
-  const muted = tint([.77, .78, .74, 1]);
-  const background = tint([.078, .09, .098, 1]);
-  const inner = tint([.105, .119, .13, 1]);
-  const gold = tint([.82, .58, .29, 1]);
+  const white = tint([.97, .96, .92, 1]);
+  const warm = tint([.95, .81, .49, 1]);
+  const muted = tint([.73, .78, .8, 1]);
+  const background = tint([.105, .105, .092, 1]);
+  const inner = tint([.105, .143, .136, 1]);
+  const gold = tint([.74, .56, .27, 1]);
+  const green = tint([.58, .73, .26, 1]);
   const disabled = tint([.24, .27, .28, 1]);
-  const dark = tint([.13, .09, .06, 1]);
+  const dark = tint([.08, .11, .04, 1]);
+  const tileBackground = tint([.122, .156, .18, 1]);
+  const tileLine = tint([.27, .34, .39, 1]);
+  const tileWin = tint([.9, .72, .31, 1]);
+  const tileHot = tint([.26, .37, .31, 1]);
+  const corner = tint([.22, .18, .11, 1]);
+  const resultBackground = tint([.18, .147, .1, 1]);
+  const silverBadge = tint([.16, .33, .5, 1]);
+  const faded = tint([.52, .6, .61, .55]);
+  const silverCoin = loadResource(text('previews/s_coin'), typeOf(texture));
 
   function makeObject(name, parent, layer, x, y) {
     const obj = allocate(gameObject);
@@ -274,12 +283,8 @@ function initializeLuckyWheelUI(game) {
     const root = makeObject('Lucky Junction Wheel', transform(parent), layer, 0, 0);
     const rootTransform = transform(root);
     const whites = makeTexture(8, 8, new Uint8Array(8 * 8 * 4).fill(255));
-    const wedges = makeTexture(384, 384, luckyWheelPixels(384, view.prizes.length));
-    const pin = new Uint8Array(22 * 20 * 4);
-    for (let y = 0; y < 20; y++) {
-      for (let x = 0; x < 22; x++) if (Math.abs(x - 10.5) <= y * .56) pin.set([255, 255, 255, 255], (y * 22 + x) * 4);
-    }
-    const pointer = makeTexture(22, 20, pin);
+    const slots = luckyBoardSlots(view.prizes);
+    const boardWidth = 1140, boardHeight = 770;
     const keys = [];
 
     function rectangle(name, parent, x, y, w, h, z, surface, paint) {
@@ -317,63 +322,116 @@ function initializeLuckyWheelUI(game) {
       clicks.set(key, action);
       keys.push(key);
     }
-    function control(label, x, y, w, paint, ink, action) {
-      const backgroundButton = rectangle(label, rootTransform, x, y, w, 40, 88, whites, paint);
-      const caption = words(transform(backgroundButton.obj), label, 0, 0, w - 12, 36, 19, ink);
-      hotspot(backgroundButton.obj, w, 40, action);
-      return { ...backgroundButton, caption };
+    function framed(name, x, y, w, h, border, paint) {
+      const shell = rectangle(name, rootTransform, x, y, w, h, 84, whites, border);
+      const inset = rectangle(name + ' fill', transform(shell.obj), 0, 0, w - 4, h - 4, 85, whites, paint);
+      return { obj: shell.obj, edge: shell.element, fill: inset.element };
+    }
+    function control(name, caption, x, y, w, h, paint, ink, pixels, action) {
+      const button = rectangle(name, rootTransform, x, y, w, h, 90, whites, paint);
+      const label = words(transform(button.obj), caption, 0, 0, w - 10, h - 4, pixels, ink);
+      hotspot(button.obj, w, h, action);
+      return { ...button, caption: label };
     }
 
-    const curtain = rectangle('Wheel background', rootTransform, 0, 0, 660, 478, 80, whites, background);
-    hotspot(curtain.obj, 660, 478, () => {});
-    rectangle('Heading rule', rootTransform, 0, 177, 614, 1, 81, whites, gold);
-    rectangle('Reward list', rootTransform, 158, 26, 278, 280, 81, whites, inner);
-    words(rootTransform, '老虎机抽奖', -187, 205, 236, 39, 31, white, true);
-    words(rootTransform, 'LUCKY JUNCTION', 190, 204, 220, 32, 17, warm);
-    const disk = rectangle('Prize wheel', rootTransform, -148, 16, 300, 300, 83, wedges, white);
-    const diskTransform = transform(disk.obj);
-    const numberRadius = 97;
-    const sectorLabels = view.prizes.map((prize, index) => {
-      const angle = luckyWheelAngle(index, view.prizes.length);
-      const number = words(diskTransform, String(index + 1), Math.round(Math.sin(angle) * numberRadius),
-        Math.round(Math.cos(angle) * numberRadius), 39, 38, 28, white);
-      const y = 104 - index * 26;
-      words(rootTransform, (index + 1) + '  ' + prize.label, 107, y, 151, 24, 16, white, true);
-      words(rootTransform, luckySilver(prize.silverMinor), 239, y, 96, 24, 15, warm);
-      return transform(getObject(number));
+    const frame = rectangle('Board outline', rootTransform, 0, 0, boardWidth, boardHeight, 79, whites, gold);
+    hotspot(frame.obj, boardWidth, boardHeight, () => {});
+    rectangle('Board background', rootTransform, 0, 0, boardWidth - 5, boardHeight - 5, 80, whites, background);
+    rectangle('Center outline', rootTransform, 0, 0, 756, 501, 81, whites, green);
+    rectangle('Center background', rootTransform, 0, 0, 752, 497, 82, whites, inner);
+    framed('Heading', 0, 213, 728, 50, gold, tileBackground);
+    words(rootTransform, '挪威海咖啡馆 · 24格幸运转盘', -39, 213, 617, 42, 29, white, true);
+    framed('Currency', -282, 151, 164, 44, tileLine, silverBadge);
+    words(rootTransform, '银币场', -282, 151, 150, 38, 22, white);
+    framed('Account', 88, 151, 552, 44, tileLine, tileBackground);
+    const balance = words(rootTransform, '', 88, 151, 522, 38, 22, white, true);
+    framed('Result', 0, 31, 728, 161, gold, resultBackground);
+    const status = words(rootTransform, '', 0, 63, 676, 66, 27, warm);
+    const detail = words(rootTransform, '', 0, -13, 676, 38, 17, muted);
+    framed('Price', 0, -78, 190, 38, green, tileBackground);
+    words(rootTransform, '每抽 ' + luckySilver(view.costMinor) + ' 银币', 0, -78, 177, 32, 19, white);
+    const tiles = luckyBoardLoop.map(([column, row], index) => {
+      const prize = slots[index] === null ? null : view.prizes[slots[index]];
+      const isCorner = index % 6 === 0;
+      const border = isCorner && prize ? gold : tileLine;
+      const base = isCorner && prize ? corner : tileBackground;
+      const tile = framed('Prize tile ' + (index + 1), (column - 3) * 155, (3 - row) * 102, 150, 97, border, base);
+      const at = transform(tile.obj);
+      const number = words(at, String(index + 1).padStart(2, '0'), -53, 33, 27, 23, 13, muted);
+      if (prize && !silverCoin.isNull()) {
+        rectangle('Silver coin', at, 0, 18, 41, 41, 86, silverCoin, prize.silverMinor > 0 ? white : faded);
+      }
+      const name = words(at, prize?.label ?? '—', 0, -15, 136, 27, 17, prize ? white : muted);
+      const amount = words(at, prize ? luckySilver(prize.silverMinor) + ' 银币' : '', 0, -35, 137, 23, 14, warm);
+      return { ...tile, border, base, name, number, amount, available: Boolean(prize) };
     });
-    rectangle('Wheel pointer', rootTransform, -148, 163, 27, 24, 96, pointer, warm);
-    words(rootTransform, '奖格  ·  银币', 128, 141, 196, 27, 19, muted, true);
-    const balance = words(rootTransform, '', -164, -177, 310, 28, 18, muted, true);
-    const status = words(rootTransform, '', 0, -215, 612, 25, 17, white);
     const message = !view.enabled ? '抽奖暂未开放。'
       : view.balanceMinor < view.costMinor && !retry() ? '银币不足。'
-      : previous ? '上次结果  ' + previous.prize.label + '  ·  ' + luckySilver(previous.prize.silverMinor) + ' 银币'
-      : '每个奖格等概率。';
+      : previous ? '上次抽中 ' + previous.label + ' · ' + luckySilver(previous.silverMinor) + ' 银币'
+      : '等待抽奖';
     const state = {
       message,
-      rotation: 0, animation: null, blocked: !view.enabled && !retry(),
+      highlight: -1, animation: null, blocked: !view.enabled && !retry(),
     };
-    const spinControl = control('抽一次', 142, -173, 170, gold, dark, spin);
+    const spinControl = control('抽一次', '开始转圈', 0, -146, 384, 56, green, dark, 27, spin);
     let closeRequested = false;
-    control('关闭', 260, -173, 70, inner, white, () => { closeRequested = true; });
+    control('关闭', '×', 337, 213, 45, 43, disabled, white, 28, () => { closeRequested = true; });
+    const odds = view.prizes.length < luckyBoardSize ? view.prizes.length + ' 项等概率' : '24 个奖格等概率';
+    words(rootTransform, odds, 0, -211, 680, 29, 17, muted);
     const originalBackground = box.add(112).readPointer();
     const container = getParent(transform(getObject(originalBackground)));
     const containerWidget = get(getObject(container), widgetType);
     if (!containerWidget.isNull()) alpha(containerWidget, 0);
     alpha(box.add(136).readPointer(), 0);
     active(root, 1);
-    let lastKey;
-    function rotate(angle) {
-      vec.writeFloat(0).add(4).writeFloat(0).add(4).writeFloat(Math.sin(angle / 2)).add(4).writeFloat(Math.cos(angle / 2));
-      setRotation(diskTransform, vec);
-      vec.add(8).writeFloat(-Math.sin(angle / 2));
-      sectorLabels.forEach(label => setRotation(label, vec));
+
+    let screenPanel = nil;
+    for (let node = transform(parent); !node.isNull(); node = getParent(node)) {
+      screenPanel = get(getObject(node), panelType);
+      if (!screenPanel.isNull()) break;
+    }
+    let lastKey, lastFrame, painted = -1, marked = false, fittedScale, fitAt = 0;
+    let resultText = '';
+    function fit(now) {
+      if (screenPanel.isNull() || now < fitAt) return;
+      fitAt = now + 250;
+      const bounds = getSides(screenPanel, transform(parent));
+      if (bounds.isNull() || bounds.add(24).readU32() < 4) return;
+      const width = bounds.add(56).readFloat() - bounds.add(32).readFloat();
+      const height = bounds.add(48).readFloat() - bounds.add(72).readFloat();
+      const scale = Math.min(1.16, .92 * width / boardWidth, .84 * height / boardHeight);
+      if (Number.isFinite(scale) && scale > 0 && scale !== fittedScale) {
+        fittedScale = scale;
+        setScale(rootTransform, vector(scale, scale, 1));
+      }
+    }
+    function mark(index, winner) {
+      if (painted === index && marked === winner) return;
+      if (painted >= 0) {
+        const old = tiles[painted];
+        color(old.edge, old.border);
+        color(old.fill, old.base);
+        color(old.name, old.available ? white : muted);
+        color(old.number, muted);
+        color(old.amount, warm);
+      }
+      const tile = tiles[index];
+      color(tile.edge, winner ? warm : green);
+      color(tile.fill, winner ? tileWin : tileHot);
+      color(tile.name, winner ? dark : white);
+      color(tile.number, winner ? dark : white);
+      color(tile.amount, winner ? dark : warm);
+      painted = index;
+      marked = winner;
     }
 
-    return { view, state,
+    return { view, state, slots,
       paint(now) {
         if (!alive(root) || !getActive(root)) return;
+        const frame = frameCount();
+        if (lastFrame === frame) return;
+        lastFrame = frame;
+        fit(now);
         if (closeRequested) {
           const stockButtons = components(parent, buttonType, 0, 1, 0, 0, nil);
           if (!stockButtons.isNull() && stockButtons.add(24).readU32() > 0) {
@@ -384,30 +442,36 @@ function initializeLuckyWheelUI(game) {
         }
         const turning = state.animation;
         if (turning) {
-          const fraction = Math.min(1, (now - turning.at) / 2300);
-          state.rotation = turning.from + (turning.to - turning.from) * (1 - (1 - fraction) ** 4);
-          rotate(state.rotation);
+          const fraction = Math.min(1, (now - turning.at) / 2800);
+          const passed = Math.floor(turning.steps * (1 - (1 - fraction) ** 2));
+          state.highlight = (turning.from + passed) % luckyBoardSize;
+          mark(state.highlight, fraction >= 1);
           if (fraction >= 1) {
             const { prize } = turning.reply;
-            state.message = '抽中 ' + prize.label + '  ·  +' + luckySilver(prize.silverMinor) + ' 银币';
+            state.message = '第 ' + (state.highlight + 1) + ' 格 · ' + prize.label;
+            resultText = prize.silverMinor > 0
+              ? '+' + luckySilver(prize.silverMinor) + ' 银币已到账'
+              : '本次返还 0.00 银币';
             state.animation = null;
           }
         }
         const canSpin = !state.blocked && !isSending() && !state.animation && (retry() || view.balanceMinor >= view.costMinor);
-        const caption = retry() && !isSending() ? '重试本次抽奖' : '抽一次 · ' + luckySilver(view.costMinor);
-        const key = [canSpin, caption, state.message, view.balanceMinor].join('|');
+        const caption = retry() && !isSending() ? '重试本次抽奖' : '开始转圈（' + luckySilver(view.costMinor) + ' 银币）';
+        const displayedDetail = isSending() || state.animation ? '' : resultText;
+        const key = [canSpin, caption, state.message, view.balanceMinor, displayedDetail].join('|');
         if (key === lastKey) return;
         lastKey = key;
         setText(spinControl.caption, text(caption));
-        color(spinControl.element, canSpin ? gold : disabled);
+        color(spinControl.element, canSpin ? green : disabled);
         color(spinControl.caption, canSpin ? dark : muted);
         setText(balance, text('银币余额  ' + luckySilver(view.balanceMinor)));
         setText(status, text(state.message));
+        setText(detail, text(displayedDetail));
       },
       dispose() {
         keys.forEach(key => clicks.delete(key));
         if (alive(root)) destroy(root);
-        for (const tex of [whites, wedges, pointer]) if (alive(tex)) destroy(tex);
+        if (alive(whites)) destroy(whites);
       },
     };
   } };
