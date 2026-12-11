@@ -886,3 +886,31 @@ func max64(a, b int64) int64 {
 	}
 	return b
 }
+
+// A native workshop result is rendered once in the confirmation response.
+// Its subsequent inventory push needs a newer version to refresh the backpack.
+func (s *Session) pushInventoryGUIDs(guids []string, afterWorkshopResponse bool) {
+	pctx := s.pushCtx()
+	var trees []*proto.Value
+	seen := map[string]bool{}
+	for _, g := range guids {
+		if g == "" || seen[g] {
+			continue
+		}
+		seen[g] = true
+		row, err := s.Srv.DB.GetItemByGUID(pctx, g)
+		if err != nil || row == nil || row.UID != s.Userid {
+			continue
+		}
+		tree, err := s.Srv.ItemToTree(pctx, row)
+		if err == nil && tree != nil {
+			if afterWorkshopResponse {
+				bumpCreatedTicks(tree.Fields, tree.Class)
+			}
+			trees = append(trees, tree)
+		}
+	}
+	if len(trees) > 0 {
+		s.Push(4, 22, proto.Args(proto.S("61"), trees...))
+	}
+}

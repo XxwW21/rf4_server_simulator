@@ -669,6 +669,11 @@ func repairCost(parts int, useGold bool, wear, mapMult float64) int64 {
 // 修理信息，查不到就拿不到模型（详情空白）。满耐久物品同样返回，磨损记 0。
 func hWorkshopList(ctx *Ctx) ([]byte, bool) {
 	srv := ctx.Sess.Srv
+	if srv.workshopEquipmentEnhancement {
+		ctx.Sess.workshopMu.Lock()
+		ctx.Sess.workshopEquipmentGUID = ""
+		ctx.Sess.workshopMu.Unlock()
+	}
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
@@ -1042,7 +1047,7 @@ func (s *Server) partAlternatives(ctx context.Context, reelItemID string, part r
 	out := make([]*proto.Value, 0, 32)
 	seen := map[string]bool{}
 	addJob := func(itemID string) {
-		if itemID == "" || seen[itemID] {
+		if itemID == "" || seen[itemID] || !equipmentPartFits(reelItemID, itemID, def.Category) {
 			return
 		}
 		seen[itemID] = true
@@ -1294,10 +1299,19 @@ func hWorkshopDiag(ctx *Ctx) ([]byte, bool) {
 		guid = "00000000000000000000000000000000"
 	}
 	comps := proto.Args(proto.S("143")) // 元素类 hlopebmchhp(poolccanfhd, type_id 504) 的 args code
-	if row, rerr := srv.DB.GetItemByGUID(cctx, guid); rerr == nil && row != nil {
+	if srv.workshopEquipmentEnhancement {
+		ctx.Sess.workshopMu.Lock()
+		defer ctx.Sess.workshopMu.Unlock()
+		ctx.Sess.workshopEquipmentGUID = ""
+	}
+	if row, rerr := srv.DB.GetItemByGUID(cctx, guid); rerr == nil && row != nil && row.UID == ctx.Sess.Userid {
+		if _, _, supported := workshopUpgradeSource(row.ItemID); srv.workshopEquipmentEnhancement && supported {
+			ctx.Sess.workshopEquipmentGUID = row.GUID
+		}
 		for _, p := range srv.repairPartsOf(cctx, row) {
 			// f3 = 该零件的修理报价，完好度 1.0 时为 0。
 			repairSilver := workshopPartRepairPrice(p.Cond)
+			jobs := srv.partAlternatives(cctx, row.ItemID, p)
 			comps.Items = append(comps.Items, wiregen.MustMakeObj("hlopebmchhp", map[int]*proto.Value{
 				0: proto.Guid(p.GUID),
 				1: proto.U32(proto.F32Bits(float32(p.Cond))),
@@ -1306,7 +1320,7 @@ func hWorkshopDiag(ctx *Ctx) ([]byte, bool) {
 				4: proto.U32(0),
 				// f5 = 可更换件工单列表（hpopgbjohpk[]），客户端据此显示
 				// "选择替代品（有 N 种可选的变体）"。
-				5: proto.Args(proto.S("146"), srv.partAlternatives(cctx, row.ItemID, p)...),
+				5: proto.Args(proto.S("146"), jobs...),
 			}))
 		}
 	}
@@ -1424,6 +1438,12 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 	fields, ferr := FieldsFromJSON(row.FieldsJSON)
 	if ferr != nil {
 		return nil, false
+	}
+	for _, o := range orders {
+		if !equipmentPartFits(row.ItemID, o.SysID, int64(o.Cat)) {
+			ctx.ReplyFailure("System.InvalidOperationException", "该零件不适用于本型号和强化等级")
+			return nil, true
+		}
 	}
 	itemDef, itemDefErr := srv.itemDefForRow(cctx, row)
 	isReel := itemDefErr == nil && itemDef != nil && itemDef.Category == gearCatReel
@@ -1683,6 +1703,9 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 		ctx.Log.Warn("工坊换件：扣费失败", "guid", shortGUID(row.GUID), "err", err)
 		return nil, false
 	}
+	if !workshopItemSnapshotCurrent(cctx, tx, row) {
+		return nil, false
+	}
 	if err := srv.DB.UpdateItemFieldsTx(cctx, tx, row.GUID, fj, row.Qty,
 		newDurability, row.Workmanship, row.RigGUID); err != nil {
 		ctx.Log.Warn("工坊换件：物品写库失败", "guid", shortGUID(row.GUID), "err", err)
@@ -1799,6 +1822,24 @@ func hWorkshopRepair(useGold bool) Handler {
 		snapshot := *row
 		snapshot.Durability = 1.0
 		var preparedPerf *store.ReelPerformance
+		_, _, equipmentRod := workshopEquipmentLevel(row.ItemID)
+		if equipmentRod && row.WireClass == "cnolibojkao" {
+			fields, err := FieldsFromJSON(row.FieldsJSON)
+			if err != nil || len(fields) < 3 {
+				return nil, false
+			}
+			for _, part := range fields[:3] {
+				if part.Val != nil && part.Val.Kind == proto.KindObj && setReelChildDurability(part.Val, 1) {
+					bumpCreatedTicks(part.Val.Fields, part.Val.Class)
+				}
+			}
+			setWireFloat(fields, row.WireClass, fieldIdxByCS(row.WireClass, csDurability), 1)
+			bumpCreatedTicks(fields, row.WireClass)
+			fieldsJSON, err = FieldsToJSON(fields)
+			if err != nil {
+				return nil, false
+			}
+		}
 		// 整件修理覆盖全部可修零件，渔轮内部零件随本体一并恢复；计费零件数
 		// 已包含这些零件，不存在按单件价格修满整机的路径。
 		if def, derr := srv.itemDefForRow(cctx, row); derr == nil && def != nil && def.Category == gearCatReel {
@@ -1850,6 +1891,9 @@ func hWorkshopRepair(useGold bool) Handler {
 		if err := applyWalletTx(cctx, tx, ctx.Sess.Userid, silverDelta, goldDelta,
 			"repair", "", guid, ""); err != nil {
 			ctx.Log.Warn("修理：扣费失败", "guid", shortGUID(guid), "err", err)
+			return nil, false
+		}
+		if !workshopItemSnapshotCurrent(cctx, tx, row) {
 			return nil, false
 		}
 		if err := srv.DB.UpdateItemFieldsTx(cctx, tx, guid, fieldsJSON, row.Qty,

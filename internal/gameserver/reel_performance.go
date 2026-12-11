@@ -202,6 +202,11 @@ func (s *Server) reelEffectiveLockedDragInFields(ctx context.Context, row *store
 	if !found || motorDurability <= 0 || motorCapacity <= 0 {
 		return mechanical
 	}
+	// The enhanced electric reels have independent motor and locked-load ratings.
+	// Keep the mechanical ceiling when accounting for the installed motor's wear.
+	if row != nil && reelStrengthTable[row.ItemID].CapMotorLockAtRoot {
+		return math.Min(mechanical, s.electricLockedMultiplier()*motorCapacity)
+	}
 	core := math.Min(mechanical, motorCapacity)
 	if core <= 0 {
 		return mechanical

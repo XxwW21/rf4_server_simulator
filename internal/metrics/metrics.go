@@ -88,6 +88,11 @@ func NewServer(addr, name string) *Server {
 	return s
 }
 
+// Handle registers a handler on the process observability listener.
+func (s *Server) Handle(pattern string, handler http.Handler) {
+	s.srv.Handler.(*http.ServeMux).Handle(pattern, handler)
+}
+
 // Registry 返回本进程指标注册表（业务包把自定义指标注册进来）。
 func (s *Server) Registry() *prometheus.Registry { return s.reg }
 

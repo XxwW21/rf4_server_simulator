@@ -136,6 +136,16 @@ func (d *DB) GameStoreSessionUID(ctx context.Context, secret string, now int64) 
 	return uid, err
 }
 
+// MatchGameStoreSession binds the launcher secret to the specific live game token.
+func (d *DB) MatchGameStoreSession(ctx context.Context, uid int64, secret, token string, now int64) (bool, error) {
+	hash := gameStoreHash(token)
+	var matched bool
+	err := d.SQL.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM game_store_session s JOIN account a ON a.userid=s.uid
+		WHERE s.uid=? AND s.secret_hash=? AND s.expires>? AND a.status='active'
+		AND (s.token_hash=? OR s.login_token_hash=?))`, uid, gameStoreHash(secret), now, hash, hash).Scan(&matched)
+	return matched, err
+}
+
 func (d *DB) HasGameStoreSession(ctx context.Context, uid int64, token string, now int64) (bool, error) {
 	hash := gameStoreHash(token)
 	var active bool

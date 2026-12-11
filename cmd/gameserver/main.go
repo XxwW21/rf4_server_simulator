@@ -55,6 +55,8 @@ func main() {
 		os.Exit(1)
 	}
 	srv.SetDB(db)
+	srv.EnableWorkshopEquipmentEnhancement()
+	obs.Handle("/game-workshop/", srv.WorkshopHTTPHandler())
 	if err := srv.PrepareBountyFish(ctx, time.Now()); err != nil {
 		log.Error("奖赏鱼名单初始化失败", "err", err)
 		os.Exit(1)

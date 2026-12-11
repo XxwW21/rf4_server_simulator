@@ -127,3 +127,23 @@ func SaveShortcutsTx(ctx context.Context, tx *sql.Tx, uid int64, bindings map[in
 	_, err = tx.ExecContext(ctx, "INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", shortcutAliasKey(uid), string(raw))
 	return err
 }
+
+// ReplaceShortcutItemTx preserves physical hotkeys and their aliases when an item is replaced.
+// Both inventory rows must still exist in the caller's transaction.
+func ReplaceShortcutItemTx(ctx context.Context, tx *sql.Tx, uid int64, from, to string) error {
+	bindings, err := loadShortcutBindings(ctx, tx, uid, nil)
+	if err != nil {
+		return err
+	}
+	changed := false
+	for slot, guid := range bindings {
+		if guid == from {
+			bindings[slot] = to
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return SaveShortcutsTx(ctx, tx, uid, bindings)
+}

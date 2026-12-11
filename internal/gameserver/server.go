@@ -43,11 +43,12 @@ func initMetrics(reg *prometheus.Registry) {
 
 // Server 主服务器。
 type Server struct {
-	cfg      config.Game
-	log      *slog.Logger
-	table    *proto.OpsTable
-	dispatch *Dispatch
-	DB       *store.DB // 可空：模板兜底降级（生产由 cmd 装配）
+	cfg                          config.Game
+	log                          *slog.Logger
+	table                        *proto.OpsTable
+	dispatch                     *Dispatch
+	DB                           *store.DB // 可空：模板兜底降级（生产由 cmd 装配）
+	workshopEquipmentEnhancement bool
 
 	mu                sync.Mutex
 	sessions          map[uint64]*Session // 网关 sid -> 会话

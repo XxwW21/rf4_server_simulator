@@ -1,7 +1,7 @@
 {
  "versions": [
-  "3a3a29c5625b83e14e2c790d712863283a499031",
-  "d5c898099efb5b3a659063e1126bcb56bac1010e",
+  "a8e17d08b7256a18f04919da9ab3f23d0aaeb98d",
+  "db53103811d8d297b9b77153bc6b1fe34e7f3ee0",
   "532b816a6875aab08b8f3c71fa8bbe105564b810",
   "de676d719ae70bb619b050094b7ac10ee7c51bd4",
   "7b30b5295d285b92a0e1ff6db8b631afc64c37b0",
@@ -12,11 +12,11 @@
  ],
  "types": {
   "1": {
-   "sha1": "3a3a29c5625b83e14e2c790d712863283a499031",
+   "sha1": "a8e17d08b7256a18f04919da9ab3f23d0aaeb98d",
    "bytes": 262144
   },
   "2": {
-   "sha1": "d5c898099efb5b3a659063e1126bcb56bac1010e",
+   "sha1": "db53103811d8d297b9b77153bc6b1fe34e7f3ee0",
    "bytes": 65536
   },
   "3": {

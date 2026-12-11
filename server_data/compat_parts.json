@@ -18383,5 +18383,725 @@
    "blg_fb_sp_42",
    "blg_fb_sp_40"
   ]
+ },
+ "elcon_6003_plus1": {
+  "52": [
+   "reelgearmain_10054",
+   "reelgearmain_10056",
+   "reelgearmain_10053",
+   "reelgearmain_10057",
+   "reelgearmain_10052",
+   "reelgearmain_10051"
+  ],
+  "7": [
+   "reef_bb_bc_sr-shg",
+   "reef_bb_bc_sr-bas",
+   "reef_bb_bc_sr-hg",
+   "reef_bb_BB_SP_SPG"
+  ],
+  "8": [
+   "spool_200054",
+   "spool_200056",
+   "spool_200053",
+   "spool_200052",
+   "spool_200058",
+   "spool_200051"
+  ],
+  "81": [
+   "rengine_2_plus1",
+   "rengine_1"
+  ],
+  "9": [
+   "reef_fb_cnvEG84_plus1",
+   "reef_fb_cnvEG70",
+   "reef_fb_cnv82",
+   "reef_fb_cnv78",
+   "reef_fb_cnv90",
+   "reef_fb_cnv75",
+   "reef_fb_cnv74"
+  ]
+ },
+ "elcon_6003_plus2": {
+  "52": [
+   "reelgearmain_10054",
+   "reelgearmain_10056",
+   "reelgearmain_10053",
+   "reelgearmain_10057",
+   "reelgearmain_10052",
+   "reelgearmain_10051"
+  ],
+  "7": [
+   "reef_bb_bc_sr-shg",
+   "reef_bb_bc_sr-bas",
+   "reef_bb_bc_sr-hg",
+   "reef_bb_BB_SP_SPG"
+  ],
+  "8": [
+   "spool_200054",
+   "spool_200056",
+   "spool_200053",
+   "spool_200052",
+   "spool_200058",
+   "spool_200051"
+  ],
+  "81": [
+   "rengine_2_plus2",
+   "rengine_1"
+  ],
+  "9": [
+   "reef_fb_cnvEG84_plus2",
+   "reef_fb_cnvEG70",
+   "reef_fb_cnv82",
+   "reef_fb_cnv78",
+   "reef_fb_cnv90",
+   "reef_fb_cnv75",
+   "reef_fb_cnv74"
+  ]
+ },
+ "elcon_6003_plus3": {
+  "52": [
+   "reelgearmain_10054",
+   "reelgearmain_10056",
+   "reelgearmain_10053",
+   "reelgearmain_10057",
+   "reelgearmain_10052",
+   "reelgearmain_10051"
+  ],
+  "7": [
+   "reef_bb_bc_sr-shg",
+   "reef_bb_bc_sr-bas",
+   "reef_bb_bc_sr-hg",
+   "reef_bb_BB_SP_SPG"
+  ],
+  "8": [
+   "spool_200054",
+   "spool_200056",
+   "spool_200053",
+   "spool_200052",
+   "spool_200058",
+   "spool_200051"
+  ],
+  "81": [
+   "rengine_2_plus3",
+   "rengine_1"
+  ],
+  "9": [
+   "reef_fb_cnvEG84_plus3",
+   "reef_fb_cnvEG70",
+   "reef_fb_cnv82",
+   "reef_fb_cnv78",
+   "reef_fb_cnv90",
+   "reef_fb_cnv75",
+   "reef_fb_cnv74"
+  ]
+ },
+ "elcon_6003_plus4": {
+  "52": [
+   "reelgearmain_10054",
+   "reelgearmain_10056",
+   "reelgearmain_10053",
+   "reelgearmain_10057",
+   "reelgearmain_10052",
+   "reelgearmain_10051"
+  ],
+  "7": [
+   "reef_bb_bc_sr-shg",
+   "reef_bb_bc_sr-bas",
+   "reef_bb_bc_sr-hg",
+   "reef_bb_BB_SP_SPG"
+  ],
+  "8": [
+   "spool_200054",
+   "spool_200056",
+   "spool_200053",
+   "spool_200052",
+   "spool_200058",
+   "spool_200051"
+  ],
+  "81": [
+   "rengine_2_plus4",
+   "rengine_1"
+  ],
+  "9": [
+   "reef_fb_cnvEG84_plus4",
+   "reef_fb_cnvEG70",
+   "reef_fb_cnv82",
+   "reef_fb_cnv78",
+   "reef_fb_cnv90",
+   "reef_fb_cnv75",
+   "reef_fb_cnv74"
+  ]
+ },
+ "elcon_6003_plus5": {
+  "52": [
+   "reelgearmain_10054",
+   "reelgearmain_10056",
+   "reelgearmain_10053",
+   "reelgearmain_10057",
+   "reelgearmain_10052",
+   "reelgearmain_10051"
+  ],
+  "7": [
+   "reef_bb_bc_sr-shg",
+   "reef_bb_bc_sr-bas",
+   "reef_bb_bc_sr-hg",
+   "reef_bb_BB_SP_SPG"
+  ],
+  "8": [
+   "spool_200054",
+   "spool_200056",
+   "spool_200053",
+   "spool_200052",
+   "spool_200058",
+   "spool_200051"
+  ],
+  "81": [
+   "rengine_2_plus5",
+   "rengine_1"
+  ],
+  "9": [
+   "reef_fb_cnvEG84_plus5",
+   "reef_fb_cnvEG70",
+   "reef_fb_cnv82",
+   "reef_fb_cnv78",
+   "reef_fb_cnv90",
+   "reef_fb_cnv75",
+   "reef_fb_cnv74"
+  ]
+ },
+ "elcon_6003_plus6": {
+  "52": [
+   "reelgearmain_10054",
+   "reelgearmain_10056",
+   "reelgearmain_10053",
+   "reelgearmain_10057",
+   "reelgearmain_10052",
+   "reelgearmain_10051"
+  ],
+  "7": [
+   "reef_bb_bc_sr-shg",
+   "reef_bb_bc_sr-bas",
+   "reef_bb_bc_sr-hg",
+   "reef_bb_BB_SP_SPG"
+  ],
+  "8": [
+   "spool_200054",
+   "spool_200056",
+   "spool_200053",
+   "spool_200052",
+   "spool_200058",
+   "spool_200051"
+  ],
+  "81": [
+   "rengine_2_plus6",
+   "rengine_1"
+  ],
+  "9": [
+   "reef_fb_cnvEG84_plus6",
+   "reef_fb_cnvEG70",
+   "reef_fb_cnv82",
+   "reef_fb_cnv78",
+   "reef_fb_cnv90",
+   "reef_fb_cnv75",
+   "reef_fb_cnv74"
+  ]
+ },
+ "elcon_6003_plus7": {
+  "52": [
+   "reelgearmain_10054",
+   "reelgearmain_10056",
+   "reelgearmain_10053",
+   "reelgearmain_10057",
+   "reelgearmain_10052",
+   "reelgearmain_10051"
+  ],
+  "7": [
+   "reef_bb_bc_sr-shg",
+   "reef_bb_bc_sr-bas",
+   "reef_bb_bc_sr-hg",
+   "reef_bb_BB_SP_SPG"
+  ],
+  "8": [
+   "spool_200054",
+   "spool_200056",
+   "spool_200053",
+   "spool_200052",
+   "spool_200058",
+   "spool_200051"
+  ],
+  "81": [
+   "rengine_2_plus7",
+   "rengine_1"
+  ],
+  "9": [
+   "reef_fb_cnvEG84_plus7",
+   "reef_fb_cnvEG70",
+   "reef_fb_cnv82",
+   "reef_fb_cnv78",
+   "reef_fb_cnv90",
+   "reef_fb_cnv75",
+   "reef_fb_cnv74"
+  ]
+ },
+ "elcon_6003_plus8": {
+  "52": [
+   "reelgearmain_10054",
+   "reelgearmain_10056",
+   "reelgearmain_10053",
+   "reelgearmain_10057",
+   "reelgearmain_10052",
+   "reelgearmain_10051"
+  ],
+  "7": [
+   "reef_bb_bc_sr-shg",
+   "reef_bb_bc_sr-bas",
+   "reef_bb_bc_sr-hg",
+   "reef_bb_BB_SP_SPG"
+  ],
+  "8": [
+   "spool_200054",
+   "spool_200056",
+   "spool_200053",
+   "spool_200052",
+   "spool_200058",
+   "spool_200051"
+  ],
+  "81": [
+   "rengine_2_plus8",
+   "rengine_1"
+  ],
+  "9": [
+   "reef_fb_cnvEG84_plus8",
+   "reef_fb_cnvEG70",
+   "reef_fb_cnv82",
+   "reef_fb_cnv78",
+   "reef_fb_cnv90",
+   "reef_fb_cnv75",
+   "reef_fb_cnv74"
+  ]
+ },
+ "elcon_6003_plus9": {
+  "52": [
+   "reelgearmain_10054",
+   "reelgearmain_10056",
+   "reelgearmain_10053",
+   "reelgearmain_10057",
+   "reelgearmain_10052",
+   "reelgearmain_10051"
+  ],
+  "7": [
+   "reef_bb_bc_sr-shg",
+   "reef_bb_bc_sr-bas",
+   "reef_bb_bc_sr-hg",
+   "reef_bb_BB_SP_SPG"
+  ],
+  "8": [
+   "spool_200054",
+   "spool_200056",
+   "spool_200053",
+   "spool_200052",
+   "spool_200058",
+   "spool_200051"
+  ],
+  "81": [
+   "rengine_2_plus9",
+   "rengine_1"
+  ],
+  "9": [
+   "reef_fb_cnvEG84_plus9",
+   "reef_fb_cnvEG70",
+   "reef_fb_cnv82",
+   "reef_fb_cnv78",
+   "reef_fb_cnv90",
+   "reef_fb_cnv75",
+   "reef_fb_cnv74"
+  ]
+ },
+ "elcon_6003_plus10": {
+  "52": [
+   "reelgearmain_10054",
+   "reelgearmain_10056",
+   "reelgearmain_10053",
+   "reelgearmain_10057",
+   "reelgearmain_10052",
+   "reelgearmain_10051"
+  ],
+  "7": [
+   "reef_bb_bc_sr-shg",
+   "reef_bb_bc_sr-bas",
+   "reef_bb_bc_sr-hg",
+   "reef_bb_BB_SP_SPG"
+  ],
+  "8": [
+   "spool_200054",
+   "spool_200056",
+   "spool_200053",
+   "spool_200052",
+   "spool_200058",
+   "spool_200051"
+  ],
+  "81": [
+   "rengine_2_plus10",
+   "rengine_1"
+  ],
+  "9": [
+   "reef_fb_cnvEG84_plus10",
+   "reef_fb_cnvEG70",
+   "reef_fb_cnv82",
+   "reef_fb_cnv78",
+   "reef_fb_cnv90",
+   "reef_fb_cnv75",
+   "reef_fb_cnv74"
+  ]
+ },
+ "spin_5691_plus1": {
+  "52": [
+   "reelgearmain_10076",
+   "reelgearmain_10075",
+   "reelgearmain_10079",
+   "reelgearmain_10074",
+   "reelgearmain_10073",
+   "reelgearmain_10072"
+  ],
+  "7": [
+   "blg_bb_sp_level1",
+   "blg_bb_sp_level2",
+   "blg_bb_sp_level3",
+   "blg_bb_bc_level1",
+   "blg_bb_cnv_level1",
+   "blg_bb_cnv_level2"
+  ],
+  "8": [
+   "spool_200078",
+   "spool_200077",
+   "spool_200076",
+   "spool_200075",
+   "spool_200074",
+   "spool_200073"
+  ],
+  "9": [
+   "fricbrake_5836_plus1",
+   "fricbrake_5835",
+   "fricbrake_5837",
+   "fricbrake_5834",
+   "fricbrake_5838",
+   "fricbrake_5833",
+   "fricbrake_5839"
+  ]
+ },
+ "spin_5691_plus2": {
+  "52": [
+   "reelgearmain_10076",
+   "reelgearmain_10075",
+   "reelgearmain_10079",
+   "reelgearmain_10074",
+   "reelgearmain_10073",
+   "reelgearmain_10072"
+  ],
+  "7": [
+   "blg_bb_sp_level1",
+   "blg_bb_sp_level2",
+   "blg_bb_sp_level3",
+   "blg_bb_bc_level1",
+   "blg_bb_cnv_level1",
+   "blg_bb_cnv_level2"
+  ],
+  "8": [
+   "spool_200078",
+   "spool_200077",
+   "spool_200076",
+   "spool_200075",
+   "spool_200074",
+   "spool_200073"
+  ],
+  "9": [
+   "fricbrake_5836_plus2",
+   "fricbrake_5835",
+   "fricbrake_5837",
+   "fricbrake_5834",
+   "fricbrake_5838",
+   "fricbrake_5833",
+   "fricbrake_5839"
+  ]
+ },
+ "spin_5691_plus3": {
+  "52": [
+   "reelgearmain_10076",
+   "reelgearmain_10075",
+   "reelgearmain_10079",
+   "reelgearmain_10074",
+   "reelgearmain_10073",
+   "reelgearmain_10072"
+  ],
+  "7": [
+   "blg_bb_sp_level1",
+   "blg_bb_sp_level2",
+   "blg_bb_sp_level3",
+   "blg_bb_bc_level1",
+   "blg_bb_cnv_level1",
+   "blg_bb_cnv_level2"
+  ],
+  "8": [
+   "spool_200078",
+   "spool_200077",
+   "spool_200076",
+   "spool_200075",
+   "spool_200074",
+   "spool_200073"
+  ],
+  "9": [
+   "fricbrake_5836_plus3",
+   "fricbrake_5835",
+   "fricbrake_5837",
+   "fricbrake_5834",
+   "fricbrake_5838",
+   "fricbrake_5833",
+   "fricbrake_5839"
+  ]
+ },
+ "spin_5691_plus4": {
+  "52": [
+   "reelgearmain_10076",
+   "reelgearmain_10075",
+   "reelgearmain_10079",
+   "reelgearmain_10074",
+   "reelgearmain_10073",
+   "reelgearmain_10072"
+  ],
+  "7": [
+   "blg_bb_sp_level1",
+   "blg_bb_sp_level2",
+   "blg_bb_sp_level3",
+   "blg_bb_bc_level1",
+   "blg_bb_cnv_level1",
+   "blg_bb_cnv_level2"
+  ],
+  "8": [
+   "spool_200078",
+   "spool_200077",
+   "spool_200076",
+   "spool_200075",
+   "spool_200074",
+   "spool_200073"
+  ],
+  "9": [
+   "fricbrake_5836_plus4",
+   "fricbrake_5835",
+   "fricbrake_5837",
+   "fricbrake_5834",
+   "fricbrake_5838",
+   "fricbrake_5833",
+   "fricbrake_5839"
+  ]
+ },
+ "spin_5691_plus5": {
+  "52": [
+   "reelgearmain_10076",
+   "reelgearmain_10075",
+   "reelgearmain_10079",
+   "reelgearmain_10074",
+   "reelgearmain_10073",
+   "reelgearmain_10072"
+  ],
+  "7": [
+   "blg_bb_sp_level1",
+   "blg_bb_sp_level2",
+   "blg_bb_sp_level3",
+   "blg_bb_bc_level1",
+   "blg_bb_cnv_level1",
+   "blg_bb_cnv_level2"
+  ],
+  "8": [
+   "spool_200078",
+   "spool_200077",
+   "spool_200076",
+   "spool_200075",
+   "spool_200074",
+   "spool_200073"
+  ],
+  "9": [
+   "fricbrake_5836_plus5",
+   "fricbrake_5835",
+   "fricbrake_5837",
+   "fricbrake_5834",
+   "fricbrake_5838",
+   "fricbrake_5833",
+   "fricbrake_5839"
+  ]
+ },
+ "spin_5691_plus6": {
+  "52": [
+   "reelgearmain_10076",
+   "reelgearmain_10075",
+   "reelgearmain_10079",
+   "reelgearmain_10074",
+   "reelgearmain_10073",
+   "reelgearmain_10072"
+  ],
+  "7": [
+   "blg_bb_sp_level1",
+   "blg_bb_sp_level2",
+   "blg_bb_sp_level3",
+   "blg_bb_bc_level1",
+   "blg_bb_cnv_level1",
+   "blg_bb_cnv_level2"
+  ],
+  "8": [
+   "spool_200078",
+   "spool_200077",
+   "spool_200076",
+   "spool_200075",
+   "spool_200074",
+   "spool_200073"
+  ],
+  "9": [
+   "fricbrake_5836_plus6",
+   "fricbrake_5835",
+   "fricbrake_5837",
+   "fricbrake_5834",
+   "fricbrake_5838",
+   "fricbrake_5833",
+   "fricbrake_5839"
+  ]
+ },
+ "spin_5691_plus7": {
+  "52": [
+   "reelgearmain_10076",
+   "reelgearmain_10075",
+   "reelgearmain_10079",
+   "reelgearmain_10074",
+   "reelgearmain_10073",
+   "reelgearmain_10072"
+  ],
+  "7": [
+   "blg_bb_sp_level1",
+   "blg_bb_sp_level2",
+   "blg_bb_sp_level3",
+   "blg_bb_bc_level1",
+   "blg_bb_cnv_level1",
+   "blg_bb_cnv_level2"
+  ],
+  "8": [
+   "spool_200078",
+   "spool_200077",
+   "spool_200076",
+   "spool_200075",
+   "spool_200074",
+   "spool_200073"
+  ],
+  "9": [
+   "fricbrake_5836_plus7",
+   "fricbrake_5835",
+   "fricbrake_5837",
+   "fricbrake_5834",
+   "fricbrake_5838",
+   "fricbrake_5833",
+   "fricbrake_5839"
+  ]
+ },
+ "spin_5691_plus8": {
+  "52": [
+   "reelgearmain_10076",
+   "reelgearmain_10075",
+   "reelgearmain_10079",
+   "reelgearmain_10074",
+   "reelgearmain_10073",
+   "reelgearmain_10072"
+  ],
+  "7": [
+   "blg_bb_sp_level1",
+   "blg_bb_sp_level2",
+   "blg_bb_sp_level3",
+   "blg_bb_bc_level1",
+   "blg_bb_cnv_level1",
+   "blg_bb_cnv_level2"
+  ],
+  "8": [
+   "spool_200078",
+   "spool_200077",
+   "spool_200076",
+   "spool_200075",
+   "spool_200074",
+   "spool_200073"
+  ],
+  "9": [
+   "fricbrake_5836_plus8",
+   "fricbrake_5835",
+   "fricbrake_5837",
+   "fricbrake_5834",
+   "fricbrake_5838",
+   "fricbrake_5833",
+   "fricbrake_5839"
+  ]
+ },
+ "spin_5691_plus9": {
+  "52": [
+   "reelgearmain_10076",
+   "reelgearmain_10075",
+   "reelgearmain_10079",
+   "reelgearmain_10074",
+   "reelgearmain_10073",
+   "reelgearmain_10072"
+  ],
+  "7": [
+   "blg_bb_sp_level1",
+   "blg_bb_sp_level2",
+   "blg_bb_sp_level3",
+   "blg_bb_bc_level1",
+   "blg_bb_cnv_level1",
+   "blg_bb_cnv_level2"
+  ],
+  "8": [
+   "spool_200078",
+   "spool_200077",
+   "spool_200076",
+   "spool_200075",
+   "spool_200074",
+   "spool_200073"
+  ],
+  "9": [
+   "fricbrake_5836_plus9",
+   "fricbrake_5835",
+   "fricbrake_5837",
+   "fricbrake_5834",
+   "fricbrake_5838",
+   "fricbrake_5833",
+   "fricbrake_5839"
+  ]
+ },
+ "spin_5691_plus10": {
+  "52": [
+   "reelgearmain_10076",
+   "reelgearmain_10075",
+   "reelgearmain_10079",
+   "reelgearmain_10074",
+   "reelgearmain_10073",
+   "reelgearmain_10072"
+  ],
+  "7": [
+   "blg_bb_sp_level1",
+   "blg_bb_sp_level2",
+   "blg_bb_sp_level3",
+   "blg_bb_bc_level1",
+   "blg_bb_cnv_level1",
+   "blg_bb_cnv_level2"
+  ],
+  "8": [
+   "spool_200078",
+   "spool_200077",
+   "spool_200076",
+   "spool_200075",
+   "spool_200074",
+   "spool_200073"
+  ],
+  "9": [
+   "fricbrake_5836_plus10",
+   "fricbrake_5835",
+   "fricbrake_5837",
+   "fricbrake_5834",
+   "fricbrake_5838",
+   "fricbrake_5833",
+   "fricbrake_5839"
+  ]
  }
 }

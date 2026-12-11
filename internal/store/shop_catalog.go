@@ -16,6 +16,9 @@ import (
 )
 
 func rewardOnlyEquipment(itemID string) bool {
+	if _, level, _ := EnhancementEquipmentLevel(itemID); level > 0 || itemID == "enhance_stone" {
+		return true
+	}
 	switch itemID {
 	case "spin_5372_amethyst", "carp_10140_13_4_50_amethyst", "kf_ts_sic_feeder_amethyst":
 		return true
