@@ -113,6 +113,8 @@ func TestDeletePlayerProfileClearsPlayerTables(t *testing.T) {
 		{`INSERT INTO public_profile_playtime(uid,seconds,through_unix) VALUES(?,?,?)`, []any{peer, 300, 1}},
 		{`INSERT INTO game_store_order(uid,request_id,sku,quantity,price,expires_at) VALUES(?,?,?,?,?,?)`, []any{uid, "store-a", "sku", 1, 1, 1}},
 		{`INSERT INTO game_store_order(uid,request_id,sku,quantity,price,expires_at) VALUES(?,?,?,?,?,?)`, []any{peer, "store-b", "sku", 1, 1, 1}},
+		{`INSERT INTO workshop_enhance_attempt(uid,request_id,result_json) VALUES(?,?,?)`, []any{uid, "forge-a", "{}"}},
+		{`INSERT INTO workshop_enhance_attempt(uid,request_id,result_json) VALUES(?,?,?)`, []any{peer, "forge-b", "{}"}},
 		{`INSERT INTO catch_seen(uid,loc_level,fish_key,best_grade,first_ts) VALUES(?,?,?,?,?)`, []any{uid, "loc", "perch", 2, 1.0}},
 		{`INSERT INTO catch_seen(uid,loc_level,fish_key,best_grade,first_ts) VALUES(?,?,?,?,?)`, []any{peer, "loc", "perch", 2, 1.0}},
 		{`INSERT INTO place_access(uid,place,kind,ts) VALUES(?,?,?,?)`, []any{uid, "lake", "buyout", 1.0}},
