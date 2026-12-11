@@ -66,6 +66,19 @@ v1.3.24 已通过四款各九次升级及原版和 +10 拒绝强化的自动化�
 - 正式启动器经现有 TLS 登录网关提交请求。游戏进程将启动器会话与当前游戏连接绑定，并以短期签名报价确认选中装备、价格和目标档位。正式服复用原版 21/2 工坊选择，不改变客户端命令格式。
 - 结算和回执依照试玩规则。后台保留已保存的每档配置，缺省使用上表。
 
+## 生产发布记录
+
+2026-12-12（新加坡时间）发送维护公告后切换正式服。部署后核对三个服务的健康状态和构建提交，确认线上物品目录包含 `enhance_stone` 和 40 件强化装备，并核对数据库迁移 121。
+
+| 发布组件 | 上一生产构建提交 | 本次生产构建提交 | 远端 Git 引用 |
+| --- | --- | --- | --- |
+| 游戏服 | `149cc2220aed64b984f80d6670dab8e6f38ae9d9` | `e80a92866c469b44a15f238dbbe450119a8a62f1` | `refs/heads/codex/workshop-enhancement-online` |
+| 登录网关 | `4e0ac45cf55fb0368b86edb24817861ba4a5c9c1` | `e0165070578d2aadcaf317be0de9a948130838a9` | `refs/heads/codex/workshop-enhancement-gateway` |
+| 管理后台 | `9579572067c8521af437602708427a6322d3db37` | `ee09019f4fd41e67fe066cbd6026b684e47ee65e` | `refs/heads/codex/workshop-enhancement-admin` |
+| Windows 启动器 | `406b0d14b5fa1f61e51deb3164106ec929793a7c` | `65382a4cc9629afa14d18fe1ad4aabcbd738c615` | `refs/heads/codex/workshop-enhancement-launcher` |
+
+个人中心提供 `rf4start-v1.3.20.exe`，正式签名清单修订号为 `202612111553`。已验证授权直下载和自动更新文件。EXE 的 SHA-256 为 `3bc4a49dbb082d9f1e32784f6832b6d0183b4aa75b59b3e0348f8bf3c3a362a0`。
+
 ## Out of Scope
 
-装备与强化石的正式获取渠道、正式数值平衡和生产上线。
+装备与强化石的正式获取渠道，以及默认规则以外的数值平衡。
