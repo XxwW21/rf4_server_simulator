@@ -114,7 +114,7 @@ func TestLauncherSelfUpdateWindowsHandoff(t *testing.T) {
 	manifest := componentupdate.Manifest{
 		Schema: 1, Revision: 2, Assembly: supportedEquipmentAssembly, Expires: time.Now().Add(time.Hour),
 		Components: []componentupdate.Component{{ID: "gear", SHA256: artifact.SHA256, Size: 16, Full: artifact}},
-		Launcher:   &componentupdate.Launcher{Version: "v1.3.20", SHA256: newHash, Size: int64(len(newExe)), Full: artifact},
+		Launcher:   &componentupdate.Launcher{Version: "v2.0.0", SHA256: newHash, Size: int64(len(newExe)), Full: artifact},
 	}
 	offer, err := componentupdate.Sign(manifest, private)
 	if err != nil {

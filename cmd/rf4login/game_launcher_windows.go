@@ -147,6 +147,9 @@ func startNativeGame(ctx context.Context, dir, stateDir, hostsPath, gamePath str
 	if err != nil {
 		return fmt.Errorf("加载服务器证书: %w", err)
 	}
+	if err := restoreWorkshopOverlay(ctx, gamePath); err != nil {
+		return fmt.Errorf("恢复上次工坊资源: %w", err)
+	}
 	update("正在检查游戏商店补丁…")
 	scripts, equipment, scenePatch, err := checkComponentUpdates(ctx, dir, stateDir, gamePath, pool, owner, update, upgrade)
 	if errors.Is(err, componentupdate.ErrLauncherRestart) {
@@ -186,6 +189,17 @@ func startNativeGame(ctx context.Context, dir, stateDir, hostsPath, gamePath str
 			return fmt.Errorf("安装挪威海老虎机: %w", err)
 		}
 		logf("保留现有挪威海场景：%v", err)
+	}
+	if patch != nil && patch.supportedAssembly {
+		update("正在安装工坊强化资源…")
+		items, err := installWorkshopOverlay(ctx, gamePath)
+		if errors.Is(err, errWorkshopBaseChanged) {
+			logf("当前资源版本暂不启用工坊强化：%v", err)
+		} else if err != nil {
+			return fmt.Errorf("安装工坊强化资源: %w", err)
+		} else {
+			patch.workshopItems = items
+		}
 	}
 	certPath := filepath.Join(stateDir, "proxy.crt")
 	cert, err := ensureProxyCert(certPath, filepath.Join(stateDir, "proxy.key"))

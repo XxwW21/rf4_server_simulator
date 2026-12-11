@@ -68,6 +68,7 @@ type storePatch struct {
 	helper, script    string
 	supportedAssembly bool
 	gameData          string
+	workshopItems     map[string]string
 }
 
 func prepareStorePatch(gamePath string, online map[string][]byte, installed map[string]bool) (*storePatch, error) {
@@ -77,7 +78,10 @@ func prepareStorePatch(gamePath string, online map[string][]byte, installed map[
 		var err error
 		payload, err = storePatchAssets.ReadFile("patchpayload/runtime.zip")
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			payload, err = workshopAssets.ReadFile("workshoprelease/runtime.zip")
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, nil
+			}
 		}
 		if err != nil {
 			return nil, err
@@ -155,6 +159,11 @@ func prepareStorePatch(gamePath string, online map[string][]byte, installed map[
 		}
 		script = bytes.Join([][]byte{script, append([]byte("const "+entry.variable+" = "), catalog...)}, []byte{'\n'})
 	}
+	workshopScript, err := workshopAssets.ReadFile("workshop_enhancement.js")
+	if err != nil {
+		return nil, err
+	}
+	script = bytes.Join([][]byte{script, workshopScript}, []byte{'\n'})
 	if err := installStorePatchFile(dir, "store_patch.js", script); err != nil {
 		return nil, err
 	}
@@ -260,7 +269,8 @@ func (p *storePatch) attach(ctx context.Context, gamePID int, b *storeBridge, lo
 	settings, err := json.Marshal(map[string]any{
 		"port": b.listener.Addr().(*net.TCPAddr).Port, "key": b.key, "playerPresence": p.supportedAssembly,
 		"gameData": p.gameData, "luckyBagConfirm": p.supportedAssembly, "profileNickname": p.supportedAssembly,
-		"fishDisplay": p.supportedAssembly, "luckyJunction": p.supportedAssembly,
+		"fishDisplay":   p.supportedAssembly,
+		"workshopItems": p.workshopItems, "luckyJunction": p.supportedAssembly,
 	})
 	if err != nil {
 		return err
@@ -322,6 +332,7 @@ func (b *storeBridge) handle(ctx context.Context, conn net.Conn) {
 		FishDisplay           bool
 		FishDisplayRods       *[]string
 		FishDisplayDiagnostic string
+		Workshop              *workshopBridgeOrder
 		LuckyJunction         json.RawMessage
 	}
 	if json.Unmarshal(line, &event) != nil || subtle.ConstantTimeCompare([]byte(event.Key), []byte(b.key)) != 1 {
@@ -365,6 +376,10 @@ func (b *storeBridge) handle(ctx context.Context, conn net.Conn) {
 	}
 	defer b.checkout.Unlock()
 	if !storeWindowOwned(uintptr(handle), b.pid) || ctx.Err() != nil {
+		return
+	}
+	if event.Workshop != nil {
+		b.workshopRequest(ctx, conn, event.Workshop)
 		return
 	}
 	b.confirmAndBuy(ctx, conn, reader, event.SKU, event.Quantity)
