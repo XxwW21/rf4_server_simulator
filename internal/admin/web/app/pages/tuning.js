@@ -3,6 +3,7 @@ import { t } from '../i18n.js';
 import { h, api, post, toast, errText, pageHead, pageTabs, work, ib, pblock, h2s, h3s, hint, note, kv, bullets, pill, section, callout, badge, btn, Form, savebar, replaceHash, render, confirmDialog, segmented, empty, icon, setCrumbTail, navigate } from '../core.js';
 import { eventView } from './event-gifts.js';
 import { luckyBagView } from './lucky-bags.js';
+import { enhancementView } from './enhancement.js';
 import { luckyJunctionView } from './lucky-junction.js';
 
 // [key, 标签, 说明, 默认值, 类型, 单位, 最小, 最大]
@@ -142,12 +143,13 @@ const G = {
   },
 };
 // 与演示页一致的三个二级页签；每个页签下面按主题拼多个 .pblock
-const CATS = [['gameplay', t('admin.tuning.t1245')], ['reward', t('admin.tuning.t1246')], ['lucky-bags', t('admin.tuning.lucky_bags')], ['lucky-junction', '老虎机抽奖'], ['event', t('admin.tuning.event')]];
+const CATS = [['gameplay', t('admin.tuning.t1245')], ['enhancement', t('admin.enhancement.title')], ['reward', t('admin.tuning.t1246')], ['lucky-bags', t('admin.tuning.lucky_bags')], ['lucky-junction', '老虎机抽奖'], ['event', t('admin.tuning.event')]];
 const TAB_GROUPS = { gameplay: ['bite', 'bait', 'fish', 'wear', 'happy'], reward: ['reward', 'chat'], event: ['event'] };
 const TAB_DESC = {
   gameplay: t('admin.happy_hour.gameplay_description'),
   reward: t('admin.tuning.exp_7'),
   'lucky-bags': t('admin.tuning.lucky_bags_help'),
+  enhancement: t('admin.enhancement.shared'),
   'lucky-junction': '配置挪威海老虎机的货币和物品奖品。',
   event: t('admin.tuning.event_2'),
 };
@@ -222,6 +224,7 @@ export default async function tuning(params, scope) {
   const val = (k, d) => (tunables[k] === undefined || tunables[k] === '' ? String(d) : tunables[k]);
   const form = new Form();
   let event;
+  if (CAT === 'enhancement') event = await enhancementView();
   if (CAT === 'event') event = eventView(tunables);
   if (CAT === 'lucky-bags') event = await luckyBagView(tunables);
   if (CAT === 'lucky-junction') event = await luckyJunctionView();

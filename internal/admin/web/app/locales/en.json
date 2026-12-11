@@ -2228,5 +2228,17 @@
  "admin.tuning.sell_price": "Fish market price multiplier",
  "admin.tuning.sell_price_help": "1 is the base price, 2 doubles it and 0.5 halves it. Applies to quotes and payouts.",
  "admin.tuning.lucky_bags": "Lucky bag fishing",
- "admin.tuning.lucky_bags_help": "Set the pond’s gold ticket price, lucky bag drop rates and rewards."
+ "admin.tuning.lucky_bags_help": "Set the pond’s gold ticket price, lucky bag drop rates and rewards.",
+ "admin.enhancement.title": "Equipment enhancement",
+ "admin.enhancement.shared": "Set material costs, success chance and failure wear for each target level. All eligible equipment shares these rules.",
+ "admin.enhancement.level": "Base equipment → +1",
+ "admin.enhancement.stones": "Enhancement stones",
+ "admin.enhancement.chance": "Success chance",
+ "admin.enhancement.wear": "Wear added on failure (percentage points)",
+ "admin.enhancement.level_error": "Choose a target enhancement level from +1 to +10.",
+ "admin.enhancement.stones_error": "Enter 1 to 2147483647 enhancement stones.",
+ "admin.enhancement.silver_error": "Enter a silver cost of 0.01 to 1000000, with up to two decimal places.",
+ "admin.enhancement.chance_error": "Enter a whole-number success chance from 0 to 100.",
+ "admin.enhancement.wear_error": "Enter 1 to 99 whole percentage points of wear. Zero is allowed at 100% success.",
+ "admin.enhancement.use_rule_form": "Save the complete rule on the Equipment enhancement tab."
 }

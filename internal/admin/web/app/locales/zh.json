@@ -2228,5 +2228,17 @@
  "admin.tuning.sell_price": "鱼市卖价倍率",
  "admin.tuning.sell_price_help": "1 为原价，2 为双倍，0.5 为半价。影响鱼市报价和实际卖鱼入账。",
  "admin.tuning.lucky_bags": "钓福袋",
- "admin.tuning.lucky_bags_help": "配置福袋地图的金币票价、福袋掉率和开袋奖励。"
+ "admin.tuning.lucky_bags_help": "配置福袋地图的金币票价、福袋掉率和开袋奖励。",
+ "admin.enhancement.title": "装备强化",
+ "admin.enhancement.shared": "按目标等级设置消耗、成功率和失败磨损，所有支持强化的装备共用。",
+ "admin.enhancement.level": "基础装备 → +1",
+ "admin.enhancement.stones": "强化石数量",
+ "admin.enhancement.chance": "成功率",
+ "admin.enhancement.wear": "失败增加磨损（百分点）",
+ "admin.enhancement.level_error": "目标强化等级须为 +1 至 +10",
+ "admin.enhancement.stones_error": "强化石数量须在 1 至 2147483647 之间",
+ "admin.enhancement.silver_error": "银币费用须在 0.01 至 1000000 之间，最多两位小数",
+ "admin.enhancement.chance_error": "成功率须为 0 至 100 的整数",
+ "admin.enhancement.wear_error": "失败磨损须为 1 至 99 个百分点的整数，成功率 100% 时可填 0",
+ "admin.enhancement.use_rule_form": "请在装备强化页保存完整规则"
 }

@@ -2228,5 +2228,17 @@
  "admin.tuning.sell_price": "Multiplicateur du prix au marché aux poissons",
  "admin.tuning.sell_price_help": "1 correspond au prix de base, 2 le double et 0,5 le divise par deux. S’applique aux devis et aux paiements.",
  "admin.tuning.lucky_bags": "Pêche aux sacs chanceux",
- "admin.tuning.lucky_bags_help": "Configurez le prix du billet en or, les chances d’obtenir un sac et ses récompenses."
+ "admin.tuning.lucky_bags_help": "Configurez le prix du billet en or, les chances d’obtenir un sac et ses récompenses.",
+ "admin.enhancement.title": "Renforcement de l’équipement",
+ "admin.enhancement.shared": "Réglez les coûts, les chances de réussite et l’usure en cas d’échec pour chaque niveau visé. Ces règles s’appliquent à tout l’équipement admissible.",
+ "admin.enhancement.level": "Équipement de base → +1",
+ "admin.enhancement.stones": "Pierres de renforcement",
+ "admin.enhancement.chance": "Chances de réussite",
+ "admin.enhancement.wear": "Usure ajoutée en cas d’échec (points de pourcentage)",
+ "admin.enhancement.level_error": "Choisissez un niveau cible de renforcement compris entre +1 et +10.",
+ "admin.enhancement.stones_error": "Saisissez de 1 à 2147483647 pierres de renforcement.",
+ "admin.enhancement.silver_error": "Saisissez un coût de 0,01 à 1000000 pièces d’argent avec deux décimales au maximum.",
+ "admin.enhancement.chance_error": "Saisissez un taux de réussite entier entre 0 et 100.",
+ "admin.enhancement.wear_error": "Saisissez de 1 à 99 points entiers d’usure. La valeur 0 est possible avec 100 % de réussite.",
+ "admin.enhancement.use_rule_form": "Enregistrez la règle complète depuis l’onglet de renforcement de l’équipement."
 }

@@ -2228,5 +2228,17 @@
  "admin.tuning.sell_price": "Множитель цены на рыбном рынке",
  "admin.tuning.sell_price_help": "1 — исходная цена, 2 — двойная, 0,5 — половина. Влияет на котировки и выплаты.",
  "admin.tuning.lucky_bags": "Ловля подарочных мешочков",
- "admin.tuning.lucky_bags_help": "Настройте цену билета за золото, шанс вылова мешочков и их награды."
+ "admin.tuning.lucky_bags_help": "Настройте цену билета за золото, шанс вылова мешочков и их награды.",
+ "admin.enhancement.title": "Усиление снаряжения",
+ "admin.enhancement.shared": "Расходы, шанс успеха и износ при неудаче задаются по уровню усиления для всего подходящего снаряжения.",
+ "admin.enhancement.level": "Базовое снаряжение → +1",
+ "admin.enhancement.stones": "Камни усиления",
+ "admin.enhancement.chance": "Шанс успеха",
+ "admin.enhancement.wear": "Износ при неудаче (процентные пункты)",
+ "admin.enhancement.level_error": "Выберите целевой уровень усиления от +1 до +10.",
+ "admin.enhancement.stones_error": "Введите от 1 до 2147483647 камней усиления.",
+ "admin.enhancement.silver_error": "Укажите стоимость в серебре от 0,01 до 1000000 с точностью до сотых.",
+ "admin.enhancement.chance_error": "Укажите целое число от 0 до 100 для шанса успеха.",
+ "admin.enhancement.wear_error": "Укажите от 1 до 99 целых процентных пунктов износа. При шансе успеха 100% допускается 0.",
+ "admin.enhancement.use_rule_form": "Сохраните полное правило на вкладке усиления снаряжения."
 }

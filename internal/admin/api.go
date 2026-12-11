@@ -90,6 +90,9 @@ func NewServer(cfg config.Admin, db *store.DB, log logger, webFS fs.FS) *Server 
 	mux.HandleFunc("GET /api/dashboard", s.withOptionalAuth(s.handleDashboard)) // 匿名只给健康状态，登录后才给运行态统计
 	mux.HandleFunc("GET /api/tunables", s.handleTunableList)                    // 匿名只读：不登录也能看
 	mux.HandleFunc("POST /api/tunables", auth(s.handleTunableSet))
+	mux.HandleFunc("GET /api/enhancement-rule", auth(s.handleEnhancementRule))
+	mux.HandleFunc("GET /api/enhancement-rules", auth(s.handleEnhancementRules))
+	mux.HandleFunc("POST /api/enhancement-rule", auth(s.handleEnhancementRuleSet))
 	mux.HandleFunc("GET /api/lucky-junction", auth(s.handleLuckyJunctionConfig))
 	mux.HandleFunc("POST /api/skill_gain_mode", auth(s.handleSkillGainModeSet))
 	mux.HandleFunc("POST /api/fish_tv_test", auth(s.handleFishTVTest))
@@ -596,6 +599,10 @@ func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := readJSON(r, &req); err != nil || req.Key == "" {
 		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
+		return
+	}
+	if store.IsEnhancementRuleTunable(req.Key) {
+		httpError(w, 400, apiMessage("admin.enhancement.use_rule_form"))
 		return
 	}
 	if req.Key == store.LuckyJunctionTunable {

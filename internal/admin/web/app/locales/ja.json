@@ -2228,5 +2228,17 @@
  "admin.tuning.sell_price": "魚市場の売値倍率",
  "admin.tuning.sell_price_help": "1 は通常価格、2 は倍額、0.5 は半額です。見積額と売却額に適用されます。",
  "admin.tuning.lucky_bags": "福袋釣り",
- "admin.tuning.lucky_bags_help": "池のゴールド入場料、福袋の入手確率、開封報酬を設定します。"
+ "admin.tuning.lucky_bags_help": "池のゴールド入場料、福袋の入手確率、開封報酬を設定します。",
+ "admin.enhancement.title": "装備強化",
+ "admin.enhancement.shared": "各目標レベルの消費量、成功率、失敗時の摩耗を、強化対象の全装備に共通で設定します。",
+ "admin.enhancement.level": "基本装備 → +1",
+ "admin.enhancement.stones": "強化石の個数",
+ "admin.enhancement.chance": "成功率",
+ "admin.enhancement.wear": "失敗時に加算する摩耗（ポイント）",
+ "admin.enhancement.level_error": "目標強化レベルは +1～+10 の範囲で指定してください。",
+ "admin.enhancement.stones_error": "強化石は 1～2147483647 個で指定してください。",
+ "admin.enhancement.silver_error": "銀貨の費用は 0.01～1000000 で、小数点以下 2 桁まで入力できます。",
+ "admin.enhancement.chance_error": "成功率は 0～100 の整数で指定してください。",
+ "admin.enhancement.wear_error": "摩耗は 1～99 の整数ポイントで指定してください。成功率が 100% の場合は 0 も指定できます。",
+ "admin.enhancement.use_rule_form": "装備強化タブでルール全体を保存してください。"
 }
