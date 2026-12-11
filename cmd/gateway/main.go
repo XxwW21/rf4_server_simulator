@@ -83,6 +83,9 @@ func main() {
 		os.Exit(1)
 	}
 	login.SetPresenceRealtime(rt, obs)
+	if err := login.SetWorkshopUpstream(cfg.Game.ObsAddr); err != nil {
+		log.Warn("工坊增强入口未启用", "err", err)
+	}
 	loginErrCh, err := login.Start()
 	if err != nil {
 		log.Error("登录服务监听失败", "err", err)

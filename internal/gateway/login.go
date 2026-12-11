@@ -72,6 +72,7 @@ type LoginServer struct {
 	requireAccount bool
 	nativeAccount  *portal.Server
 	playerPresence *playerPresence
+	workshop       http.Handler
 	realtime       *RealtimeServer
 	boundUID       func(ctx context.Context, ip string, now time.Time) (int64, bool, error)
 	// 登录限流：单来源 IP 每分钟请求上限（抗公网扫描），回环来源不参与。
@@ -163,6 +164,14 @@ func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metr
 					return
 				}
 				s.playerPresence.serve(w, r)
+				return
+			}
+			if strings.HasPrefix(r.URL.Path, "/game-workshop/") {
+				if s.workshop == nil {
+					http.NotFound(w, r)
+					return
+				}
+				s.workshop.ServeHTTP(w, r)
 				return
 			}
 			if strings.HasPrefix(r.URL.Path, "/game-store/") {
