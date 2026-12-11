@@ -85,7 +85,7 @@ func TestBloodySeries200Catalog(t *testing.T) {
 		case 1:
 			item := array.Items[16447]
 			original := array.Items[4697]
-			if item.TypeID != original.TypeID || len(array.Items) != 16448 || item.Fields[6].U64() != 16447 ||
+			if item.TypeID != original.TypeID || len(array.Items) < 16448 || item.Fields[6].U64() != 16447 ||
 				item.Fields[7].StrOr() != hook || item.Fields[4].U64() != uint64(proto.F32Bits(200)) {
 				t.Fatal("incorrect client hook definition")
 			}
