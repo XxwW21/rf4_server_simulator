@@ -24,7 +24,7 @@ var PlayerTables = []string{
 	"competition_ticket", "competition_final", "competition_ack",
 	"fish_leaderboard_top", "fish_leaderboard_closed_week", "bounty_fish", "bounty_week",
 	"public_profile_catch", "public_profile_catch_dirty", "public_profile_playtime", "public_profile_record",
-	"fishing_state", "item_damage_log", "membership_order", "game_store_order", "reel_performance", "cafe_order", "cafe_order_completion",
+	"fishing_state", "item_damage_log", "membership_order", "game_store_order", "workshop_enhance_attempt", "reel_performance", "cafe_order", "cafe_order_completion",
 	"player_condition", "campfire_state", "happy_hour_state",
 	"drink_bonus_clock", "drink_bonus_effect", "trip_state", "trip_grant",
 	// 窝料账本随玩家投放/咬口/衰减变化，必须进玩家存档与备份；
