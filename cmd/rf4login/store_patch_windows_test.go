@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -13,8 +14,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
+	"unicode/utf16"
 )
 
 func TestPresenceBridgeLogsOnlyAuthenticatedDiagnostics(t *testing.T) {
@@ -168,5 +171,73 @@ func TestInstallStorePatchFileReusesAndRepairs(t *testing.T) {
 	saved, err := os.ReadFile(path)
 	if err != nil || string(saved) != string(contents) {
 		t.Fatalf("repair did not restore packaged content: %q %v", saved, err)
+	}
+}
+
+func TestStorePatchKeepsWorkshopCatalogOutOfCommandLine(t *testing.T) {
+	dir := t.TempDir()
+	patch := &storePatch{
+		helper:            filepath.Join(dir, "frida-inject.exe"),
+		script:            filepath.Join(dir, "store_patch.js"),
+		source:            []byte("rpc.exports = {init() {}};"),
+		supportedAssembly: true,
+		gameData:          filepath.Join(dir, "rf4_x64_Data", "Data"),
+	}
+	catalog := make(map[string]string)
+	for i := range 540 {
+		title := fmt.Sprintf("电动猛禽水晶紫 %d %s", i, strings.Repeat("名称", 24))
+		catalog[title] = fmt.Sprintf("enhanced_item_%d", i)
+	}
+	catalogJSON, err := json.Marshal(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(utf16.Encode([]rune(syscall.EscapeArg(string(catalogJSON))))) <= 32767 {
+		t.Fatal("fixture must exceed the Windows command line limit")
+	}
+	if err := patch.installScript(catalog); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(patch.script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(body, catalogJSON) || !bytes.Contains(body, []byte("Object.entries(workshopItemNames)")) {
+		t.Fatal("installed workshop script must load the entire catalog")
+	}
+
+	bridge, err := newStoreBridge(nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(bridge.close)
+	cmd, err := patch.injectionCommand(t.Context(), 1234, bridge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var commandLine []string
+	for _, arg := range cmd.Args {
+		commandLine = append(commandLine, syscall.EscapeArg(arg))
+	}
+	if size := len(utf16.Encode([]rune(strings.Join(commandLine, " ")))) + 1; size > 32767 {
+		t.Fatalf("command line has %d UTF-16 units", size)
+	}
+	var settings map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(cmd.Args[6]), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := settings["workshopItems"]; present {
+		t.Fatal("workshop catalog must not be passed to the patch process as an argument")
+	}
+	if string(settings["key"]) != fmt.Sprintf("%q", bridge.key) || bytes.Contains(body, []byte(bridge.key)) {
+		t.Fatal("bridge key must stay in the process arguments")
+	}
+
+	if err := patch.installScript(nil); err != nil {
+		t.Fatal(err)
+	}
+	body, err = os.ReadFile(patch.script)
+	if err != nil || !bytes.Equal(body, patch.source) {
+		t.Fatalf("without installed workshop resources, expected base script only: %v", err)
 	}
 }

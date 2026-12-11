@@ -1,4 +1,4 @@
-/* global Memory, NativeFunction, Interceptor, Process, Socket, NULL, rpc, nativeStoreDialogs */
+/* global Memory, NativeFunction, Interceptor, Process, Socket, NULL, rpc, nativeStoreDialogs, workshopItemNames */
 'use strict';
 
 function installWorkshopEnhancement(settings) {
@@ -26,7 +26,7 @@ function installWorkshopEnhancement(settings) {
   const resolve = bind('resolve_icall', 'pointer', ['pointer']);
   const cString = text => Memory.allocUtf8String(text);
   const textValue = text => stringNew(Memory.allocUtf16String(text), text.length);
-  const itemNames = new Map(Object.entries(settings.workshopItems));
+  const itemNames = new Map(Object.entries(workshopItemNames));
   const quoteCaption = '强化';
   const quoteButtonName = 'RF4WorkshopReelQuote';
   const templatePath = 'ui/prefabs/controls/toolbar_button_general';
@@ -498,7 +498,6 @@ function nativeWorkshopDialogs(game, user32, uiThread) {
 const launchWithoutWorkshop = rpc.exports.init;
 rpc.exports.init = function (stage, settings) {
   launchWithoutWorkshop(stage, settings);
-  if (!settings.workshopItems) return;
   const wait = setInterval(() => {
     if (!Process.findModuleByName('GameAssembly.dll')) return;
     clearInterval(wait);

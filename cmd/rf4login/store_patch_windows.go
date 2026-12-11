@@ -66,9 +66,9 @@ var storePatchCatalogs = []struct{ name, variable string }{
 
 type storePatch struct {
 	helper, script    string
+	source            []byte
 	supportedAssembly bool
 	gameData          string
-	workshopItems     map[string]string
 }
 
 func prepareStorePatch(gamePath string, online map[string][]byte, installed map[string]bool) (*storePatch, error) {
@@ -159,20 +159,30 @@ func prepareStorePatch(gamePath string, online map[string][]byte, installed map[
 		}
 		script = bytes.Join([][]byte{script, append([]byte("const "+entry.variable+" = "), catalog...)}, []byte{'\n'})
 	}
-	workshopScript, err := workshopAssets.ReadFile("workshop_enhancement.js")
-	if err != nil {
-		return nil, err
-	}
-	script = bytes.Join([][]byte{script, workshopScript}, []byte{'\n'})
-	if err := installStorePatchFile(dir, "store_patch.js", script); err != nil {
-		return nil, err
-	}
 	assemblyHash, _ := fileSHA256(filepath.Join(gameDir, "GameAssembly.dll"))
 	return &storePatch{
 		helper: helper, script: filepath.Join(dir, "store_patch.js"),
+		source:            script,
 		supportedAssembly: assemblyHash == "8a6d9e6c1375d03cbd215881bb2f1e92be3b4a8a34a990eb7c9f4a7379344971",
 		gameData:          filepath.Join(gameDir, "rf4_x64_Data", "Data"),
 	}, nil
+}
+
+func (p *storePatch) installScript(workshopItems map[string]string) error {
+	source := p.source
+	if len(workshopItems) != 0 {
+		// Keep the multilingual catalog out of the Windows process command line.
+		catalog, err := json.Marshal(workshopItems)
+		if err != nil {
+			return err
+		}
+		workshopScript, err := workshopAssets.ReadFile("workshop_enhancement.js")
+		if err != nil {
+			return err
+		}
+		source = bytes.Join([][]byte{source, []byte("const workshopItemNames ="), catalog, []byte(";"), workshopScript}, []byte{'\n'})
+	}
+	return installStorePatchFile(filepath.Dir(p.script), filepath.Base(p.script), source)
 }
 
 func fileSHA256(path string) (string, error) {
@@ -265,18 +275,25 @@ func (b *storeBridge) serve(ctx context.Context, pid int) {
 	}()
 }
 
-func (p *storePatch) attach(ctx context.Context, gamePID int, b *storeBridge, logf func(string, ...any)) error {
+func (p *storePatch) injectionCommand(ctx context.Context, gamePID int, b *storeBridge) (*exec.Cmd, error) {
 	settings, err := json.Marshal(map[string]any{
 		"port": b.listener.Addr().(*net.TCPAddr).Port, "key": b.key, "playerPresence": p.supportedAssembly,
 		"gameData": p.gameData, "luckyBagConfirm": p.supportedAssembly, "profileNickname": p.supportedAssembly,
-		"fishDisplay":   p.supportedAssembly,
-		"workshopItems": p.workshopItems, "luckyJunction": p.supportedAssembly,
+		"fishDisplay": p.supportedAssembly, "luckyJunction": p.supportedAssembly,
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, p.helper, "-p", strconv.Itoa(gamePID), "-s", p.script, "-P", string(settings), "-e")
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	return cmd, nil
+}
+
+func (p *storePatch) attach(ctx context.Context, gamePID int, b *storeBridge, logf func(string, ...any)) error {
+	cmd, err := p.injectionCommand(ctx, gamePID, b)
+	if err != nil {
+		return err
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}

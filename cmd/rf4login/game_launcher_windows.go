@@ -190,15 +190,19 @@ func startNativeGame(ctx context.Context, dir, stateDir, hostsPath, gamePath str
 		}
 		logf("保留现有挪威海场景：%v", err)
 	}
-	if patch != nil && patch.supportedAssembly {
-		update("正在安装工坊强化资源…")
-		items, err := installWorkshopOverlay(ctx, gamePath)
-		if errors.Is(err, errWorkshopBaseChanged) {
-			logf("当前资源版本暂不启用工坊强化：%v", err)
-		} else if err != nil {
-			return fmt.Errorf("安装工坊强化资源: %w", err)
-		} else {
-			patch.workshopItems = items
+	if patch != nil {
+		var items map[string]string
+		if patch.supportedAssembly {
+			update("正在安装工坊强化资源…")
+			items, err = installWorkshopOverlay(ctx, gamePath)
+			if errors.Is(err, errWorkshopBaseChanged) {
+				logf("当前资源版本暂不启用工坊强化：%v", err)
+			} else if err != nil {
+				return fmt.Errorf("安装工坊强化资源: %w", err)
+			}
+		}
+		if err := patch.installScript(items); err != nil {
+			return fmt.Errorf("安装商店补丁脚本: %w", err)
 		}
 	}
 	certPath := filepath.Join(stateDir, "proxy.crt")
