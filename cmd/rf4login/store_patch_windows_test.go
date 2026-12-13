@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -171,6 +172,54 @@ func TestInstallStorePatchFileReusesAndRepairs(t *testing.T) {
 	saved, err := os.ReadFile(path)
 	if err != nil || string(saved) != string(contents) {
 		t.Fatalf("repair did not restore packaged content: %q %v", saved, err)
+	}
+}
+
+func TestLuckyJunctionBridgeForwardsClientCapabilities(t *testing.T) {
+	for _, tc := range []struct {
+		action, path, data, response string
+		weighted                     bool
+	}{
+		{"open", "/game-store/lucky-junction", `{"action":"open","currency":"gold","mixedRewards":true,"weightedOdds":true}`, `{"slotWeights":[10000]}`, true},
+		{"spin", "/game-store/lucky-junction-spin", `{"action":"spin","currency":"gold","mixedRewards":true,"weightedOdds":true,"callId":37,"revision":"test-revision"}`, `{"slot":0}`, true},
+		{"legacy open", "/game-store/lucky-junction", `{"action":"open","currency":"gold","mixedRewards":true}`, `{"error":"请更新启动器","code":"update_required"}`, false},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				readErr := json.NewDecoder(r.Body).Decode(&body)
+				weighted, hasWeighted := body["weightedOdds"]
+				if readErr != nil || r.Method != http.MethodPost || r.URL.Path != tc.path ||
+					body["currency"] != "gold" || body["mixedRewards"] != true ||
+					hasWeighted != tc.weighted || (tc.weighted && weighted != true) ||
+					(tc.action == "spin" && (body["callId"] != float64(37) || body["revision"] != "test-revision")) {
+					t.Errorf("unexpected request %s %s %v (%v)", r.Method, r.URL.Path, body, readErr)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if !tc.weighted {
+					w.WriteHeader(http.StatusConflict)
+				}
+				_, _ = w.Write([]byte(tc.response))
+			}))
+			defer upstream.Close()
+			bridge := &storeBridge{client: upstream.Client(), upstream: strings.TrimPrefix(upstream.URL, "https://")}
+			launcher, game := net.Pipe()
+			t.Cleanup(func() { _ = game.Close() })
+			_ = game.SetReadDeadline(time.Now().Add(3 * time.Second))
+			go func() {
+				defer launcher.Close()
+				bridge.luckyJunction(t.Context(), launcher, json.RawMessage(tc.data))
+			}()
+			var want map[string]any
+			if err := json.Unmarshal([]byte(tc.response), &want); err != nil {
+				t.Fatal(err)
+			}
+			var response map[string]any
+			if err := json.NewDecoder(game).Decode(&response); err != nil || !reflect.DeepEqual(response, want) {
+				t.Fatalf("got %v (%v), want %v", response, err, want)
+			}
+		})
 	}
 }
 
