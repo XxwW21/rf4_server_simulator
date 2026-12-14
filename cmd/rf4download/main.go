@@ -43,15 +43,16 @@ type budgets struct {
 }
 
 type downloadServer struct {
-	files     *os.Root
-	db        *sql.DB
-	limits    budgets
-	rate      int64
-	verifyKey ed25519.PublicKey
-	origin    string
-	slots     chan struct{}
-	mu        sync.Mutex
-	clients   map[string]int
+	files      *os.Root
+	db         *sql.DB
+	limits     budgets
+	rate       int64
+	verifyKey  ed25519.PublicKey
+	releaseKey ed25519.PublicKey
+	origin     string
+	slots      chan struct{}
+	mu         sync.Mutex
+	clients    map[string]int
 }
 
 func main() {
@@ -76,6 +77,7 @@ func run(args []string) error {
 		key := flags.String("key", "", "TLS private key")
 		issuer := flags.String("ticket-key", "", "gateway Ed25519 public key")
 		origin := flags.String("origin", "", "canonical HTTPS download origin for signed tickets")
+		release := flags.String("manifest-key", "", "release Ed25519 public key for current browser downloads")
 		ticketDay := flags.Int64("ticket-day", 3*gib, "download bytes per ticket per UTC day")
 		siteDay := flags.Int64("site-day", 20*gib, "site download bytes per UTC day")
 		siteMonth := flags.Int64("site-month", 200*gib, "site download bytes per UTC month")
@@ -101,6 +103,17 @@ func run(args []string) error {
 			}
 			verifyKey, audience = ed25519.PublicKey(keyData), strings.ToLower(u.Host)
 		}
+		var releaseKey ed25519.PublicKey
+		if *release != "" {
+			if len(verifyKey) == 0 {
+				return errors.New("manifest-key requires browser ticket authorization")
+			}
+			keyData, err := launcherauth.ReadKey(*release)
+			if err != nil {
+				return fmt.Errorf("manifest-key: %w", err)
+			}
+			releaseKey = ed25519.PublicKey(keyData)
+		}
 		db, err := openDB(*database)
 		if err != nil {
 			return err
@@ -112,7 +125,8 @@ func run(args []string) error {
 		}
 		defer files.Close()
 		handler := &downloadServer{files: files, db: db, limits: budgets{*ticketDay, *siteDay, *siteMonth},
-			rate: *speed, verifyKey: verifyKey, origin: audience, slots: make(chan struct{}, *concurrency), clients: make(map[string]int)}
+			rate: *speed, verifyKey: verifyKey, releaseKey: releaseKey, origin: audience,
+			slots: make(chan struct{}, *concurrency), clients: make(map[string]int)}
 		server := &http.Server{Addr: *addr, Handler: handler, ReadHeaderTimeout: 6 * time.Second,
 			IdleTimeout: 25 * time.Second, WriteTimeout: 15 * time.Minute, MaxHeaderBytes: 4096,
 			TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
@@ -207,6 +221,16 @@ func (s *downloadServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimPrefix(r.URL.Path, "/")
+	var release componentupdate.Launcher
+	latest := browser && len(s.releaseKey) != 0
+	if latest {
+		release, err = s.currentLauncher(now)
+		if err != nil {
+			http.Error(w, "launcher release temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		name = "launchers/rf4start-" + release.Version + ".exe"
+	}
 	info, err := s.files.Lstat(name)
 	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
 		http.NotFound(w, r)
@@ -236,6 +260,10 @@ func (s *downloadServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer s.release(scope, ip)
+		if latest && !matchesRelease(file, info.Size(), release) {
+			http.Error(w, "launcher release temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		ok, err := s.charge(r.Context(), now, scope, info.Size(), once)
 		if errors.Is(err, errTicketUsed) {
 			s.rejectTicket(w)
@@ -261,6 +289,35 @@ func (s *downloadServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodHead {
 		_ = s.copy(r.Context(), w, file, info.Size())
 	}
+}
+
+func (s *downloadServer) currentLauncher(now time.Time) (componentupdate.Launcher, error) {
+	manifest, err := s.files.Open("manifest.json")
+	if err != nil {
+		return componentupdate.Launcher{}, err
+	}
+	defer manifest.Close()
+	raw, err := io.ReadAll(io.LimitReader(manifest, componentupdate.MaxManifest+1))
+	if err != nil {
+		return componentupdate.Launcher{}, err
+	}
+	if len(raw) > componentupdate.MaxManifest {
+		return componentupdate.Launcher{}, errors.New("release manifest exceeds size limit")
+	}
+	return componentupdate.VerifyLauncherRelease(raw, s.releaseKey, now)
+}
+
+func matchesRelease(file *os.File, size int64, release componentupdate.Launcher) bool {
+	if size != release.Size {
+		return false
+	}
+	hash := sha256.New()
+	count, err := io.Copy(hash, io.LimitReader(file, release.Size+1))
+	if err != nil || count != release.Size || hex.EncodeToString(hash.Sum(nil)) != release.SHA256 {
+		return false
+	}
+	_, err = file.Seek(0, io.SeekStart)
+	return err == nil
 }
 
 type oneUse struct {

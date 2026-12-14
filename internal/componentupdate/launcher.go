@@ -68,6 +68,18 @@ func newerLauncher(next, current string) bool {
 	return false
 }
 
+// VerifyLauncherRelease returns the active browser download from a signed manifest.
+func VerifyLauncherRelease(raw []byte, key ed25519.PublicKey, now time.Time) (Launcher, error) {
+	m, err := verifyEnvelope(raw, key)
+	if err != nil {
+		return Launcher{}, err
+	}
+	if m.Launcher == nil || !now.Before(m.Expires) {
+		return Launcher{}, errors.New("启动器发布清单缺少有效的启动器版本或已过期")
+	}
+	return *m.Launcher, nil
+}
+
 // VerifyLauncherUpgrade rechecks the signed offer in the installer process.
 func VerifyLauncherUpgrade(raw []byte, key ed25519.PublicKey, assembly, current string) (Launcher, error) {
 	m, err := verifyEnvelope(raw, key)

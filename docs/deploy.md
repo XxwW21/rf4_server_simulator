@@ -223,7 +223,7 @@ go run ./cmd/rf4patch publish -key $signingKey -previous $previousComponents -ne
 
 #### 轻量 EXE 自更新
 
-玩家首次从个人中心换装 v1.3.19。以后在启动时，启动器检查同一签名清单中的 `launcher` 字段。遇到更高版本时复用设备授权下载并校验 EXE，退出后在原文件名上替换并重启。网络不可用、下载损坏或 Windows 无法替换时，可继续使用当前版本。
+玩家首次从个人中心下载当前正式版。支持自更新的启动器在启动时检查签名清单中的 `launcher` 字段。遇到更高版本时复用设备授权下载并校验 EXE，退出后在原文件名上替换并重启。网络不可用、下载损坏或 Windows 无法替换时，可继续使用当前版本。
 
 打包出后续版本后，用现有签名密钥在已签名的组件清单上添加启动器制品。发布号必须大于当前清单版本。
 
@@ -231,7 +231,7 @@ go run ./cmd/rf4patch publish -key $signingKey -previous $previousComponents -ne
 go run ./cmd/rf4patch launcher -key $signingKey -base $currentManifest -exe $launcherExe -version v1.3.20 -out $releaseDirectory -revision $nextRevision
 ```
 
-先上传生成的 `blobs/`，再原子替换 `manifest.json`。个人中心可同时提供同一版本的轻量 EXE 给首次安装的玩家。仅更新游戏组件时可沿用原来的启动器制品记录。
+先上传生成的 `blobs/` 和 `launchers/rf4start-<版本号>.exe` 并校验哈希，再原子替换 `manifest.json`。启用签名清单下载后，个人中心和启动器自更新随同一份清单同步切换。仅更新游戏组件时可沿用原来的启动器制品记录。
 
 下载站可使用 `cmd/rf4download` 和 [systemd 单元](../deploy/rf4download.service)。使用有效 TLS 证书；将签名清单和组件放在 `/srv/rf4-download`，将打包好的 EXE 放在该目录的 `launchers/`。先发布组件，最后原子更新签名清单。使用 `-previous` 传入上一版的已校验基础资源，完整组件始终作为回退。签名私钥留在发版工作站。
 
@@ -244,8 +244,9 @@ go run ./cmd/rf4patch launcher -key $signingKey -base $currentManifest -exe $lau
 
 生成单独的 Ed25519 授权密钥。使用 `rf4patch keygen -key <路径>`，把私钥放在正式网关可读的私有目录，只给下载站公钥。清单签名密钥继续保存在发版工作站。
 
-- 配置网关的 `launcher_ticket_key_file`、`launcher_download_file` 和 `launcher_portal_url`。个人中心地址使用玩家浏览器已访问的 HTTPS 入口，路径为 `/portal/`。先在下载站安装同名 EXE，再启用入口。
+- 配置网关的 `launcher_ticket_key_file`、`launcher_download_file` 和 `launcher_portal_url`。个人中心地址使用玩家浏览器已访问的 HTTPS 入口，路径为 `/portal/`。启用签名清单下载后，`launcher_download_file` 用于签发浏览器票据，发布启动器时可沿用该值。
 - 在下载站服务的 `limits.env` 加入 `RF4_DOWNLOAD_TICKET_KEY` 和 `RF4_DOWNLOAD_ORIGIN`，分别填写公钥路径和 HTTPS 站点（含非默认端口）。重启下载站后，现有口令与账号票据均可使用。
+- 将组件清单的验签公钥路径设置为 `RF4_DOWNLOAD_MANIFEST_KEY`，重启下载站即可启用签名清单下载。个人中心的一次性票据仍按原路径校验，下载站发送当前清单所指版本的 EXE，并使用实际版本的文件名。回滚也通过切换签名清单完成。
 - 玩家可在个人中心查看和撤销设备。撤销立即阻止该设备续签，已签发的组件票据最多剩余十分钟。管理员可以将玩家库对应 `launcher_device` 记录的 `revoked` 置为 `1`，按 `account_id` 和设备标识限制范围。
 - 一次性浏览器票据随表单发送，组件票据随授权请求头发送。每个账号的 EXE 和组件下载共享同一份账号日配额。
 
