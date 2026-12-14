@@ -250,6 +250,8 @@ go run ./cmd/rf4patch launcher -key $signingKey -base $currentManifest -exe $lau
 - 玩家可在个人中心查看和撤销设备。撤销立即阻止该设备续签，已签发的组件票据最多剩余十分钟。管理员可以将玩家库对应 `launcher_device` 记录的 `revoked` 置为 `1`，按 `account_id` 和设备标识限制范围。
 - 一次性浏览器票据随表单发送，组件票据随授权请求头发送。每个账号的 EXE 和组件下载共享同一份账号日配额。
 
+2026-12-14 正式下载站启用签名清单下载。下载服务由 `380a28c3f7e7a597ca4600ec40c3547366fe14b4` 切换至 `5bce50975609734408f2e15cdb0a68cdb4242aa2`，发布引用为 `refs/heads/codex/workshop-enhancement-gateway`。启用时的清单修订号为 `202612130559`，个人中心下载版为 `v1.3.28`。
+
 ### 生产发布与回滚保留
 
 对使用 systemd 和 `/opt/rf4server` 的生产主机，将 [生产发布入口](../tools/production_rollout.py) 安装为 `/usr/local/sbin/rf4-production-rollout`，属主为 root，权限为 0755。
